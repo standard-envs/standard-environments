@@ -36,24 +36,27 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
   const validateQuery = useQuery({
     queryKey: eddPreviewKeys.validate(userId, boardId),
     queryFn: () => validateEddBoard(boardId, portRef.current !== undefined ? { port_base: portRef.current } : undefined),
-    staleTime: Infinity, retry: false,
+    staleTime: 0, refetchOnMount: "always", retry: false,
   });
   const scaffoldQuery = useQuery({
     queryKey: eddPreviewKeys.scaffold(userId, boardId),
     queryFn: () => previewEddScaffold(boardId, portRef.current !== undefined ? { port_base: portRef.current } : undefined),
-    staleTime: Infinity, retry: false,
+    staleTime: 0, refetchOnMount: "always", retry: false,
   });
 
-  /** Validate the port input and re-run the requested stateless preview query. */
+  /** Validate the port input and re-run the requested preview query (or both if the port changed). */
   function runWithPort(target: "validate" | "scaffold") {
     const parsed = parsePortBase(portInput);
     if (parsed.error) return setPortError(parsed.error);
     setPortError(undefined);
+    const portChanged = parsed.value !== portRef.current;
     portRef.current = parsed.value;
-    void (target === "validate" ? validateQuery.refetch() : scaffoldQuery.refetch());
+    if (portChanged || target === "scaffold") setCopiedKey(null);
+    if (portChanged || target === "validate") void validateQuery.refetch();
+    if (portChanged || target === "scaffold") void scaffoldQuery.refetch();
   }
 
-  /** Copy *text* and highlight the pressed button briefly. */
+  /** Copy *text* and mark the pressed button until refreshed or closed. */
   async function handleCopy(key: "prompt" | "cli", text: string) {
     if (await copyToClipboard(text)) setCopiedKey(key);
   }

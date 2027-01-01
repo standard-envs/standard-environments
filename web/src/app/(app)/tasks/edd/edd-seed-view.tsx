@@ -77,11 +77,14 @@ export function EddSeedView({
     setError(undefined);
     setSavedNotice(false);
     try {
-      const nextNodes = allNodes.map((node) => {
-        const patch = draft[node.id];
-        return patch ? { ...node, ...patch, state_pack_id: patch.state_pack_id.trim() || null } : node;
-      });
       const graph = board.graph && typeof board.graph === "object" && !Array.isArray(board.graph) ? (board.graph as Record<string, unknown>) : {};
+      const rawNodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+      const nextNodes = rawNodes.map((raw) => {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+        const entry = raw as Record<string, unknown>;
+        const patch = typeof entry.id === "string" ? draft[entry.id] : undefined;
+        return patch ? { ...entry, ...patch, state_pack_id: patch.state_pack_id.trim() || null } : entry;
+      });
       const updated = await onSave({ ...board, graph: { ...graph, nodes: nextNodes } });
       setDraft(seedMapOf(boardNodes(updated)));
       setBaseUpdatedAt(typeof updated.updated_at === "string" ? updated.updated_at : serverUpdatedAt);

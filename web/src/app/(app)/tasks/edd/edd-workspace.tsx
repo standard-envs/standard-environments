@@ -126,7 +126,11 @@ function ConfiguredEddWorkspace({
     setDeleteError(undefined);
     try {
       await deleteEddBoard(activeBoardId);
-      const nextId = boards.filter((item) => item.id !== activeBoardId)[0]?.id ?? null;
+      const remaining = boards.filter((item) => item.id !== activeBoardId);
+      const nextId = remaining[0]?.id ?? null;
+      queryClient.setQueryData(eddKeys.boards(userId), (current: typeof boardsQuery.data) =>
+        current ? { ...current, boards: current.boards.filter((item) => item.id !== activeBoardId) } : current,
+      );
       queryClient.removeQueries({ queryKey: eddKeys.board(userId, activeBoardId) });
       setDeleteOpen(false);
       setSelectedId(nextId);
@@ -336,9 +340,9 @@ function EddNewBoardModal({ userId, onCreated, onClose }: { userId: string; onCr
 /** Modal previewing a stage brief on white paper using an isolated preview query key. */
 function EddBriefModal({ userId, boardId, stage, onChangeStage, onClose }: { userId: string; boardId: string; stage: EddBriefStage; onChangeStage: (stage: EddBriefStage) => void; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
-  const briefQuery = useQuery({ queryKey: eddPreviewKeys.brief(userId, boardId, stage), queryFn: () => previewEddBrief(boardId, stage), staleTime: Infinity, retry: false });
+  const briefQuery = useQuery({ queryKey: eddPreviewKeys.brief(userId, boardId, stage), queryFn: () => previewEddBrief(boardId, stage), staleTime: 0, refetchOnMount: "always", retry: false });
 
-  /** Copy the rendered brief Markdown to the clipboard. */
+  /** Copy the rendered brief Markdown to the clipboard until refreshed or closed. */
   async function handleCopy() {
     if (briefQuery.data?.markdown && (await copyToClipboard(briefQuery.data.markdown))) setCopied(true);
   }
@@ -352,7 +356,7 @@ function EddBriefModal({ userId, boardId, stage, onChangeStage, onClose }: { use
             {briefQuery.data?.summary ? <p className="text-[12px] text-muted">{briefQuery.data.summary}</p> : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="button-secondary" disabled={briefQuery.isFetching} onClick={() => void briefQuery.refetch()}>Refresh</button>
+            <button type="button" className="button-secondary" disabled={briefQuery.isFetching} onClick={() => { setCopied(false); void briefQuery.refetch(); }}>Refresh</button>
             {briefQuery.data?.markdown ? <button type="button" className="button-secondary gap-1.5" onClick={() => void handleCopy()}>{copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}{copied ? "Copied" : "Copy brief"}</button> : null}
             <button type="button" aria-label="Close brief modal" className="button-secondary" onClick={onClose}><X className="size-3.5" aria-hidden="true" /></button>
           </div>

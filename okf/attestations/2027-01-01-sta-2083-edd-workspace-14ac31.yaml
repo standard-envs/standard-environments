@@ -35,3 +35,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Flagged by ge-okf impact only because shared Hub navigation/docs files changed (tasks-sections.ts, tasks/page.tsx, docs-targets.ts, tasks.json, workflows-nav-shell.test.tsx); did not re-read these 5 notes and verified diff adds only the EDD section, docs target, board/view props, tasks.json blocks, and link-count assertion without changing authoring/rendering/task-qa/sandboxes/trace behavior."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-2083-edd-workspace"
+  at: "2027-01-01T04:39:18.503436Z"
+  kind: reread
+  status: pass
+  method: "Read lines 615-650 of okf/architectures/ui-lab-consoles.md and added EDD (?section=edd) to the Hub core sections enumeration; did not re-read the rest of the file."
+  details: "Added EDD entry to the Hub CORE_TASKS_SECTIONS list in ui-lab-consoles.md."

@@ -361,4 +361,96 @@ describe("EddWorkspace", () => {
     renderWorkspace({ initialBoardId: "missing-board" });
     expect(await screen.findByText("Board not found.")).toBeVisible();
   });
+
+  it("removes the deleted last board from cache immediately without refetching it", async () => {
+    const user = userEvent.setup();
+    const fetchBoardSpy = vi.mocked(eddClient.fetchEddBoard);
+    vi.spyOn(eddClient, "deleteEddBoard").mockResolvedValue({ deleted: "payments-eval" });
+    vi.mocked(eddClient.fetchEddBoards)
+      .mockResolvedValueOnce({ boards: [{ id: "payments-eval", name: "Payments Eval", updated_at: "2027-01-01T01:00:00Z" }] })
+      .mockImplementationOnce(() => new Promise(() => undefined));
+
+    renderWorkspace();
+    await screen.findByDisplayValue("Primary checkout");
+    fetchBoardSpy.mockClear();
+
+    await user.click(screen.getByRole("button", { name: "Delete board" }));
+    const confirm = screen.getByRole("dialog", { name: "Delete board confirmation" });
+    await user.click(within(confirm).getByRole("button", { name: "Confirm delete" }));
+
+    expect(await screen.findByText("No EDD boards yet.")).toBeVisible();
+    expect(fetchBoardSpy).not.toHaveBeenCalled();
+  });
+
+  it("syncs both validation and scaffold previews when port base changes and refetches on reopen", async () => {
+    const user = userEvent.setup();
+    const validateSpy = vi.spyOn(eddClient, "validateEddBoard").mockResolvedValue({ ok: true, verdict: "ready", checks: [] });
+    const scaffoldSpy = vi.spyOn(eddClient, "previewEddScaffold").mockResolvedValue({
+      files: ["docker-compose.yaml"], file_sizes: { "docker-compose.yaml": 256 }, services: [],
+      validation: { verdict: "ready", checks: [] }, seed_prompt_markdown: "Prompt v1",
+    });
+
+    renderWorkspace();
+    await screen.findByDisplayValue("Primary checkout");
+
+    await user.click(screen.getByRole("button", { name: "Validate & Compose" }));
+    const dialog = await screen.findByRole("dialog", { name: "Validate and Compose Preview" });
+    await within(dialog).findByText("Prompt v1");
+    expect(validateSpy).toHaveBeenCalledTimes(1);
+    expect(scaffoldSpy).toHaveBeenCalledTimes(1);
+
+    await user.type(within(dialog).getByLabelText("Port base"), "20000");
+    await user.click(within(dialog).getByRole("button", { name: "Re-validate" }));
+    await waitFor(() => {
+      expect(validateSpy).toHaveBeenLastCalledWith("payments-eval", { port_base: 20000 });
+      expect(scaffoldSpy).toHaveBeenLastCalledWith("payments-eval", { port_base: 20000 });
+    });
+
+    await user.click(within(dialog).getByRole("button", { name: "Close validate and compose modal" }));
+    await user.click(screen.getByRole("button", { name: "Validate & Compose" }));
+    await waitFor(() => {
+      expect(validateSpy).toHaveBeenCalledTimes(3);
+      expect(scaffoldSpy).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("preserves raw id-less and untouched records when saving seed settings or paths", async () => {
+    const user = userEvent.setup();
+    const rawBoard = sampleBoard({
+      graph: {
+        nodes: [
+          { id: "agent-1", label: "Checkout Agent", kind: "agent", seed_strategy: "none" },
+          { note: "untracked-cli-node" },
+        ],
+        edges: [],
+      },
+      paths: [
+        { id: "untouched-raw", name: "Raw CLI path", user_edited: true },
+        { note: "untracked-cli-path" },
+      ],
+    });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(rawBoard);
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
+      ...rawBoard,
+      ...next,
+      updated_at: "2027-01-01T02:00:00Z",
+    }));
+
+    renderWorkspace();
+    await screen.findByDisplayValue("Raw CLI path");
+    await user.click(screen.getByRole("button", { name: "Blank Path" }));
+    await user.click(screen.getByRole("button", { name: "Save paths" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const savedPaths = updateSpy.mock.calls[0]![1].paths as Array<Record<string, unknown>>;
+    expect(savedPaths[0]).toEqual({ id: "untouched-raw", name: "Raw CLI path", user_edited: true });
+    expect(savedPaths[1]).toEqual({ note: "untracked-cli-path" });
+    expect(savedPaths[2]!.category).toBe("custom");
+
+    await user.click(screen.getByRole("tab", { name: "Seed First" }));
+    await user.selectOptions(screen.getByLabelText("Seed strategy for Checkout Agent"), "agent_fake_seed");
+    await user.click(screen.getByRole("button", { name: "Save seeding" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(2));
+    const savedNodes = (updateSpy.mock.calls[1]![1].graph as { nodes: Array<Record<string, unknown>> }).nodes;
+    expect(savedNodes[1]).toEqual({ note: "untracked-cli-node" });
+  });
 });

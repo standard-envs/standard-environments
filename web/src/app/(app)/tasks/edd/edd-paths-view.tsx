@@ -23,6 +23,7 @@ export function EddPathsView({
   const [draft, setDraft] = useState<EddPathRecord[]>(() => boardPaths(board));
   const [baseUpdatedAt, setBaseUpdatedAt] = useState(serverUpdatedAt);
   const [dirty, setDirty] = useState(false);
+  const [editedIds, setEditedIds] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [savedNotice, setSavedNotice] = useState(false);
@@ -30,6 +31,7 @@ export function EddPathsView({
   if (!dirty && serverUpdatedAt !== baseUpdatedAt) {
     setDraft(boardPaths(board));
     setBaseUpdatedAt(serverUpdatedAt);
+    setEditedIds(new Set());
   }
   const staleServer = dirty && serverUpdatedAt !== baseUpdatedAt;
 
@@ -46,6 +48,7 @@ export function EddPathsView({
   /** Apply a partial edit to one path card. */
   function updatePath(id: string, patch: Partial<EddPathRecord>) {
     setDraft((cur) => cur.map((item) => (item.id === id ? { ...item, ...patch, user_edited: true } : item)));
+    setEditedIds((cur) => { const next = new Set(cur); next.add(id); return next; });
     setDirty(true);
     setSavedNotice(false);
   }
@@ -62,6 +65,7 @@ export function EddPathsView({
   function discard() {
     setDraft(boardPaths(board));
     setBaseUpdatedAt(serverUpdatedAt);
+    setEditedIds(new Set());
     setDirty(false);
     setError(undefined);
     setSavedNotice(false);
@@ -74,9 +78,27 @@ export function EddPathsView({
     setError(undefined);
     setSavedNotice(false);
     try {
-      const updated = await onSave({ ...board, paths: draft });
+      const rawPaths = Array.isArray(board.paths) ? board.paths : [];
+      const byId = new Map(draft.map((item) => [item.id, item]));
+      const rawIds = new Set<string>();
+      const mergedPaths: unknown[] = [];
+      for (const raw of rawPaths) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof (raw as Record<string, unknown>).id !== "string") {
+          mergedPaths.push(raw);
+          continue;
+        }
+        const entry = raw as Record<string, unknown>;
+        const id = entry.id as string;
+        rawIds.add(id);
+        const edited = byId.get(id);
+        if (!edited) continue;
+        mergedPaths.push(editedIds.has(id) ? { ...entry, ...edited } : entry);
+      }
+      for (const item of draft) if (!rawIds.has(item.id)) mergedPaths.push(item);
+      const updated = await onSave({ ...board, paths: mergedPaths });
       setDraft(boardPaths(updated));
       setBaseUpdatedAt(typeof updated.updated_at === "string" ? updated.updated_at : serverUpdatedAt);
+      setEditedIds(new Set());
       setDirty(false);
       setSavedNotice(true);
     } catch (err) {
