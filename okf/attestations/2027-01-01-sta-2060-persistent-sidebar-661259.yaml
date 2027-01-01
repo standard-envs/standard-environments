@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: Searched all four notes with rg for Hub, DEFAULT_APP_PATH, /benchmarks?docs, top right, horizontal strip, TasksNavShell, WorkflowsNavShell, docs-dock, and sidebar; zero app-navigation references found (only Docker Hub and GitHub). Notes were not read in full."
   details: "Dependency-only impact from landing/src/lib/llms.ts, docs_public.json, and adr-0090-sandboxes.md copy updates."
+- note: "okf/adrs/adr-0115-new-user-onboarding-questions.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T02:10:45.673777Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0115-new-user-onboarding-questions.md (lines 1-66, in full) against web/src/components/profile-gate.tsx (lines 1-97, in full). Other sources listed in adr-0115 (API services, profile_schemas.py, profile-hooks.ts, app-analytics, zero queries) were not modified in this branch and were not re-read."
+  details: "ProfileGate adds ProfileDisplayNameContext and useProfileDisplayName() from its existing useProfile read; WelcomeForm, onboardingPending, profileComplete, and PostHog onboarding behavior described by ADR-0115 are unchanged."
