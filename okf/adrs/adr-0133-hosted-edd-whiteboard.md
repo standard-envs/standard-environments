@@ -96,6 +96,8 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    **Generate board from repos** requires at least one attachment. Writers review the
    connected GitHub name for each source ID and the branch and folder from its stored
    path. A missing selection or connection blocks generation and leaves removal available.
+   Adding a deleted source again creates a new source ID. Remove the old attachment
+   and scan the current connection to include the repository again.
    Confirmation compares the ordered source IDs, names, branches and folders with the
    review. A mismatch requires another review.
 

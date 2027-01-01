@@ -119,10 +119,10 @@ function generationReview(
 ) {
   const names = new Map(sources.data?.map(/** Index the caller's connections. */ (source) => [source.source_id, source.full_name]));
   const choices: ReviewedRepo[] = [];
-  for (const { name, selection } of repos) {
+  for (const { name, label, selection } of repos) {
     if (!selection) return { problem: `${name} has no saved GitHub selection. Remove it before generating the board.` };
     const connected = names.get(selection.repo_source_id);
-    if (!connected) return { problem: `${name} is no longer connected. Reconnect it or remove it before generating the board.` };
+    if (!connected) return { problem: `${label} is disconnected. Remove the old attachment. To include this repository again, scan it using its current connection.` };
     choices.push({ name: connected, selection });
   }
   return { choices };
@@ -233,6 +233,7 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
   function confirm() {
     if (!canWrite || confirmDisabled || !confirming) return;
     if ("repos" in confirming) {
+      // The service keeps the saved role and notes for a matching source and path when we omit them.
       const selections = confirming.repos.map(/** Send the reviewed source, branch and folder. */ ({ selection }) => selection);
       writes.submit(
         () => generateEddBoard(board.id, { repos: selections }),

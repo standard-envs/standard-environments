@@ -337,15 +337,26 @@ describe("EddWorkspace", () => {
   });
 
   it("leaves a disconnected attachment removable", async () => {
+    const available = useRepoSources.getMockImplementation()!();
     useRepoSources.mockReturnValue({ lookupState: "ready", data: [] });
     vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
-    renderWorkspace();
+    const { rerender } = renderWorkspace();
     const panel = within(await screen.findByRole("region", { name: "Repositories" }));
 
     expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeDisabled();
     expect(panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" })).toBeEnabled();
     expect(panel.getByRole("button", { name: GENERATE })).toBeDisabled();
     expect(panel.getByText(/example\/payments.*connected/)).toBeVisible();
+
+    const replacement = { ...available.data[0], source_id: "f9ab880b-bc77-4608-9cf9-e7fd5163c832" };
+    useRepoSources.mockReturnValue({ ...available, data: [replacement] });
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: replacement.source_id } });
+    expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeEnabled();
+    expect(panel.getByRole("button", { name: GENERATE })).toBeDisabled();
+    expect(panel.getByRole("alert")).toHaveTextContent(/remove.*attachment.*scan/i);
+    fireEvent.click(panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Remove example/payments, topic/ui from this board?");
   });
 
   it("offers Retry in the panel when the GitHub source lookup fails", async () => {
