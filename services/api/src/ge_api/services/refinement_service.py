@@ -24,6 +24,13 @@ from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "Refinement is unavailable. Try again later."
+NO_SUCH_ARTIFACT = "Eval artifact not found"
+ARTIFACT_CONFLICTS = (
+    "request_conflict",
+    "artifact_unavailable",
+    "artifact_in_use",
+    "revision_changed",
+)
 NO_SUCH_LOGS = "Refinement logs not found"
 BAD_LOG_SELECTOR = "Invalid refinement logs selector"
 #: For a press no claim could be made for. The page shows it word for word.
@@ -234,6 +241,7 @@ class RefinementService:
         unhurried: bool = False,
         missing: str | None = None,
         team_problems: bool = False,
+        artifact_write: bool = False,
         method: Literal["POST", "PUT", "DELETE"] = "POST",
         may_act: bool | None = None,
         conflict_version: bool = False,
@@ -269,11 +277,15 @@ class RefinementService:
         ):
             said = _refusal_body(reply)
             detail = _public_sentence(said.get("summary"))
-            if conflict_version and reply.status_code == httpx.codes.CONFLICT:
+            if reply.status_code == httpx.codes.CONFLICT:
                 error = said.get("error")
-                if error in VERSION_CONFLICT_CODES:
+                version = said.get("version")
+                if artifact_write and error in ARTIFACT_CONFLICTS:
+                    raise HTTPException(reply.status_code, error)
+                if (conflict_version and error in VERSION_CONFLICT_CODES) or (
+                    artifact_write and error == "newer_version" and type(version) is int
+                ):
                     conflict: dict[str, Any] = {"error": error, "summary": detail}
-                    version = said.get("version")
                     if type(version) is int:
                         conflict["version"] = version
                     raise HTTPException(reply.status_code, conflict)
@@ -448,7 +460,7 @@ def _artifact_refusal(reply: httpx.Response) -> None:
     """Keep missing, stale and invalid artifact selectors distinct from outages."""
     _refuse(
         reply,
-        "Eval artifact not found",
+        NO_SUCH_ARTIFACT,
         httpx.codes.CONFLICT,
         httpx.codes.UNPROCESSABLE_ENTITY,
     )

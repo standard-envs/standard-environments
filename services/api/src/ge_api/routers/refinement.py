@@ -22,6 +22,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -29,6 +30,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     StringConstraints,
+    field_validator,
 )
 
 from ge_api.db.tables import RefinementRound, TraceFolder
@@ -70,7 +72,9 @@ from ge_api.services.refinement_jobs import (
 from ge_api.services.refinement_pull_request import PullState, pull_request_state
 from ge_api.services.refinement_roles import RefinementRefused, RoleName, Text
 from ge_api.services.refinement_service import (
+    ARTIFACT_CONFLICTS,
     BAD_LOG_SELECTOR,
+    NO_SUCH_ARTIFACT,
     NO_SUCH_LOGS,
     UNAVAILABLE,
     OpenArchive,
@@ -1720,7 +1724,8 @@ async def get_refinement_eval_variation(
 
 ArtifactSection = Literal["eval-plans", "edd", "state-packs", "eval-builds"]
 ArtifactId = Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9._-]*$")]
-ArtifactRevision = Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]
+_REVISION_PATTERN = r"^[0-9a-f]{64}$"
+ArtifactRevision = Annotated[str, Query(pattern=_REVISION_PATTERN)]
 ArtifactText = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]
 _ARTIFACT_RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {"description": "Sign-in required"},
@@ -1831,6 +1836,147 @@ async def download_eval_artifact(
             "Content-Disposition": 'attachment; filename="artifact.tar.gz"',
             "X-Content-Type-Options": "nosniff",
         },
+    )
+
+
+_ARTIFACT_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_ARTIFACT_RESPONSES,
+    403: {"description": "A signed-in browser session is required"},
+    409: {
+        "description": "A newer draft, a refusal sentence or "
+        + ", ".join(ARTIFACT_CONFLICTS),
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "required": ["detail"],
+                    "properties": {
+                        "detail": {
+                            "oneOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "required": ["error", "summary", "version"],
+                                    "properties": {
+                                        "error": {"const": "newer_version"},
+                                        "summary": {"type": "string"},
+                                        "version": {"type": "integer"},
+                                    },
+                                },
+                            ]
+                        }
+                    },
+                }
+            }
+        },
+    },
+}
+
+
+class ArtifactWrite(BaseModel):
+    """Identify one owner request across retries."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    request_id: Annotated[UUID, Field(strict=False)]
+
+
+class SaveEvalPlan(ArtifactWrite):
+    """Select a draft version and the contents of its saved copy."""
+
+    expected_version: Annotated[int, Field(ge=0)]
+    artifact_id: str | None = None
+    include_scaffold: bool = True
+    state_pack_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("state_pack_id", "state_pack")
+    )
+    gym_id: str | None = None
+    world: Literal["captured", "invented"] | None = None
+
+
+class DeleteEvalArtifact(ArtifactWrite):
+    """Confirm removal of one exact revision."""
+
+    confirm: Literal[True]
+    expected_version: str = Field(
+        pattern=_REVISION_PATTERN,
+        validation_alias=AliasChoices("expected_version", "revision"),
+    )
+
+    @field_validator("confirm", mode="before")
+    @classmethod
+    def confirmed(cls, value: object) -> Literal[True]:
+        """Require JSON true because numeric ones also compare equal to True."""
+        if value is not True:
+            raise ValueError("Confirm removal with true")
+        return True
+
+
+async def _artifact_press(
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+    path: str,
+    sent: ArtifactWrite,
+) -> dict[str, Any]:
+    """Keep an omitted pack distinct from an explicit null in the owner's request."""
+    return await _eval_press(
+        principal.user_id,
+        session,
+        refinement,
+        f"/v1/eval-artifacts/{path}",
+        "artifact",
+        sent.model_dump(mode="json", exclude_unset=True),
+        missing=NO_SUCH_ARTIFACT,
+    )
+
+
+@router.post(
+    "/eval-artifacts/eval-plans/{plan_id}/save", responses=_ARTIFACT_WRITE_RESPONSES
+)
+async def save_eval_plan_artifact(
+    plan_id: Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+    sent: SaveEvalPlan,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Save a copy of the owner's selected draft version."""
+    return await _artifact_press(
+        principal, session, refinement, f"eval-plans/{plan_id}/save", sent
+    )
+
+
+@router.post(
+    "/eval-artifacts/eval-builds/{task_id}/save", responses=_ARTIFACT_WRITE_RESPONSES
+)
+async def save_eval_build_artifact(
+    task_id: UUID,
+    sent: ArtifactWrite,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Save the owner's selected Eval library task."""
+    return await _artifact_press(
+        principal, session, refinement, f"eval-builds/{task_id}/save", sent
+    )
+
+
+@router.post(
+    "/eval-artifacts/{section}/{id}/delete", responses=_ARTIFACT_WRITE_RESPONSES
+)
+async def delete_eval_artifact(
+    section: ArtifactSection,
+    id: ArtifactId,
+    sent: DeleteEvalArtifact,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Delete the saved copy at the revision the owner confirmed."""
+    return await _artifact_press(
+        principal, session, refinement, f"{section}/{id}/delete", sent
     )
 
 
@@ -1979,6 +2125,7 @@ async def _eval_press(
         unhurried=_starts_work(action, body),
         missing=missing,
         team_problems=team_problems,
+        artifact_write=action == "artifact",
     )
     # An answer may name no change for an eval, which has no workflow, so the pages
     # are told here, unless the answer's own naming already told them.

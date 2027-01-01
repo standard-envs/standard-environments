@@ -1,7 +1,7 @@
 ---
 type: adr
-title: "ADR-0132: Read saved Eval library artifacts through the owner's account"
-description: "The app signs owner reads and streams the selected revision through the refinement service."
+title: "ADR-0132: Read and manage Eval library artifacts through the owner's account"
+description: "The app signs owner requests and requires a browser session to save or delete a copy."
 tags: [adr, evals, authorization, storage]
 timestamp: "2027-01-01"
 status: stable
@@ -17,9 +17,10 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-2048"
   - "https://linear.app/standard-environments/issue/STA-2067"
+  - "https://linear.app/standard-environments/issue/STA-2084"
 ---
 
-# ADR-0132: Read saved Eval library artifacts through the owner's account
+# ADR-0132: Read and manage Eval library artifacts through the owner's account
 
 ## Context
 
@@ -30,7 +31,7 @@ manifest they opened, even when a newer revision appears during that work.
 
 Use the [refinement service](adr-0086-refinement-service.md) for the owner's saved
 copies. Keep their files in that owner's part of the refinement bucket. Give clients
-a section and artifact ID to select a copy. The app signs each read for the caller
+a section and artifact ID to select a copy. The app signs each request for the caller
 with an empty workflow list. Sharing a workflow grants no access to these copies.
 
 The [artifact API](../architectures/trace-data.md#routes-and-access)
@@ -38,6 +39,11 @@ returns the current manifest. Clients pass its revision for previews and downloa
 On a revision conflict, fetch the manifest again before choosing what to download.
 Stream the gzip tar through the app and close the service connection when the
 reader leaves. Clients must discard interrupted downloads.
+
+Require the owner's browser session for saves and deletions. Send a request
+UUID with each change so the owner can retry it after a lost response. Pin a
+plan save to the draft version and a deletion to the manifest revision.
+A build save selects the task by UUID.
 
 ## Consequences
 

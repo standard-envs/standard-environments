@@ -103,6 +103,9 @@ and task IDs answer 404 `Eval not found` before the service is called.
 the service's `/v1/eval-artifacts` reads. Check the signed owner's list and manifest
 first. For a 409 on preview or download, compare the requested revision to a fresh
 manifest. A matching revision can still return 409 if the artifact is unavailable.
+Saving and deleting also require the corresponding [write routes](../architectures/trace-data.md#routes-and-access)
+under `/v1/eval-artifacts`. After an unreadable receipt, check the owner's library
+before retrying the same request with its original UUID.
 
 Make variation (STA-1897) needs the service's `GET /v1/eval-library/{source}/variation`
 and `variation_of` support on `POST /v1/evals` (STA-1885). If the seed read fails, the eval
