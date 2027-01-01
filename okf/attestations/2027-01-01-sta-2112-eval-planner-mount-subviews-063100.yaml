@@ -1,0 +1,12 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-2112"
+  at: "2027-01-01T16:09:36.895131Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for eval planner, eval-planner, page load, workflow list and preview; did not reread the notes."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-2112"
+  at: "2027-01-01T16:09:36.895131Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for eval planner, eval-planner, page load, workflow list and preview; did not reread the notes."

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { PRESETS, setIdentity } from "@/lib/identity-store";
@@ -17,6 +17,8 @@ const RECEIPT = { id: "copy-1", section: "eval-plans", revision: "a".repeat(64) 
 const LINK = "/tasks?section=eval-library&view=artifacts&artifactSection=eval-plans&artifact=copy-1";
 const SHOP = { id: "shop", name: "Checkout" };
 const OTHER = { id: "bank", name: "Refunds" };
+const WORKFLOW = "12345678-1234-4234-8234-123456789abc";
+const SECOND_WORKFLOW = "87654321-4321-4321-8321-cba987654321";
 const UUID = expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
 
 vi.mock("next/navigation", async () => {
@@ -41,7 +43,7 @@ function detail(version = 3, plan = SHOP, saved = false) {
       },
       scope_profile: { goal_text: "Retry billing", preset: "smart_default" },
       conversion: { collector_count: 1, gap_count: 2 },
-      seed_plan: { collectors: [{ node_id: "seed" }] },
+      seed_plan: { collectors: [{ node_id: "seed", target_label: `${plan.name} collector`, status: "ready_builtin", timing: "pre_run" }] },
       ...(saved && { eval_artifact: RECEIPT }),
     },
   };
@@ -51,9 +53,11 @@ function detail(version = 3, plan = SHOP, saved = false) {
 function open(search = "", answers: Record<string, () => Response | Promise<Response>> = {}) {
   const writes: { path: string; body: Record<string, unknown> }[] = [];
   const reads: string[] = [];
+  const urls: string[] = [];
   const routes = new Map(Object.entries(answers));
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     const path = new URL(input, location.origin).pathname.replace("/api/ge/refinement", "");
+    urls.push(String(input));
     const method = init?.method ?? "GET";
     if (method === "POST") writes.push({ path, body: JSON.parse(String(init?.body)) });
     else reads.push(path);
@@ -67,12 +71,15 @@ function open(search = "", answers: Record<string, () => Response | Promise<Resp
     if (path === "/eval-planner/catalog/search") return Response.json({
       format: 1, search: { offset: 0, limit: 60, has_more: false, total_matches: 1, items: [{ id: "cart", tier: "emulator" }] },
     });
+    if (path === "/api/ge/trace-folders") return Response.json([]);
+    if (path === "/eval-planner/traces") return Response.json({ format: 1, sessions: [] });
+    if (path.endsWith("/brief")) return Response.json({ format: 1, brief: { markdown: "Preview contents" } });
     throw new Error(`Unexpected ${method} ${path}`);
   });
   visitFresh(ROOT + search);
   const { Wrapper, client } = liveWrapper();
   render(<EvalPlannerWorkspace userId={USER} />, { wrapper: Wrapper });
-  return { writes, reads, routes, client };
+  return { writes, reads, routes, client, urls };
 }
 
 /** Press a named control. */
@@ -99,6 +106,147 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("opens the selected draft's seeds from a view link", async () => {
+  open("&plan=shop&view=seeds");
+  expect(await screen.findByRole("region", { name: "Seeds and grabbers" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Seeds" })).toHaveAttribute("aria-pressed", "true");
+  expect(location.search).toBe("?section=eval-planner&docs=tasks&plan=shop&view=seeds");
+});
+
+it("switches between all views while preserving the draft and other URL parameters", async () => {
+  open("&plan=shop");
+  expect(await screen.findByText("Retry billing")).toBeVisible();
+  press("App Library");
+  expect(await screen.findByText("cart")).toBeVisible();
+  press("Traces");
+  expect(await screen.findByText("Choose a workflow to see its recorded sessions.")).toBeVisible();
+  press("Convert");
+  expect(await screen.findByRole("region", { name: "Eval Planner conversion" })).toBeVisible();
+  press("Seeds");
+  expect(screen.getByRole("region", { name: "Seeds and grabbers" })).toBeVisible();
+  press("Previews");
+  expect(await screen.findByText("Preview contents")).toBeVisible();
+  expect(location.search).toBe("?section=eval-planner&docs=tasks&plan=shop&view=previews");
+  press("Plan");
+  expect(screen.getByText("Retry billing")).toBeVisible();
+});
+
+it.each([
+  ["convert", "Eval Planner conversion"],
+  ["seeds", "Seeds and grabbers"],
+])("hydrates %s for the selected draft and keeps the view on draft changes", async (view, region) => {
+  open(`&plan=shop&view=${view}`);
+  expect(await screen.findByRole("region", { name: region })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "bank" } });
+  await waitFor(() => expect(location.search).toContain(`plan=bank&view=${view}`));
+  const content = await screen.findByRole("region", { name: region });
+  expect(await within(content).findByText(view === "seeds" ? "Refunds collector" : "Refunds")).toBeVisible();
+});
+
+it.each(["convert", "seeds", "previews"])("prompts for a draft in %s without reading an empty ID", async (view) => {
+  const { reads, writes } = open(`&view=${view}`);
+  expect(await screen.findByText("Choose a draft to inspect it.")).toBeVisible();
+  expect(reads.filter((path) => path.startsWith(PLANS + "/"))).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+it.each(["convert", "seeds", "previews"])("hides %s for missing or invalid drafts", async (view) => {
+  const { reads, writes } = open(`&plan=UPPER&view=${view}`);
+  expect(await screen.findByText("Draft not found.")).toBeVisible();
+  expect(reads.filter((path) => path.startsWith(PLANS + "/"))).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+it.each([["", "App Library"], ["&plan=shop", "Plan"]])("falls back for unknown views with selection %s", async (plan, label) => {
+  open(`${plan}&view=unknown`);
+  expect(await screen.findByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("updates the preview when the displayed draft version changes", async () => {
+  const { routes, writes } = open("&plan=shop&view=previews");
+  expect(await screen.findByText("Preview contents")).toBeVisible();
+  expect(writes.filter(({ path }) => path.endsWith("/brief"))).toHaveLength(1);
+  routes.set("GET /eval-planner/plans/shop", () => Response.json(detail(4)));
+  refresh();
+  await waitFor(() => expect(writes.filter(({ path }) => path.endsWith("/brief"))).toHaveLength(2));
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "bank" } });
+  await waitFor(() => expect(writes.some(({ path }) => path === PLANS + "/bank/brief")).toBe(true));
+  expect(location.search).toContain("plan=bank&view=previews");
+});
+
+it("waits for the workflow list before marking Traces as loaded", async () => {
+  let resolve!: (response: Response) => void;
+  const pending = new Promise<Response>((done) => { resolve = done; });
+  open("&view=traces", { "GET /api/ge/trace-folders": () => pending });
+  expect(await screen.findByText("Loading workflows…")).toBeVisible();
+  expect(loads()).toHaveLength(0);
+  await act(async () => resolve(Response.json([])));
+  expect(await screen.findByText("Choose a workflow to see its recorded sessions.")).toBeVisible();
+  await waitFor(() => expect(loads()).toHaveLength(1));
+});
+
+it("shows only owned workflows and resets session selection when the workflow changes", async () => {
+  const folder = (folder_id: string, owner_id: string, name: string) => ({ folder_id, owner_id, name, created_at: "2027-01-01T00:00:00Z" });
+  const { writes, urls } = open("&view=traces", {
+    "GET /api/ge/trace-folders": () => Response.json([
+      folder(WORKFLOW, USER, "First workflow"), folder(SECOND_WORKFLOW, USER, "Second workflow"),
+      folder("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "someone-else", "Shared workflow"),
+    ]),
+    "GET /eval-planner/traces": () => Response.json({ format: 1, sessions: [{ id: "session-1", title: "First session" }] }),
+  });
+  expect(await screen.findByRole("button", { name: "First session" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "Shared workflow" })).toBeNull();
+  press("First session");
+  expect(screen.getByText("Selected session: session-1")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Workflow"), { target: { value: SECOND_WORKFLOW } });
+  expect(screen.queryByText("Selected session: session-1")).toBeNull();
+  await waitFor(() => expect(urls.some((url) => url.includes(`workflow_id=${SECOND_WORKFLOW}`))).toBe(true));
+  expect(writes).toEqual([]);
+});
+
+it("removes a revoked workflow and its session after a live folder update", async () => {
+  const { routes } = open("&view=traces", {
+    "GET /api/ge/trace-folders": () => Response.json([
+      { folder_id: WORKFLOW, owner_id: USER, name: "First workflow", created_at: "2027-01-01T00:00:00Z" },
+    ]),
+    "GET /eval-planner/traces": () => Response.json({ format: 1, sessions: [{ id: "session-1", title: "First session" }] }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "First session" }));
+  expect(screen.getByText("Selected session: session-1")).toBeVisible();
+  routes.set("GET /api/ge/trace-folders", () => Response.json([]));
+  act(() => emitChange([`trace_folders:${USER}`]));
+  expect(await screen.findByText("Choose a workflow to see its recorded sessions.")).toBeVisible();
+  expect(screen.queryByText("Selected session: session-1")).toBeNull();
+  expect(screen.queryByRole("button", { name: "First session" })).toBeNull();
+});
+
+it("hides cached workflows when access is refused and lets the owner retry", async () => {
+  const { routes } = open("&view=traces", {
+    "GET /api/ge/trace-folders": () => Response.json([
+      { folder_id: WORKFLOW, owner_id: USER, name: "First workflow", created_at: "2027-01-01T00:00:00Z" },
+    ]),
+    "GET /eval-planner/traces": () => Response.json({ format: 1, sessions: [{ id: "session-1", title: "First session" }] }),
+  });
+  expect(await screen.findByRole("button", { name: "First session" })).toBeVisible();
+  routes.set("GET /api/ge/trace-folders", () => Response.json({ detail: "Workflow access denied." }, { status: 403 }));
+  act(() => emitChange([`trace_folders:${USER}`]));
+  expect(await screen.findByText("Workflow access denied.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "First session" })).toBeNull();
+  routes.set("GET /api/ge/trace-folders", () => Response.json([]));
+  press("Retry");
+  expect(await screen.findByText("Choose a workflow to see its recorded sessions.")).toBeVisible();
+});
+
+it("hides a refused selected draft in previews after a live refresh", async () => {
+  const { routes, writes } = open("&plan=shop&view=previews");
+  expect(await screen.findByText("Preview contents")).toBeVisible();
+  routes.set("GET /eval-planner/plans/shop", () => Response.json({ detail: "Session denied." }, { status: 403 }));
+  refresh();
+  expect(await screen.findByText("Session denied.")).toBeVisible();
+  expect(screen.queryByText("Preview contents")).toBeNull();
+  expect(writes.filter(({ path }) => path.endsWith("/brief"))).toHaveLength(1);
 });
 
 it("opens the catalog without drafts and creates a named plan in place", async () => {

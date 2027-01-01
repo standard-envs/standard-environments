@@ -1060,6 +1060,9 @@ refreshes the owner's draft list and selected draft. Catalog queries use separat
 A 401 or 403 on a draft read hides its cached content. A 503 keeps a loaded draft
 visible with Retry. The receipt links to Saved artifacts with `artifactSection=eval-plans`
 and the saved copy's ID in `artifact`.
+Convert, Seeds and Previews use the same selected draft and its read state. Traces
+reads the viewer's workflow list, filters it to owned workflows and refreshes that
+list on `trace_folders:<user_id>`. A session selection stays local to its workflow.
 
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
