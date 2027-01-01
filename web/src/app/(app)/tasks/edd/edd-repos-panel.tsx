@@ -8,7 +8,7 @@ import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import { Failure } from "@/components/workflow-refinement";
-import { DatasetRequestError } from "@/data/dataset-client";
+import { DatasetRequestError, errorDetail } from "@/data/dataset-client";
 import {
   type EddBoard, fetchEddBoard, generateEddBoard, removeEddRepo, type ScanEddRepoInput, scanEddRepo,
   scanEddRepoInputSchema,
@@ -49,7 +49,7 @@ function attachedRepos(board: EddBoard) {
 }
 
 /** A repository write for the board selected at submission. */
-type RepoWrite = { boardId: string; send: () => Promise<EddBoard>; refusal: string };
+type RepoWrite = { boardId: string; send: () => Promise<EddBoard>; refusal: string; validationHint?: string };
 
 /** Track a board's repository writes in the query client across workspace and view changes. */
 export function useEddRepoWrites(userId: string, boardId: string | null) {
@@ -60,7 +60,7 @@ export function useEddRepoWrites(userId: string, boardId: string | null) {
     mutationKey: filters.mutationKey,
     retry: false,
     /** Publish the saved detail and reconcile it and the list with the service. */
-    mutationFn: async ({ boardId: submittedId, send, refusal }: RepoWrite) => {
+    mutationFn: async ({ boardId: submittedId, send, refusal, validationHint }: RepoWrite) => {
       const detail = { queryKey: eddKeys.board(userId, submittedId) };
       const list = { queryKey: eddKeys.boards(userId) };
       try {
@@ -84,6 +84,9 @@ export function useEddRepoWrites(userId: string, boardId: string | null) {
           ]);
         }
         const message = eddErrorMessage(error, refusal);
+        if (status === 422 && validationHint && message === errorDetail(null, status)) {
+          throw new Error(validationHint);
+        }
         throw new Error(status === 409 ? message + " Review the board and repository selection before trying again." : message);
       }
     },
@@ -100,8 +103,8 @@ export function useEddRepoWrites(userId: string, boardId: string | null) {
     error: error instanceof Error ? error.message : undefined,
     isBusy,
     /** Start at most one repository write for this board at a time. */
-    submit(send: RepoWrite["send"], refusal: string) {
-      if (boardId && !isBusy()) mutate({ boardId, send, refusal });
+    submit(send: RepoWrite["send"], refusal: string, validationHint?: string) {
+      if (boardId && !isBusy()) mutate({ boardId, send, refusal, validationHint });
     },
   };
 }
@@ -231,7 +234,11 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
     if (!canWrite || confirmDisabled || !confirming) return;
     if ("repos" in confirming) {
       const selections = confirming.repos.map(/** Send the reviewed source, branch and folder. */ ({ selection }) => selection);
-      writes.submit(() => generateEddBoard(board.id, { repos: selections }), "Could not generate the board.");
+      writes.submit(
+        () => generateEddBoard(board.id, { repos: selections }),
+        "Could not generate the board.",
+        "Check the selections. Remove duplicates or extra attachments to stay within 100 selections and 20 distinct repository and branch pairs.",
+      );
     } else {
       writes.submit(() => removeEddRepo(board.id, confirming.id), "Could not remove the repository.");
     }

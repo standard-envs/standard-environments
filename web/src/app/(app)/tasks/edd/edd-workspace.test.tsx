@@ -275,6 +275,33 @@ describe("EddWorkspace", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/review/i);
   });
 
+  it("helps a writer reduce an oversized generation request after a validation refusal", /** Exercise the client's array-shaped 422 response. */ async () => {
+    const repos = Array.from({ length: 21 }, /** Attach distinct branches of one source. */ (_, i) => ({
+      ...ATTACHED_REPO, id: `repo-${i}`, path: `${REPO_SOURCE_ID}/branch/item-${i}`,
+    }));
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      detail: [{ type: "value_error", loc: ["body", "repos"], msg: "Value error, Too many repository and branch combinations." }],
+    }, { status: 422 })));
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.click(panel.getByRole("button", { name: GENERATE }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm generation" }));
+    expect(await panel.findByRole("alert")).toHaveTextContent(/remove.*20.*branch/i);
+    expect(panel.getByRole("button", { name: "Remove repo example/payments, item-20" })).toBeEnabled();
+  });
+
+  it("keeps a specific scan refusal when generation returns 422", /** Preserve an actionable server message. */ async () => {
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      detail: "Invalid repository path, branch or archive.",
+    }, { status: 422 })));
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole("button", { name: GENERATE }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm generation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid repository path, branch or archive.");
+  });
+
   it("confirms removal of a legacy attachment and refreshes the board and list", async () => {
     const legacy = { id: "portable-fixture", name: "Portable fixture", role: "template", path: "fixture", discovered: [] };
     const defaultScope = {
