@@ -42,7 +42,11 @@ decodes selected files in chunks and discards text that would exceed the budget.
 It still checks whether to omit the file. The first eligible file that would
 exceed the budget stops the scan before the scanner adds it to the tree.
 
-An archive limit applies to one reader. To bound simultaneous readers and retained
+Each `repo_scans` context shares one source archive expansion allowance across
+its sequential reads. This includes tar metadata, padding and skipped files.
+A single scan gets the same allowance as before. Tree-entry limits apply per archive.
+
+To bound simultaneous readers and retained
 trees, each API process admits one scan request per owner and two in total. Both
 `scan_repo_tree` and the multi-repository `repo_scans` context reserve capacity
 before looking up a connection. They raise `RepoScanBusy` without queuing and

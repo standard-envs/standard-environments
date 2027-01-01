@@ -26,6 +26,7 @@ from ge_api.services.repo_sources import authorize_source_access, load_own_repo_
 from ge_cli_core.harness_package import (
     MAX_COMPONENT_BYTES,
     MAX_PATH_BYTES,
+    SourceArchiveBudget,
     SourceBudgetExceeded,
     is_exact_commit,
     source_archive,
@@ -272,6 +273,7 @@ def _read_text(
 def extract_repo_tree(
     data: bytes | IO[bytes],
     *,
+    budget: SourceArchiveBudget | None = None,
     folder: str | None = None,
     max_files: int | None = None,
     max_chars: int | None = None,
@@ -283,7 +285,7 @@ def extract_repo_tree(
     paths: dict[str, _ArchivePath] = {}
     files: dict[str, str] = {}
     omitted: Counter[str] = Counter()
-    with source_archive(data) as tar:
+    with source_archive(data, budget=budget) as tar:
         for member in tar:
             prefix, *parts = _path_parts(member.name)
             if (root is not None and prefix != root) or (
@@ -346,14 +348,16 @@ class RepoScanBusy(RuntimeError):
 def repo_scans(
     session: AsyncSession, principal: Principal, github: GithubApp
 ) -> Iterator[RepoScanner]:
-    """Reserve one owner's slot until the caller finishes using the scanned trees."""
+    """Share a scan slot and an expansion budget across sequential source reads."""
     owner = principal.user_id
     with _SCAN_LOCK:
         if owner in _SCANNING or len(_SCANNING) >= _SCAN_SLOTS:
             raise RepoScanBusy
         _SCANNING.add(owner)
     try:
-        yield partial(_scan_repo_tree, session, principal, github)
+        yield partial(
+            _scan_repo_tree, session, principal, github, SourceArchiveBudget()
+        )
     finally:
         with _SCAN_LOCK:
             _SCANNING.remove(owner)
@@ -397,6 +401,7 @@ async def _scan_repo_tree(
     session: AsyncSession,
     principal: Principal,
     github: GithubApp,
+    budget: SourceArchiveBudget,
     source_id: UUID,
     *,
     folder: str | None = None,
@@ -426,6 +431,7 @@ async def _scan_repo_tree(
         tree = await source_stream(
             partial(
                 extract_repo_tree,
+                budget=budget,
                 folder=folder,
                 max_files=max_files,
                 max_chars=max_chars,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import tarfile
 from collections.abc import AsyncIterator
@@ -31,6 +32,7 @@ from ge_api.routers import refinement_edd
 from ge_api.services import refinement_service
 from ge_api.services.refinement_service import RefinementService
 from ge_api.settings import ApiSettings
+from ge_cli_core import harness_package
 from ge_core import github_app
 from ge_core.ports.identity import Principal
 
@@ -763,7 +765,7 @@ async def test_generation_rejects_too_many_selections_before_github(
     boards: Boards, connected: _GitHub
 ) -> None:
     """Do not start fetching a board the service cannot accept."""
-    sent = {"repos": [SELECTOR] * 101}
+    sent = {"repos": [{**SELECTOR, "folder": f"app{i}"} for i in range(101)]}
     answer = await boards.ask("POST", GENERATE, sent)
     assert (answer.status_code, connected.archives, boards.calls) == (422, 0, [])
 
@@ -783,7 +785,13 @@ async def test_stops_at_the_first_tree_over_budget(
     """Count paths as well as contents before sending a scan or a whole board."""
     files = dict.fromkeys((f"app/src/module_{i}.py" for i in range(count)), b"x" * size)
     connected.routes[_ARCHIVE] = (200, _archive(files))
-    generation = {"repos": [SELECTOR] * 4}
+    refs = ["topic/ui", "main", "release", "legacy"]
+    for ref in refs:
+        connected.routes[f"/repos/owner/repo/git/ref/heads/{ref}"] = (
+            200,
+            {"object": {"sha": _SHA}},
+        )
+    generation = {"repos": [{**SELECTOR, "ref": ref} for ref in refs]}
     sent = SELECTOR if path == SCAN else generation
     answer = await boards.ask("POST", path, sent)
     assert (answer.status_code, connected.archives, boards.calls) == (422, scans, [])
@@ -818,3 +826,49 @@ async def test_generation_stops_inside_the_second_archive(
     answer = await boards.ask("POST", GENERATE, sent)
     assert (answer.status_code, boards.calls, connected.revoked) == (422, [], 2)
     assert opened == ["tool.py", "x.py"]
+
+
+@pytest.mark.parametrize("selection", [SELECTOR, {"repo_source_id": SOURCE}])
+async def test_generation_rejects_duplicate_selection_before_scanning(
+    boards: Boards, connected: _GitHub, selection: dict[str, str]
+) -> None:
+    """A role, note or empty root folder cannot distinguish a repeated selection."""
+    repeated = {**selection, "role": "template", "notes": "second"}
+    repeated.setdefault("folder", "")
+    sent = {"repos": [selection, repeated]}
+    answer = await boards.ask("POST", GENERATE, sent)
+    assert (answer.status_code, connected.revoked, boards.calls) == (422, 0, [])
+    assert boards.store.log == []
+
+
+@pytest.mark.parametrize(("extra", "status"), [(0, 200), (-1, 422)])
+async def test_generation_shares_expansion_across_folders(
+    boards: Boards,
+    connected: _GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    extra: int,
+    status: int,
+) -> None:
+    """Count the full archives, including skipped paths, through the exact boundary."""
+    data = _archive(
+        {"app/main.py": b"pass", "cli/run.py": b"pass", "docs/image.png": bytes(12000)}
+    )
+    connected.routes[_ARCHIVE] = (200, data)
+    monkeypatch.setattr(
+        harness_package, "MAX_UNPACKED", 2 * len(gzip.decompress(data)) + extra
+    )
+    monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 0)
+    sent = {"repos": [SELECTOR, {**SELECTOR, "folder": "cli"}]}
+    answer = await boards.ask("POST", GENERATE, sent)
+    assert (answer.status_code, connected.revoked) == (status, 2)
+    if status == 200:
+        (call,) = boards.calls
+        assert [repo["files"] for repo in json.loads(call.content)["repos"]] == [
+            {"main.py": "pass"},
+            {"run.py": "pass"},
+        ]
+    else:
+        assert not boards.calls
+        assert not any(entry.startswith("notify") for entry in boards.store.log)
+
+    assert (await boards.ask("POST", SCAN, SELECTOR)).status_code == 200

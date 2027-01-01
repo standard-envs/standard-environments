@@ -46,3 +46,33 @@
   kind: reread
   status: pass
   method: "Reread both ADRs and the repository scan section of repo-sources. Compared streaming, exclusions and remaining budgets with repo_tree_scan and refinement_edd, the 503 response with get_github_app, and file and character counts with companion EDD validators at c95aa2ad."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:25.624020Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs and the repository scan section of repo-sources against GenerateBoard selector validation, the sequential EDD route, repo_scans ownership and slot lifetime, and the source_archive read and drain budget. Checked the per-tree and retained totals separately."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:25.624020Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs and the repository scan section of repo-sources against GenerateBoard selector validation, the sequential EDD route, repo_scans ownership and slot lifetime, and the source_archive read and drain budget. Checked the per-tree and retained totals separately."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:27.187790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness_package, archive and GitHub. Read the CLI cutover and harness archive limits paragraphs. Checked default source_archive call sites for unchanged per-reader behavior. Did not reread the remaining packaging, sandbox and library guidance."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:27.187790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness_package, archive and GitHub. Read the CLI cutover and harness archive limits paragraphs. Checked default source_archive call sites for unchanged per-reader behavior. Did not reread the remaining packaging, sandbox and library guidance."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:27.187790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness_package, archive and GitHub. Read the CLI cutover and harness archive limits paragraphs. Checked default source_archive call sites for unchanged per-reader behavior. Did not reread the remaining packaging, sandbox and library guidance."

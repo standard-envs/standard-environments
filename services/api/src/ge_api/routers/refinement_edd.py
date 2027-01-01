@@ -9,7 +9,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ge_api.deps import (
     CurrentUser,
@@ -119,6 +119,15 @@ class GenerateBoard(_Sent):
 
     repos: list[ScanRepoRequest] = Field(min_length=1, max_length=_MAX_REPOS)
     include_agent_placeholder: bool = True
+
+    @field_validator("repos")
+    @classmethod
+    def distinct_selections(cls, repos: list[ScanRepoRequest]) -> list[ScanRepoRequest]:
+        """Reject repeated shelf entries before opening any repository."""
+        selections = {(r.repo_source_id, r.ref, r.folder or None) for r in repos}
+        if len(selections) != len(repos):
+            raise ValueError("Select each repository branch and folder once.")
+        return repos
 
 
 class LogIteration(_Sent):

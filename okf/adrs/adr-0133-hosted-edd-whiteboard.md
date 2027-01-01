@@ -60,7 +60,10 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    admins. Under `/boards/{board_id}`, POST `repos/scan-repo` refreshes one shelf
    entry via `repos/scan-tree`. POST `generate` sends 1 to 100
    [scanned trees](../architectures/repo-sources.md#repository-scans-for-edd-and-eval-planner)
-   to `generate-from-trees` in one whole-board request. Both use a fixed message
+   to `generate-from-trees` in one whole-board request. Generation rejects a repeated
+   source, branch and folder combination with 422 before scanning. An empty folder
+   and an omitted folder both select the root. Roles and notes do not distinguish
+   selections. Both POST routes use a fixed message
    for a service refusal with status 402, 409 or 422 because a summary could quote code.
    DELETE `repos/{repo_id}` takes the board's repository ID. It starts with an
    ASCII letter or digit and may also contain dots, hyphens and underscores.
@@ -68,7 +71,9 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
    refinement write. They return 429 if the owner or process is busy and 503
-   if GitHub is unconfigured. The scanner counts each eligible file as it reads
+   if GitHub is unconfigured. The scanner shares the archive expansion allowance
+   across the request and returns 422 if the combined archives exceed it.
+   The scanner counts each eligible file as it reads
    the archive. If adding that file would take the request over 5,000 files or
    8,000,000 characters in paths and text, the app returns 422 before sending
    any trees. The service also checks each tree separately.
