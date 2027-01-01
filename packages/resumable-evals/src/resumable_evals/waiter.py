@@ -21,6 +21,7 @@ import time
 # it.
 IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE = 0x2, 0x8, 0x80, 0x100
 IN_MOVE_SELF = 0x800  # the watched directory itself was moved
+IN_DONT_FOLLOW = 0x2000000  # watch a symlink itself, not what it points to
 IN_IGNORED = 0x8000  # the kernel dropped a watch (its directory was removed)
 
 
@@ -76,6 +77,12 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
             while d != os.path.dirname(d):
                 d = os.path.dirname(d)
                 chain.append((d, IN_MOVE_SELF))
+            # a symlink on the path, swapped for another, tells its old target nothing
+            chain += [
+                (d, IN_MOVE_SELF | IN_DONT_FOLLOW)
+                for d, _ in chain
+                if os.path.islink(d)
+            ]
             for d, bits in chain:
                 wd = libc.inotify_add_watch(fd, d.encode(), bits)
                 if wd < 0:

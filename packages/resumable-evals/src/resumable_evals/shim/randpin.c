@@ -302,22 +302,31 @@ static int is_random_dev(int dirfd, const char *path) {
 
 /* A device's own stream: its feeder reads ahead by however much the pipe takes,
  * so it must not draw from the stream getrandom and the rest share. */
-struct device { uint32_t ctx[16]; int fd; };
+struct device { uint32_t ctx[16]; int fd; uint8_t chunk[4096]; size_t at; };
+
+/* The device stream's next chunk, none of it written yet. */
+static void next_chunk(struct device *d) {
+    for (size_t i = 0; i < sizeof d->chunk; i += 64) { chacha_block(d->ctx, d->chunk + i); d->ctx[12]++; }
+    d->at = 0;
+}
+
+/* Write what is left of the chunk; 0, or -1 with errno (EAGAIN when full, EPIPE). */
+static int write_chunk(struct device *d) {
+    while (d->at < sizeof d->chunk) {  /* a signal can interrupt it: retry, drop nothing */
+        ssize_t k = write(d->fd, d->chunk + d->at, sizeof d->chunk - d->at);
+        if (k < 0 && errno == EINTR) continue;
+        if (k < 0) return -1;
+        d->at += (size_t)k;
+    }
+    return 0;
+}
 
 static void *feeder(void *arg) {
     struct device *d = arg;
-    uint8_t chunk[4096];
     for (;;) {
-        for (size_t i = 0; i < sizeof chunk; i += 64) { chacha_block(d->ctx, chunk + i); d->ctx[12]++; }
-        size_t at = 0;  /* a signal can interrupt the write: retry, never drop the chunk */
-        while (at < sizeof chunk) {
-            ssize_t k = write(d->fd, chunk + at, sizeof chunk - at);
-            if (k < 0 && errno == EINTR) continue;
-            if (k < 0) goto done;  /* reader closed: EPIPE */
-            at += (size_t)k;
-        }
+        if (d->at == sizeof d->chunk) next_chunk(d);
+        if (write_chunk(d) != 0) break;  /* reader closed: EPIPE */
     }
-done:
     close(d->fd);
     free(d);
     return NULL;
@@ -340,7 +349,16 @@ static int random_dev_fd(int flags) {
     if (pipe2(p, O_CLOEXEC) != 0) { free(d); return -2; }
     d->fd = p[1];
     if (!(flags & O_CLOEXEC)) fcntl(p[0], F_SETFD, 0);
-    if (flags & O_NONBLOCK) fcntl(p[0], F_SETFL, O_NONBLOCK);  /* the reader's end only */
+    /* Like the device, a read never fails for want of bytes: the pipe is full when
+     * open returns, and its read end blocks (even for O_NONBLOCK) only until the
+     * feeder's next chunk, never with EAGAIN. */
+    fcntl(p[1], F_SETFL, O_NONBLOCK);
+    d->at = sizeof d->chunk;
+    for (;;) {
+        if (d->at == sizeof d->chunk) next_chunk(d);
+        if (write_chunk(d) != 0) break;  /* full (EAGAIN): the feeder writes the rest */
+    }
+    fcntl(p[1], F_SETFL, 0);
     /* The feeder must not die of SIGPIPE when the reader closes. */
     sigset_t block, old;
     sigemptyset(&block); sigaddset(&block, SIGPIPE);

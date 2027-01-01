@@ -83,13 +83,13 @@ No part of the package re-checks state on a timer (Code rule 10):
 
 `--ready` and `--idle-wait` get `RESUMABLE_EVALS_TIMEOUT` and `RESUMABLE_EVALS_WAITER`, the waiter's
 path inside the environment. Its `file` mode blocks until a file matches a pattern, re-reading it
-only on inotify events, and watches the nearest existing ancestor of a directory not yet there. When the kernel drops a watch (`IN_IGNORED`, its directory removed or renamed over) or the directory or any ancestor is moved away (`IN_MOVE_SELF`, watched on every ancestor for that alone), the next pass watches the path again.
+only on inotify events, and watches the nearest existing ancestor of a directory not yet there. When the kernel drops a watch (`IN_IGNORED`, its directory removed or renamed over) or the directory or any ancestor is moved away (`IN_MOVE_SELF`, watched on every ancestor for that alone, and on each symlink on the path itself), the next pass watches the path again.
 The `pids` mode needs Python 3.9 in the image. The Docker tests use the `file` mode to wait for
 Postgres's `postmaster.pid` and for the queue fixture's pending count. The harness never sees the waiter's variable.
 
 ## Tests
 
-`uv run pytest packages/resumable-evals` runs 110 tests. The 26 in `tests/test_docker.py` carry the
+`uv run pytest packages/resumable-evals` runs 110 tests. The 27 in `tests/test_docker.py` carry the
 `docker` marker, so they run only with `-m docker` or `make test-docker`; they build two images and
 skip without Docker. The suite is in CI's `tools` shard and its `src` in `make type-py`. That file averages over 5 s a test and is kept against Tests
 rule 9, as the only test of record and rebuild in a real container (ADR-0131).

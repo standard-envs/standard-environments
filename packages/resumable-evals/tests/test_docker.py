@@ -913,12 +913,20 @@ def test_a_watched_directory_whose_parent_moves_is_watched_again(waiter_box):
     assert in_box(waiter_box, script) == 0
 
 
-def test_the_random_device_opened_nonblocking_reads_nonblocking(image):
-    """O_NONBLOCK reaches the pipe's read end, so a read before the feeder writes
-    returns EAGAIN rather than blocking; a plain open stays blocking."""
+def test_the_random_device_opened_nonblocking_never_reports_eagain(image):
+    """Like the device, a read right after an O_NONBLOCK open gets bytes, not EAGAIN:
+    the pipe is full when open returns, whenever the feeder thread runs."""
     script = (
-        "import os; flags = [os.get_blocking(os.open('/dev/urandom', os.O_RDONLY | f))"
-        " for f in (os.O_NONBLOCK, 0)]; print(flags)"
+        "import os\n"
+        "ok = 0\n"
+        "for _ in range(100):\n"
+        "    fd = os.open('/dev/urandom', os.O_RDONLY | os.O_NONBLOCK)\n"
+        "    try:\n"
+        "        ok += len(os.read(fd, 1)) == 1\n"
+        "    except BlockingIOError:\n"
+        "        pass\n"
+        "    os.close(fd)\n"
+        "print(ok)"
     )
     out = subprocess.run(
         ["docker", "run", "--rm", "-e", f"LD_PRELOAD={RANDPIN}"]
@@ -928,4 +936,16 @@ def test_the_random_device_opened_nonblocking_reads_nonblocking(image):
         text=True,
         check=True,
     ).stdout
-    assert out == "[False, True]\n"
+    assert out == "100\n"
+
+
+def test_a_watched_path_through_a_replaced_symlink_is_watched_again(waiter_box):
+    """A symlinked ancestor swapped atomically to a new tree sends the old target no
+    event; the waiter watches the link itself too and follows the new one."""
+    script = (
+        "mkdir -p /tmp/v1/state /tmp/v2/state && ln -s /tmp/v1 /tmp/cur && "
+        "(sleep 0.3; echo ready > /tmp/v2/state/f; ln -s /tmp/v2 /tmp/cur.new; "
+        "mv -T /tmp/cur.new /tmp/cur) & "
+        "exec python /w.py file 3 /tmp/cur/state/f ready"
+    )
+    assert in_box(waiter_box, script) == 0

@@ -114,7 +114,7 @@ Both exit 1 at the timeout. A missing directory on the path is waited for too: t
 
 ## Status
 
-Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 136 tests; 26 of them run in Docker:
+Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 137 tests; 27 of them run in Docker:
 
 - A container killed mid-episode is rebuilt from its image, and the episode finishes with nothing done twice. `date` inside the container read the pinned step time in both runs.
 - A container running Postgres is killed mid-episode. On the fresh database, the re-executed inserts return the same ids and `created_at`, each exactly its step's pinned time. With the randomness shim, `gen_random_uuid()` replays too. Without the shim, the rebuild diverges on it.
@@ -123,8 +123,8 @@ Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, deter
 - An order queued for a background worker ships while the model thinks in the original run. Without `--idle` the replay cancels it first and diverges; with `--idle` and `--idle-wait` the replay waits for the queue to drain and matches.
 - An agent searching the whole container for recordings, an earlier attempt's archive included, finds nothing, and the container has no bind mounts.
 - Four 0.4 s steps against a 1.4 s limit: an uninterrupted run times out, and so does one that crashed and resumed.
-- A watched directory replaced by a rename, or it or its parent moved away and made again, loses its inotify watch; the waiter watches the path again, and a file written in the new directory still ends the wait.
-- The randomness shim refuses a counter or error-log name planted as a symlink, leaving its target unwritten, pins the device opened by a relative path, and `getentropy` reports a failing kernel source instead of returning unfilled bytes. However much of `/dev/urandom` a process reads, its next `getrandom` gets the same bytes, a signal to the device's feeder does not cut its stream short, a failed `fdopen` leaks no descriptor, and an `O_NONBLOCK` open gets a nonblocking pipe.
+- A watched directory replaced by a rename, moved away and made again (it or its parent), or reached through a symlink that is swapped, loses its inotify watch; the waiter watches the path again, and a file written in the new directory still ends the wait.
+- The randomness shim refuses a counter or error-log name planted as a symlink, leaving its target unwritten, pins the device opened by a relative path, and `getentropy` reports a failing kernel source instead of returning unfilled bytes. However much of `/dev/urandom` a process reads, its next `getrandom` gets the same bytes, a signal to the device's feeder does not cut its stream short, a failed `fdopen` leaks no descriptor, and a read right after an `O_NONBLOCK` open gets bytes, never `EAGAIN`.
 - Real Claude Code in a container, live (run by hand, not in CI, since it needs a credential): the OAuth token stays on the host and is added by the proxy, so the container only has a placeholder.
   - The task called the MCP tool and ran Bash commands printing two `uuid4()`s, a `tempfile` name and `/dev/urandom` bytes.
   - The container was killed after model step 4. A fresh one replayed and checked steps 0–3, went live, and finished the task.
@@ -188,7 +188,7 @@ The model proxy holds the credential and forwards model calls to the provider, s
 
 ```sh
 uv run pytest packages/resumable-evals              # 110 tests, no Docker
-uv run pytest packages/resumable-evals -m docker    # the 26 Docker tests
+uv run pytest packages/resumable-evals -m docker    # the 27 Docker tests
 uv run ruff check packages/resumable-evals
 ```
 
