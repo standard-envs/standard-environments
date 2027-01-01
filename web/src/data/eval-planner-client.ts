@@ -8,6 +8,8 @@ import { DatasetRequestError, errorDetail } from "./dataset-client";
 // The proxy answers dict[str, Any] and checks only the address, so a record keeps every key it arrived with.
 
 /** What is safe in the proxy's address. How long an id may be is the service's rule. */
+// `$` without the `m` flag matches only the end of the input, so a trailing
+// newline fails here. Checked with node against "plan\n" and "plan\r\n" (2027-01-01).
 const PLAN_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
 /**

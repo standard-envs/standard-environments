@@ -181,9 +181,10 @@ describe("eval planner client", () => {
     const signal = new AbortController().signal;
     answer(200, { format: 1, catalog: {} });
     await fetchEvalPlannerCatalog({ signal });
+    expect(calls().map((call) => call.signal)).toEqual([signal]);
     answer(200, detail());
     await createEvalPlan({ request_id: "req-5", name: "Draft" }, { signal });
-    expect(calls().every((call) => call.signal === signal)).toBe(true);
+    expect(calls().map((call) => call.signal)).toEqual([signal]);
   });
 
   it("raises a conflict error for a structured 409, still a DatasetRequestError", async () => {
