@@ -21,6 +21,8 @@ covers:
   - "cli/src/ge_cli/_task_io.py"
   - "cli/tests/test_cli_task_archive.py"
   - "cli/tests/test_task_io.py"
+  - "cli/src/ge_cli/_eval.py"
+  - "cli/tests/test_eval_cli.py"
 depends_on:
   - "okf/architectures/content-addressed-storage.md"
 implements:
@@ -89,3 +91,15 @@ discovery and archive checkout using the stored `se auth` API key:
   Windows-forbidden characters `: < > | " ? *`, trailing spaces/periods, and reserved device names.
   Portable modes (`0755`/`0644`) are restored and failed pulls remove staging and any newly created
   empty parent dirs before atomic no-clobber publish.
+
+`se eval pull <section> <id> [destination] [--revision REV]` reuses that extractor for a saved
+eval artifact. It reads `GET /refinement/eval-artifacts/{section}/{id}`, refuses a `--revision`
+that is not the manifest's current revision, then streams
+`GET /refinement/eval-artifacts/{section}/{id}/archive?revision=<current>`. The section is one of
+`eval-plans`, `edd`, `state-packs`, `eval-builds`, and the id is checked before it enters a URL.
+After extraction it requires the archive's top-level `artifact.json` (or `state-pack.json` for a
+state pack) to name the same id and revision, and the remaining files to equal the manifest's
+`files` table (plus `scenario_files` for a state pack) in path, size, SHA-256 and mode (`0755`
+where the entry says `executable`, else `0644`). A mismatch, an undeclared entry or a dropped
+transfer removes the staging directory and publishes nothing. `se eval ls [--section]` lists
+`GET /refinement/eval-artifacts`. Neither command runs anything it downloads.
