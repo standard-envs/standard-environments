@@ -760,10 +760,15 @@ def test_a_child_process_counts_against_its_lanes_share(
 ) -> None:
     """Where no cap holds the lane's whole process tree, a child a test starts and
     waits for counts too, so a child-heavy test cannot pass its share unseen."""
-    monkeypatch.setenv(bounded_suite.SHARE, "250")
+    # Below a 300 MB child, which macOS's memory compressor held at 150-227 MB resident
+    # (2027-01-02, under memory pressure), and above a lane running a bare test.
+    monkeypatch.setenv(bounded_suite.SHARE, "120")
     child = "import subprocess, sys\n\n\ndef test_child():\n    subprocess.run(\n"
     child += "        [sys.executable, '-c', 'x = b\"x\" * (300 * 1024 * 1024)'],\n"
     child += "        check=True,\n    )\n"
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert _run(plain, {"test_a.py": "def test_a():\n    pass\n"}) == 0
     assert _run(tmp_path, {"test_a.py": child}) == bounded_suite.OVER_BUDGET
 
 
