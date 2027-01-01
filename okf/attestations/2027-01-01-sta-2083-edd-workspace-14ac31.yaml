@@ -50,3 +50,10 @@
   status: pass
   method: "Read the EDD entry again after the edit and after the rebase beside the new Eval library entry, against edd-workspace.tsx (missing, openId) and isEddBoardId in edd-client.ts. Did not re-read the other entries."
   details: "Said that an id no board can have reads as not found before any answer."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T07:30:37.109283Z"
+  kind: reread
+  status: pass
+  method: "Read the EDD entry again after the edit, against edd-workspace.tsx (missing, openId, board, the two dialog resets and the Failure rows) and isEddBoardId in edd-client.ts. Did not re-read the other entries."
+  details: "Said that a loaded board that is answered 404 also reads as not found, with no Retry."

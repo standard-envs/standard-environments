@@ -140,10 +140,14 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
     return <Failure text={eddErrorMessage(boardsQuery.error, "Could not load your EDD boards.")} onRetry={() => void boardsQuery.refetch()} />;
   }
   if (!boardsQuery.data) return <p role="status" className="font-mono text-[11px] text-faint">Loading EDD boards…</p>;
-  const board = boardQuery.data;
   // An id no board can have may be a crafted link, so nothing acts on it even before the read answers.
-  const missing = !board && (isEddNotFound(boardQuery.error) || Boolean(activeBoardId && !isEddBoardId(activeBoardId)));
+  const missing = isEddNotFound(boardQuery.error) || Boolean(activeBoardId && !isEddBoardId(activeBoardId));
+  // A preview open on a board that went missing must not open again on the next one.
+  if (missing && scaffoldOpen) setScaffoldOpen(false);
+  if (missing && briefStage) setBriefStage(null);
   const openId = missing ? null : activeBoardId;
+  const board = openId ? boardQuery.data : undefined;
+  const unlisted = activeBoardId && !boards.some((item) => item.id === activeBoardId) ? activeBoardId : null;
   const draft = drafts.draftOf(activeBoardId ?? "");
 
   return (
@@ -156,7 +160,8 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             <label className="flex min-w-0 items-center gap-2">
               <span className={EDD_LABEL}>Board</span>
               <select aria-label="EDD board" className="input min-w-0 max-w-full text-[13px]" value={activeBoardId ?? ""} disabled={boards.length === 0} onChange={(e) => show(e.target.value, view)}>
-                {!activeBoardId ? <option value="">No boards yet</option> : boards.some((item) => item.id === activeBoardId) ? null : <option value={activeBoardId}>{activeBoardId}</option>}
+                {!activeBoardId ? <option value="">No boards yet</option> : null}
+                {unlisted ? <option value={unlisted}>{unlisted}</option> : null}
                 {boards.map((item) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
               </select>
             </label>
@@ -187,11 +192,11 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           <p>No EDD boards yet.</p>
           {canWrite ? <button type="button" className="button-primary" onClick={() => setNewOpen(true)}>Create your first board</button> : null}
         </div>
-      ) : missing || (!board && boardQuery.isError) ? (
-        <Failure text={missing ? "Board not found." : eddErrorMessage(boardQuery.error, "Could not load board.")} onRetry={() => void boardQuery.refetch()} />
-      ) : !board ? (
-        <p role="status" className="font-mono text-[11px] text-faint">Loading board…</p>
-      ) : (
+      ) : null}
+      {missing ? <Failure text="Board not found." /> : null}
+      {openId && !board && boardQuery.isError ? <Failure text={eddErrorMessage(boardQuery.error, "Could not load board.")} onRetry={() => void boardQuery.refetch()} /> : null}
+      {openId && !board && !boardQuery.isError ? <p role="status" className="font-mono text-[11px] text-faint">Loading board…</p> : null}
+      {board ? (
         <div className="grid min-w-0 gap-3">
           {boardQuery.isError ? <Failure text={`Could not refresh board: ${eddErrorMessage(boardQuery.error, "request failed")}`} onRetry={() => void boardQuery.refetch()} /> : null}
           {view === "paths" ? (
@@ -199,20 +204,23 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
               board={{ ...board, ...pathsUpdate(board, draft.paths) }} canWrite={canWrite} dirty={Object.keys(draft.paths).length > 0} status={draft.status.paths}
               onEdit={(id, patch) => drafts.edit(board.id, "paths", id, patch)} onSave={() => saveEdits(board.id, "paths")} onDiscard={() => drafts.discard(board.id, "paths")}
             />
-          ) : view === "seed" ? (
+          ) : null}
+          {view === "seed" ? (
             <EddSeedView
               board={{ ...board, ...nodesUpdate(board, draft.nodes) }} canWrite={canWrite} dirty={Object.keys(draft.nodes).length > 0} status={draft.status.nodes}
               onEdit={(id, patch) => drafts.edit(board.id, "nodes", id, patch)} onSave={() => saveEdits(board.id, "nodes")} onDiscard={() => drafts.discard(board.id, "nodes")}
               onOpenBrief={() => setBriefStage("seed_world")} onOpenScaffold={() => setScaffoldOpen(true)}
             />
-          ) : view === "agent" ? (
+          ) : null}
+          {view === "agent" ? (
             <EddAgentLoopView
               board={board} canWrite={canWrite} draft={draft.log} status={draft.status.log}
               onEdit={(patch) => drafts.editLog(board.id, patch)} onSubmit={() => logIteration(board)} onOpenBrief={setBriefStage}
             />
-          ) : <EddBoardSummary board={board} />}
+          ) : null}
+          {view === "board" ? <EddBoardSummary board={board} /> : null}
         </div>
-      )}
+      ) : null}
 
       {newOpen ? <EddNewBoardModal userId={userId} onCreated={handleCreated} onClose={() => setNewOpen(false)} /> : null}
       {deleting ? (
@@ -372,14 +380,14 @@ function EddBriefModal({ userId, boardId, stage, onChangeStage, onClose }: { use
           </div>
           {!briefQuery.data && briefQuery.isError ? (
             <Failure text={eddErrorMessage(briefQuery.error, "Could not load stage brief.")} onRetry={() => void briefQuery.refetch()} />
-          ) : !briefQuery.data ? (
-            <p role="status" className="font-mono text-[11px] text-faint">Generating brief preview…</p>
-          ) : (
+          ) : null}
+          {!briefQuery.data && !briefQuery.isError ? <p role="status" className="font-mono text-[11px] text-faint">Generating brief preview…</p> : null}
+          {briefQuery.data ? (
             <>
               {briefQuery.isError ? <Failure text={`Could not refresh brief: ${eddErrorMessage(briefQuery.error, "request failed")}`} onRetry={() => void briefQuery.refetch()} /> : null}
               <EddPaperMarkdown markdown={briefQuery.data.markdown} />
             </>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

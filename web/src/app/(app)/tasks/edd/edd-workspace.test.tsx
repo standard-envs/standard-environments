@@ -564,9 +564,35 @@ describe("EddWorkspace", () => {
 
     expect(await screen.findByText("Board not found.")).toBeVisible();
     expect(screen.getByLabelText("EDD board")).toHaveValue("missing-board");
-    for (const name of ["Delete board", "Brief", "Validate & Compose"]) {
+    for (const name of ["Delete board", "Brief", "Validate & Compose", "Retry"]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
+  });
+
+  it("drops a loaded board and its actions once a later read says it is gone, and opens nothing on the next board", async () => {
+    vi.mocked(eddClient.fetchEddBoards).mockResolvedValue({ boards: [{ id: "payments-eval", name: "Payments Eval" }, { id: "alerts-eval", name: "Alerts Eval" }] });
+    vi.spyOn(eddClient, "validateEddBoard").mockResolvedValue({ ok: true, verdict: "ready", checks: [] });
+    vi.spyOn(eddClient, "previewEddScaffold").mockResolvedValue({ files: [], services: [] });
+    const user = userEvent.setup();
+    const { client } = renderWorkspace({ board: "payments-eval" });
+    await screen.findByDisplayValue("Primary checkout");
+    await user.click(screen.getByRole("button", { name: "Validate & Compose" }));
+    await screen.findByRole("dialog", { name: "Validate and Compose Preview" });
+
+    vi.mocked(eddClient.fetchEddBoard).mockRejectedValueOnce(new DatasetRequestError("Board not found", 404));
+    await act(async () => { await client.invalidateQueries({ queryKey: eddKeys.board(USER_ID, "payments-eval") }); });
+
+    expect(await screen.findByText("Board not found.")).toBeVisible();
+    expect(screen.queryByDisplayValue("Primary checkout")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    for (const name of ["Delete board", "Brief", "Validate & Compose", "Retry"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ id: "alerts-eval", name: "Alerts Eval" }));
+    await user.selectOptions(screen.getByLabelText("EDD board"), "alerts-eval");
+    expect(await screen.findByRole("button", { name: "Brief" })).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("says an id no board can have is not found, as the proxy answers, and offers no actions on it", async () => {

@@ -93,9 +93,9 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
             </div>
             {!validateQuery.data && validateQuery.isError ? (
               <Failure text={eddErrorMessage(validateQuery.error, "Could not validate board.")} onRetry={() => void validateQuery.refetch()} />
-            ) : !parsedVal ? (
-              <p role="status" className="font-mono text-[11px] text-faint">Validating board…</p>
-            ) : (
+            ) : null}
+            {!validateQuery.data && !validateQuery.isError ? <p role="status" className="font-mono text-[11px] text-faint">Validating board…</p> : null}
+            {parsedVal ? (
               <>
                 {validateQuery.isError ? <Failure text={`Could not refresh validation: ${eddErrorMessage(validateQuery.error, "request failed")}`} onRetry={() => void validateQuery.refetch()} /> : null}
                 {parsedVal.checks.length === 0 ? (
@@ -115,7 +115,7 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
                   </ul>
                 )}
               </>
-            )}
+            ) : null}
           </section>
 
           <section aria-label="Pull with CLI" className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
@@ -138,9 +138,9 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
             </div>
             {!scaffoldQuery.data && scaffoldQuery.isError ? (
               <Failure text={eddErrorMessage(scaffoldQuery.error, "Could not preview scaffold.")} onRetry={() => void scaffoldQuery.refetch()} />
-            ) : !scaffold ? (
-              <p role="status" className="font-mono text-[11px] text-faint">Loading scaffold preview…</p>
-            ) : (
+            ) : null}
+            {!scaffoldQuery.data && !scaffoldQuery.isError ? <p role="status" className="font-mono text-[11px] text-faint">Loading scaffold preview…</p> : null}
+            {scaffold ? (
               <>
                 {scaffoldQuery.isError ? <Failure text={`Could not refresh scaffold preview: ${eddErrorMessage(scaffoldQuery.error, "request failed")}`} onRetry={() => void scaffoldQuery.refetch()} /> : null}
                 {scaffold.services.length > 0 ? (
@@ -155,7 +155,11 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
                             <td className="px-3 py-2 font-mono text-text">{svc.name}</td>
                             <td className="px-3 py-2 text-muted">{humanToken(svc.backing)}</td>
                             <td className="px-3 py-2 font-mono tabular-nums text-muted">{svc.port ?? "—"}</td>
-                            <td className="px-3 py-2">{svc.seed_ready === undefined ? <span className="text-faint">—</span> : <Chip tone={svc.seed_ready ? "ok" : "warn"}>{svc.seed_ready ? "Ready" : "Needs seed"}</Chip>}</td>
+                            <td className="px-3 py-2">
+                              {svc.seed_ready === undefined ? <span className="text-faint">—</span> : null}
+                              {svc.seed_ready === true ? <Chip tone="ok">Ready</Chip> : null}
+                              {svc.seed_ready === false ? <Chip tone="warn">Needs seed</Chip> : null}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -188,7 +192,7 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
                   </div>
                 ) : null}
               </>
-            )}
+            ) : null}
           </section>
         </div>
       </div>

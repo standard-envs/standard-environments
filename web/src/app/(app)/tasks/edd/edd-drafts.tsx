@@ -126,6 +126,7 @@ export function EddEditorHeader({
   title: string; badge?: ReactNode; actions?: ReactNode; saveLabel: string; savedText: string;
   canWrite: boolean; dirty: boolean; status: EddSaveStatus; onSave: () => void; onDiscard: () => void; children?: ReactNode;
 }) {
+  const saveText = status.busy ? "Saving…" : saveLabel;
   return (
     <div className="surface-card grid min-w-0 gap-3 p-4">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
@@ -136,7 +137,7 @@ export function EddEditorHeader({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {actions}
           {canWrite && dirty ? <button type="button" className="button-secondary" disabled={status.busy} onClick={onDiscard}>Discard</button> : null}
-          {canWrite ? <button type="button" className="button-primary" disabled={status.busy || !dirty} onClick={onSave}>{status.busy ? "Saving…" : saveLabel}</button> : null}
+          {canWrite ? <button type="button" className="button-primary" disabled={status.busy || !dirty} onClick={onSave}>{saveText}</button> : null}
         </div>
       </div>
       {children}

@@ -214,8 +214,10 @@ export function parseScaffoldPreview(data: EddScaffoldPreviewResponse) {
 }
 
 /** Format a byte count concisely for mono file tables. */
-export const formatBytes = (bytes: number | undefined): string =>
-  bytes === undefined || !Number.isFinite(bytes) ? "—" : bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+export function formatBytes(bytes: number | undefined): string {
+  if (bytes === undefined || !Number.isFinite(bytes)) return "—";
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+}
 
 /** True when an error is an HTTP 404 response. */
 export const isEddNotFound = (error: unknown): boolean => error instanceof DatasetRequestError && error.status === 404;
