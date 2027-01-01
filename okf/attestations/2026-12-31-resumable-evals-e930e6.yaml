@@ -193,3 +193,10 @@
   status: pass
   method: "Review round 9: read the Tests and episode.json passages against tests/ (105 unmarked, 24 docker-marked) and orchestrator.run (a final status returns before any attempt; an interrupted archive is finished and counted), PYTHONHASHSEED (seed mod 2**32) and _random_fallbacks (regular file only, one-shot deadline). The rest of the note was not re-read."
   details: "Counts 101/23 become 105/24."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T22:53:48.225309Z"
+  kind: reread
+  status: pass
+  method: "Review round 10: read the waiter and Tests paragraphs against waiter.wait_file (ancestors watched for IN_MOVE_SELF; any move drops every watch and re-watches the path) and tests/ (105 unmarked, 25 docker-marked). The rest of the note was not re-read."
+  details: "The waiter follows a moved ancestor; Docker count 25."

@@ -64,19 +64,29 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
         sys.exit(f"waiter: inotify: {os.strerror(ctypes.get_errno())}")
     mask = IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_MOVE_SELF
     target, watched = os.path.dirname(os.path.abspath(path)), ""
+    wds: set[int] = set()  # every watch held: the nearest directory and its ancestors
     regex = re.compile(pattern)
     while True:  # each pass watches, reads the file once, then waits for the next event
         nearest = target
         while not os.path.isdir(nearest):
             nearest = os.path.dirname(nearest)
         if nearest != watched:  # a directory on the path appeared: watch closer to it
-            if libc.inotify_add_watch(fd, nearest.encode(), mask) < 0:
+            # the ancestors only for their own moves, which tell the nearest nothing
+            chain, d = [(nearest, mask)], nearest
+            while d != os.path.dirname(d):
+                d = os.path.dirname(d)
+                chain.append((d, IN_MOVE_SELF))
+            for d, bits in chain:
+                wd = libc.inotify_add_watch(fd, d.encode(), bits)
+                if wd < 0:
+                    break
+                wds.add(wd)
+            else:
+                watched = nearest
+            if watched != nearest:
                 if ctypes.get_errno() == errno.ENOENT:  # gone since isdir: look again
                     continue
-                sys.exit(
-                    f"waiter: inotify on {nearest}: {os.strerror(ctypes.get_errno())}"
-                )
-            watched = nearest
+                sys.exit(f"waiter: inotify on {d}: {os.strerror(ctypes.get_errno())}")
         try:
             with open(path, errors="replace") as f:
                 if regex.search(f.read()):
@@ -98,11 +108,13 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
             at = 0
             while at + header <= len(batch):
                 wd, event, _, name_len = struct.unpack_from("iIII", batch, at)
-                # watch the path again: the old directory is gone or moved elsewhere
+                # watch the path again: a directory on it is gone or moved elsewhere
                 if event & (IN_IGNORED | IN_MOVE_SELF):
                     watched = ""
-                if event & IN_MOVE_SELF:  # its files' events no longer concern us
-                    libc.inotify_rm_watch(fd, wd)
+                if event & IN_MOVE_SELF:  # the moved tree's events no longer concern us
+                    for held in wds:
+                        libc.inotify_rm_watch(fd, held)
+                    wds.clear()
                 at += header + name_len
 
 

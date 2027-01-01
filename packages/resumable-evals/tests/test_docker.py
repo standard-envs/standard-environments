@@ -900,3 +900,14 @@ def test_a_failed_fdopen_of_the_random_device_leaks_no_descriptor(image):
         check=True,
     ).stdout
     assert out == "50 0\n"
+
+
+def test_a_watched_directory_whose_parent_moves_is_watched_again(waiter_box):
+    """Moving an ancestor tells the watched directory nothing, so the waiter watches
+    its ancestors' moves too and follows the path into the replacement tree."""
+    script = (
+        "mkdir -p /tmp/c/s && (sleep 0.3; mv /tmp/c /tmp/c-old && mkdir -p /tmp/c/s; "
+        "sleep 0.3; echo ready > /tmp/c/s/f) & "
+        "exec python /w.py file 3 /tmp/c/s/f ready"
+    )
+    assert in_box(waiter_box, script) == 0

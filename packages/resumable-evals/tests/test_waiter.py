@@ -47,4 +47,4 @@ def test_a_directory_gone_before_its_watch_is_added_is_looked_for_again(
     monkeypatch.setattr(waiter.ctypes, "CDLL", lambda *a, **k: Libc())
     monkeypatch.setattr(waiter.ctypes, "get_errno", lambda: errno.ENOENT)
     assert waiter.wait_file(time.monotonic() + 1, str(tmp_path / "f"), "ready")
-    assert len(adds) == 2
+    assert adds[0] == adds[1]  # the nearest directory, looked for and watched again
