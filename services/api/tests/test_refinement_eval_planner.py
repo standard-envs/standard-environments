@@ -991,3 +991,15 @@ def test_planner_scan_responses(planner, path) -> None:
     """Document both scanner and draft failures."""
     responses = planner.app.openapi()["paths"][path]["post"]["responses"]
     assert {"402", "404", "409", "422", "429", "502", "503"} <= responses.keys()
+
+
+@pytest.mark.parametrize("plan_id", ["Bad.ID", "bad/path", "-lead", "plan\n"])
+async def test_bad_create_id_stops_before_scan(
+    planner, connected_planner, github, plan_id
+) -> None:
+    """Reject malformed draft IDs before looking up or reading a connection."""
+    result = await connected_planner.post(PLANS, json={**CREATE, "plan_id": plan_id})
+    assert result.status_code == 422
+    planner.session.scalar.assert_not_awaited()
+    assert github.archives == 0
+    assert not planner.calls

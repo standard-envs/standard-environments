@@ -447,7 +447,7 @@ class CreateScannedPlan(PlanScan):
     """Initial draft metadata and scope for a repository scan."""
 
     name: str = ""
-    plan_id: str | None = None
+    plan_id: Annotated[str, Field(pattern=f"^{PLAN_ID.pattern}$")] | None = None
     description: str = ""
     base_gym: str | None = None
     goal: str | None = None
