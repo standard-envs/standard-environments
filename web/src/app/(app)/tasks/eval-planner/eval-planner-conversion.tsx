@@ -258,6 +258,10 @@ export function EvalPlannerConversion({
   else if (filter === "matched") visibleItems = matchedItems;
   const tierEntries = [...conversion.counts.entries()].filter(([, count]) => count > 0);
   const fidelityText = fidelityLine(conversion.fidelity_counts);
+  const collectorText = conversion.collector_count
+    ? `${conversion.collector_count} ${conversion.collector_count === 1 ? "collector" : "collectors"}`
+    : "";
+  const inScopeDetail = [fidelityText, collectorText].filter(Boolean).join(" · ");
   const emptyText = conversion.items.length === 0 && filter === "all"
     ? "No in-scope components."
     : "No components match this filter.";
@@ -270,15 +274,10 @@ export function EvalPlannerConversion({
       ) : null}
       <section aria-label="Conversion summary">
         <TileGrid>
-          <SummaryTile label="In scope" value={conversion.in_scope_count} detail={fidelityText} />
+          <SummaryTile label="In scope" value={conversion.in_scope_count} detail={inScopeDetail} />
           <SummaryTile label="Unresolved gaps" value={conversion.gap_count} tone={conversion.gap_count > 0 ? "text-err" : "text-ok"} />
           <SummaryTile label="Matched" value={matchedItems.length} tone="text-ok" />
-          <SummaryTile
-            label="Excluded"
-            value={conversion.excluded_count}
-            tone="text-muted"
-            detail={conversion.collector_count === null ? "" : `${conversion.collector_count} ${conversion.collector_count === 1 ? "collector" : "collectors"}`}
-          />
+          <SummaryTile label="Excluded" value={conversion.excluded_count} tone="text-muted" />
           {tierEntries.length > 0 ? (
             <Tile className="gap-2 p-4">
               <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-faint">Resolution tiers</span>

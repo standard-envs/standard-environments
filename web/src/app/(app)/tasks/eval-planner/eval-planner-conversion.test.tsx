@@ -188,16 +188,11 @@ it("renders summary tiles, resolution tiers, excluded items, and all grounded it
   expect(screen.getByText("2027-01-01T08:00:00Z")).toBeVisible();
 
   const summary = screen.getByRole("region", { name: "Conversion summary" });
-  expect(within(summary).getByText("In scope")).toBeVisible();
-  expect(within(summary).getByText("6")).toBeVisible();
-  expect(within(summary).getByText("4 extended · 2 simplified")).toBeVisible();
-  expect(within(summary).getByText("Unresolved gaps")).toBeVisible();
-  expect(within(summary).getByText("2")).toBeVisible();
-  expect(within(summary).getByText("Matched")).toBeVisible();
-  expect(within(summary).getByText("4")).toBeVisible();
-  expect(within(summary).getByText("Excluded")).toBeVisible();
-  expect(within(summary).getByText("1")).toBeVisible();
-  expect(within(summary).getByText("1 collector")).toBeVisible();
+  expect(within(summary).getByText("In scope").parentElement).toHaveTextContent("In scope64 extended · 2 simplified · 1 collector");
+  expect(within(summary).getByText("Unresolved gaps").parentElement).toHaveTextContent("Unresolved gaps2");
+  expect(within(summary).getByText("Matched").parentElement).toHaveTextContent("Matched4");
+  expect(within(summary).getByText("Excluded").parentElement).toHaveTextContent("Excluded1");
+  expect(within(summary).getByText("Excluded").parentElement).not.toHaveTextContent("collector");
   expect(within(summary).getByText("Emulator 2")).toBeVisible();
   expect(within(summary).getByText("Gym component 1")).toBeVisible();
   expect(within(summary).getByText("Real container 1")).toBeVisible();
