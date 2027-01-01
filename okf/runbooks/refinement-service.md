@@ -21,6 +21,7 @@ sources:
   - resource: "services/api/src/ge_api/routers/internal_refinement.py"
   - resource: "infra/refinement/main.tf"
   - resource: "infra/refinement/outputs.tf"
+  - resource: "infra/refinement/variables.tf"
   - resource: "infra/refinement/job_events.tf"
   - resource: "services/api/src/ge_api/services/api_proxy.py"
   - resource: "services/worker/src/ge_worker/batch_events.py"
@@ -31,6 +32,7 @@ related:
   - "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
   - "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
   - "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  - "okf/adrs/adr-0136-direct-state-pack-uploads.md"
   - "okf/architectures/trace-data.md"
   - "okf/runbooks/main-vm.md"
 depends_on: []
@@ -194,6 +196,25 @@ calls as the Batch worker's account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`), whi
 **A local service.** A local worker sends it events only from a database of its own, made by
 `mise run dev:db`. On the shared one it sends none, whatever address it has, and logs nothing
 about it: the events would be marked delivered, and the real service would not get them.
+
+## State Pack staging
+
+Before merging the first [direct upload](../adrs/adr-0136-direct-state-pack-uploads.md)
+configuration, confirm that `state-pack-uploads/` is unused in
+`<project>-refinement`. Show the owner the actual Terraform plan lines for
+that bucket. Check for one `Delete` rule with `age = 1` and
+`matches_prefix = ["state-pack-uploads/"]`. [Deploy](main-vm.md#after-a-merge-that-changes-the-vms-config)
+applies this root on release.
+
+After rollout, supply the service with `deploy.pack_upload_signer` and
+`deploy.bucket` from the same Terraform output. Before enabling browser
+uploads, check a [Cloud Storage XML preflight](https://docs.cloud.google.com/storage/docs/cross-origin)
+from each configured `hub_origins` entry. Request `PUT` with `Content-Type`,
+`x-goog-content-length-range` and `x-goog-if-generation-match`. Verify that
+`Access-Control-Allow-Origin` matches the requesting origin, that the allowed
+methods and headers include the request, and that the response omits
+`Access-Control-Allow-Credentials`. An unlisted origin should receive no
+allow-origin header, even on HTTP 200.
 
 ## Replace the key
 

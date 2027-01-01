@@ -13,6 +13,7 @@ sources:
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0121-committed-eval-reads.md"
+  - "okf/adrs/adr-0136-direct-state-pack-uploads.md"
   - "okf/architectures/trace-data.md"
   - "okf/architectures/run-submission.md"
 links:
@@ -59,7 +60,9 @@ selects the board by ID and includes the scaffold by default.
 Accept a browser session or a personal key with push access for State Pack uploads.
 A key mapped to a workflow cannot write to the owner's library. Stream the
 gzip tar through the app so the CLI can use its existing login. The service
-checks the archive before storage.
+checks the archive before storage. For larger packs, keep the same owner
+checks and [stage files directly in Cloud Storage](adr-0136-direct-state-pack-uploads.md)
+before publishing the saved copy.
 
 ## Consequences
 

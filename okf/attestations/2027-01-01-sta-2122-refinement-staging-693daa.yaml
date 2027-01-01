@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0136-direct-state-pack-uploads.md"
+  by: "agent6/sta-2122-refinement-staging"
+  at: "2027-01-01T23:02:19.950859Z"
+  kind: reread
+  status: pass
+  method: "Read the staging sections and ADRs against infra/refinement/main.tf, variables.tf, outputs.tf, database.tf and tests/access.tftest.hcl. Checked gzip authorization and limits in routers/refinement.py and release ordering in terraform-roots.toml and deploy.yml. No live verification or review of unrelated runbook and control plane sections."
+  details: "STA-2122 documents the upload signer, staging prefix, browser origins and one-day lifecycle rule."
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "agent6/sta-2122-refinement-staging"
+  at: "2027-01-01T23:02:19.950859Z"
+  kind: reread
+  status: pass
+  method: "Read the staging sections and ADRs against infra/refinement/main.tf, variables.tf, outputs.tf, database.tf and tests/access.tftest.hcl. Checked gzip authorization and limits in routers/refinement.py and release ordering in terraform-roots.toml and deploy.yml. No live verification or review of unrelated runbook and control plane sections."
+  details: "STA-2122 documents the upload signer, staging prefix, browser origins and one-day lifecycle rule."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent6/sta-2122-refinement-staging"
+  at: "2027-01-01T23:02:19.950859Z"
+  kind: reread
+  status: pass
+  method: "Read the staging sections and ADRs against infra/refinement/main.tf, variables.tf, outputs.tf, database.tf and tests/access.tftest.hcl. Checked gzip authorization and limits in routers/refinement.py and release ordering in terraform-roots.toml and deploy.yml. No live verification or review of unrelated runbook and control plane sections."
+  details: "STA-2122 documents the upload signer, staging prefix, browser origins and one-day lifecycle rule."
+- note: "okf/runbooks/refinement-service.md"
+  by: "agent6/sta-2122-refinement-staging"
+  at: "2027-01-01T23:02:19.950859Z"
+  kind: reread
+  status: pass
+  method: "Read the staging sections and ADRs against infra/refinement/main.tf, variables.tf, outputs.tf, database.tf and tests/access.tftest.hcl. Checked gzip authorization and limits in routers/refinement.py and release ordering in terraform-roots.toml and deploy.yml. No live verification or review of unrelated runbook and control plane sections."
+  details: "STA-2122 documents the upload signer, staging prefix, browser origins and one-day lifecycle rule."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent6/sta-2122-refinement-staging"
+  at: "2027-01-01T23:02:21.467120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement, signBlob, state-pack-uploads/, pack_upload_signer and hub_origins. Matches concern database connections or job metering. Did not reread either note in full."
+  details: "STA-2122 changes the refinement bucket section of gcp-control-plane.md."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent6/sta-2122-refinement-staging"
+  at: "2027-01-01T23:02:21.467120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement, signBlob, state-pack-uploads/, pack_upload_signer and hub_origins. Matches concern database connections or job metering. Did not reread either note in full."
+  details: "STA-2122 changes the refinement bucket section of gcp-control-plane.md."
