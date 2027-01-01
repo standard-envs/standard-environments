@@ -94,6 +94,20 @@ describe("edd client", () => {
     expect(JSON.parse(call?.body ?? "")).toEqual({ name: "Board", goal: "ship" });
   });
 
+  it("updates a board with only the fields it was given", async () => {
+    answer(200, BOARD);
+    await updateEddBoard("board-1", { name: "Renamed" });
+    const [call] = calls();
+    expect(call).toMatchObject({ method: "PUT", url: "/api/ge/refinement/edd/boards/board-1" });
+    expect(JSON.parse(call?.body ?? "")).toEqual({ name: "Renamed" });
+  });
+
+  it("refuses an update whose id names another board", async () => {
+    answer(200, BOARD);
+    await expect(updateEddBoard("board-1", { id: "board-2" })).rejects.toThrow(/board id/);
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  });
+
   it("updates a board with the document it was given", async () => {
     answer(200, BOARD);
     await updateEddBoard("board-1", BOARD);

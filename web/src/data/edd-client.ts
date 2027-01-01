@@ -69,6 +69,10 @@ export const eddBoardSchema = z
   .passthrough();
 export type EddBoard = z.infer<typeof eddBoardSchema>;
 
+/** Fields sent over a stored board. The service merges them, then rebuilds the rest. */
+export const eddBoardUpdateInputSchema = eddBoardSchema.partial().passthrough();
+export type EddBoardUpdateInput = z.infer<typeof eddBoardUpdateInputSchema>;
+
 export const createEddBoardInputSchema = z
   .object({
     id: z.string().nullable().optional(),
@@ -167,11 +171,15 @@ export async function createEddBoard(input: CreateEddBoardInput): Promise<EddBoa
   );
 }
 
-// The body is a whole board. The service rebuilds one from what it receives and fills the
-// rest with defaults, so a partial body would wipe the stored graph, paths and iterations.
-/** The board after the service stores this whole board over its own. */
-export async function updateEddBoard(boardId: string, board: EddBoard): Promise<EddBoard> {
-  const body = eddBoardSchema.parse(board);
+/** The board after the service merges these fields over its own. */
+export async function updateEddBoard(
+  boardId: string,
+  updates: EddBoardUpdateInput,
+): Promise<EddBoard> {
+  const body = eddBoardUpdateInputSchema.parse(updates);
+  if (body.id !== undefined && body.id !== boardId) {
+    throw new Error(`board id ${JSON.stringify(body.id)} does not match ${JSON.stringify(boardId)}`);
+  }
   return eddBoardSchema.parse(
     await datasetJson(boardPath(boardId), undefined, false, "PUT", body),
   );
