@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "grok/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:07:23.619976Z"
+  kind: reread
+  status: unknown
+  method: "Read adr-0133 in full after writing it. Read adr-0086 decision 3 (lines 228-232) and consequences (278-282). Read live-events.md refinement_evals row (line 693) after editing it. Read refinement-service.md lines 39-46 after editing them. Did not re-read the rest of live-events.md or the runbook."
+  details: "EDD proxy claims and the refinement_evals notice on a stored board change.\nRetraction: Retracted: the earlier method said the ADR was read in full before this stamp, and the only look before it was an awk length filter plus a one-line description edit.\nThe read in full happened after the stamp."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "grok/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:07:23.619976Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0133 in full after writing it. Read adr-0086 decision 3 (lines 228-232) and consequences (278-282). Read live-events.md refinement_evals row (line 693) after editing it. Read refinement-service.md lines 39-46 after editing them. Did not re-read the rest of live-events.md or the runbook."
+  details: "EDD proxy claims and the refinement_evals notice on a stored board change."
+- note: "okf/architectures/live-events.md"
+  by: "grok/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:07:23.619976Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0133 in full after writing it. Read adr-0086 decision 3 (lines 228-232) and consequences (278-282). Read live-events.md refinement_evals row (line 693) after editing it. Read refinement-service.md lines 39-46 after editing them. Did not re-read the rest of live-events.md or the runbook."
+  details: "EDD proxy claims and the refinement_evals notice on a stored board change."
+- note: "okf/runbooks/refinement-service.md"
+  by: "grok/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:07:23.619976Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0133 in full after writing it. Read adr-0086 decision 3 (lines 228-232) and consequences (278-282). Read live-events.md refinement_evals row (line 693) after editing it. Read refinement-service.md lines 39-46 after editing them. Did not re-read the rest of live-events.md or the runbook."
+  details: "EDD proxy claims and the refinement_evals notice on a stored board change."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "grok/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:09:39.385119Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0133-hosted-edd-whiteboard.md lines 1-48 in full on 2027-01-01 after the retraction, which is the whole file."
+  details: "EDD proxy claims and the refinement_evals notice on a stored board change."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "claude/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:28:58.590879Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its last edit against refinement_edd.py in full, sign() in refinement_claim.py, read(), preview(), write() and _refuse() in refinement_service.py, and require_session in deps.py. Checked the service's side in trace-to-skill PR 284 at e658a4fe (service/edd.py), which is not merged."
+  details: "Previews have their own call, the id length is left to the service, and updating a board is no longer called replacing it."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:29:00.127307Z"
+  kind: reread
+  status: pass
+  method: "Read the new STA-2071 paragraph and decision 3 (App to service) against sign() and refinement_edd.py. The rest of the note was not re-read."
+  details: "Names the EDD whiteboard routes and links ADR-0133."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:29:01.672841Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement_evals row against _change() and the three preview routes in refinement_edd.py. The rest of the note was not re-read."
+  details: "A stored EDD board change sends refinement_evals; previews do not."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:29:03.228494Z"
+  kind: reread
+  status: pass
+  method: "Read the opening section, lines 39-48, against sign() in refinement_claim.py. The rest of the runbook was not re-read."
+  details: "may_act is a keyword on sign() that only narrows an owner's claim."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:29:04.799983Z"
+  kind: reread
+  status: pass
+  method: "Read the new STA-2071 paragraph against the ten regenerated rows in web/rest-inventory.json and the three new marks. Read the Kinds section. The rest of the note was not re-read."
+  details: "Ten EDD operations, three of them marked as reads."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:29:06.318307Z"
+  kind: reread
+  status: pass
+  method: "Read the new STA-2071 sentence and the Initial guides paragraphs around it against the two EDD blocks in docs_seed/tasks.json. The rest of the note was not re-read."
+  details: "The Hub guide describes the EDD whiteboard API."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-2071-refinement-edd-proxy"
+  at: "2027-01-01T02:29:07.761213Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md changed. Searched in-app-docs.md for live-events, live event, refinement, docs_seed and evals: it lists live-events.md as a source and mentions docs_seed once. Not otherwise re-read."
+  details: "The refinement_evals row gained a sentence; this note says nothing about that subject."

@@ -68,8 +68,15 @@ def key_id(key: Ed25519PublicKey) -> str:
     return hashlib.sha256(key.public_bytes_raw()).hexdigest()[:16]
 
 
-def sign(viewer_id: str, workflows: OwnedWorkflows, key: Ed25519PrivateKey) -> str:
-    """A new claim that *viewer_id* may see *workflows*, and act if they own them."""
+def sign(
+    viewer_id: str,
+    workflows: OwnedWorkflows,
+    key: Ed25519PrivateKey,
+    *,
+    may_act: bool | None = None,
+) -> str:
+    """A new claim that *viewer_id* may see *workflows*, and act if they own them.
+    *may_act* false takes that from an owner; true gives it to nobody else."""
     now = int(time.time())
     claim = {
         "iss": ISSUER,
@@ -78,7 +85,7 @@ def sign(viewer_id: str, workflows: OwnedWorkflows, key: Ed25519PrivateKey) -> s
         "sub": viewer_id,
         "owner": workflows.owner_id,
         "workflows": [str(workflow_id) for workflow_id in workflows.workflow_ids],
-        "may_act": viewer_id == workflows.owner_id,
+        "may_act": viewer_id == workflows.owner_id and may_act is not False,
         "iat": now,
         "exp": now + CLAIM_SECONDS,
         "jti": str(uuid4()),

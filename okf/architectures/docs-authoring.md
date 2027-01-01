@@ -68,6 +68,9 @@ Getting started also explains the neutral navigation and Reload action when acco
 verification is unavailable, without a verified account's views or actions. See
 [WorkOS auth foundation](../runbooks/workos-auth-foundation.md#user-and-request-flow).
 
+The Hub guide describes the owner-only EDD whiteboard API: its reads, previews, stored
+changes and refusals (STA-2071).
+
 The checked-in guides, listed parents first in `services/api/src/ge_api/docs_seed.json`,
 distill the cited OKF notes in application navigation order and are maintained manually.
 Each navigation section has a top-level guide (`tasks` is titled `Hub`, `credentials`

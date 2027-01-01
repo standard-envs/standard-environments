@@ -4389,6 +4389,26 @@
         "title": "Body_uploadImage",
         "type": "object"
       },
+      "BriefRequest": {
+        "additionalProperties": false,
+        "description": "Which stage a preview brief is for.",
+        "properties": {
+          "stage": {
+            "default": "design_and_build",
+            "enum": [
+              "seed_world",
+              "design_and_build",
+              "analyze_local",
+              "run_and_debug",
+              "graduate_to_eval"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "title": "BriefRequest",
+        "type": "object"
+      },
       "BundleIngestResponse": {
         "properties": {
           "archive_digest": {
@@ -6256,6 +6276,57 @@
         ],
         "title": "CostMeasurementSource",
         "type": "string"
+      },
+      "CreateBoard": {
+        "additionalProperties": false,
+        "description": "A new board, matching the service's create body.",
+        "properties": {
+          "goal": {
+            "default": "",
+            "title": "Goal",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "default": "New EDD Board",
+            "title": "Name",
+            "type": "string"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "template_repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Repo"
+          }
+        },
+        "title": "CreateBoard",
+        "type": "object"
       },
       "CredentialChoiceRead": {
         "description": "What the owner chose for one role and CLI.",
@@ -18943,6 +19014,86 @@
           }
         },
         "title": "LineupChoices",
+        "type": "object"
+      },
+      "LogIteration": {
+        "additionalProperties": false,
+        "description": "One iteration appended to a board.",
+        "properties": {
+          "fix_plan": {
+            "default": "",
+            "title": "Fix Plan",
+            "type": "string"
+          },
+          "linked_eval_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Eval Id"
+          },
+          "linked_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Session Id"
+          },
+          "linked_state_pack_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked State Pack Id"
+          },
+          "model_used": {
+            "default": "",
+            "title": "Model Used",
+            "type": "string"
+          },
+          "path_results": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path Results"
+          },
+          "phase": {
+            "default": "run_eval",
+            "title": "Phase",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "what_broke": {
+            "default": "",
+            "title": "What Broke",
+            "type": "string"
+          }
+        },
+        "title": "LogIteration",
         "type": "object"
       },
       "Mark": {
@@ -32175,6 +32326,27 @@
         "title": "SavedLogin",
         "type": "object"
       },
+      "ScaffoldPreview": {
+        "additionalProperties": false,
+        "description": "An optional port base for a scaffold preview.",
+        "properties": {
+          "port_base": {
+            "anyOf": [
+              {
+                "maximum": 64500.0,
+                "minimum": 1024.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Base"
+          }
+        },
+        "title": "ScaffoldPreview",
+        "type": "object"
+      },
       "SearchError": {
         "description": "FastAPI error envelope for ranked search.",
         "properties": {
@@ -40547,6 +40719,27 @@
           }
         },
         "title": "UserCredentialUpdate",
+        "type": "object"
+      },
+      "ValidateBoard": {
+        "additionalProperties": true,
+        "description": "A candidate board, forwarded as sent. The service uses it if it has a graph.",
+        "properties": {
+          "port_base": {
+            "anyOf": [
+              {
+                "maximum": 64500.0,
+                "minimum": 1024.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Base"
+          }
+        },
+        "title": "ValidateBoard",
         "type": "object"
       },
       "ValidationError": {
@@ -57973,6 +58166,459 @@
           }
         },
         "summary": "List all team database connections saved for workflows the caller owns",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/edd/boards": {
+      "get": {
+        "description": "The service's boards for the caller.",
+        "operationId": "listBoards",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Listboards",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      },
+      "post": {
+        "description": "The board the service stored, and a notice for the caller's open pages.",
+        "operationId": "createBoard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBoard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Createboard",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "The service refused this"
+          }
+        },
+        "summary": "Create one of the caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/edd/boards/{board_id}": {
+      "delete": {
+        "description": "The service's record of the deletion.",
+        "operationId": "deleteBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Deleteboard",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Board not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete one of the caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      },
+      "get": {
+        "description": "The service's document for one board.",
+        "operationId": "getBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getboard",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Board not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One of the caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      },
+      "put": {
+        "description": "The board after the service stores the sent fields over its own.",
+        "operationId": "updateBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Sent",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Updateboard",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Board not found, or refinement is not set up"
+          },
+          "422": {
+            "description": "The service refused this"
+          }
+        },
+        "summary": "Update one of the caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/edd/boards/{board_id}/brief": {
+      "post": {
+        "description": "The service's brief. Nothing is stored, so no page is told.",
+        "operationId": "brief",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BriefRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Sent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Brief",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Board not found, or refinement is not set up"
+          },
+          "422": {
+            "description": "The service refused this"
+          }
+        },
+        "summary": "Preview a stage brief for one of the caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/edd/boards/{board_id}/iterations": {
+      "post": {
+        "description": "The board after the service appends the iteration.",
+        "operationId": "logIteration",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogIteration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Logiteration",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Board not found, or refinement is not set up"
+          },
+          "422": {
+            "description": "The service refused this"
+          }
+        },
+        "summary": "Append an iteration to one of the caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/edd/boards/{board_id}/scaffold-preview": {
+      "post": {
+        "description": "The service's scaffold. Nothing is stored, so no page is told.",
+        "operationId": "scaffoldPreview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ScaffoldPreview"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Sent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Scaffoldpreview",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Board not found, or refinement is not set up"
+          },
+          "422": {
+            "description": "The service refused this"
+          }
+        },
+        "summary": "Preview a sandbox scaffold for one of the caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/edd/boards/{board_id}/validate": {
+      "post": {
+        "description": "The service's validation of the stored board, or of the candidate sent.",
+        "operationId": "validateBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ValidateBoard"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Sent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Validateboard",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Board not found, or refinement is not set up"
+          },
+          "422": {
+            "description": "The service refused this"
+          }
+        },
+        "summary": "Preview validation for one of the caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/edd/templates": {
+      "get": {
+        "description": "The service's template list for the caller.",
+        "operationId": "listTemplates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Listtemplates",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The EDD templates",
         "tags": [
           "refinement"
         ]
