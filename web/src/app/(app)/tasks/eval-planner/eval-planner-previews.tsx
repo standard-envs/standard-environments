@@ -17,8 +17,8 @@ import {
   type EvalPlannerOptions,
 } from "@/data/eval-planner-client";
 
-/** A preview rereads only when the viewer asks: focus and reconnect change nothing on the server. */
-const ON_DEMAND = { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, staleTime: Infinity } as const;
+/** A preview rereads on mount and never on focus or reconnect, which change nothing on the server. */
+const ON_DEMAND = { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, refetchOnMount: "always" } as const;
 
 /** The three read-only views, in selector order. */
 const MODES = ["brief", "scaffold", "gym"] as const;
@@ -50,10 +50,10 @@ function failureText(error: unknown): string {
 
 /** One toggle in a group: pressed marks the current choice. */
 function Choice({ pressed, label, onPick }: { pressed: boolean; label: string; onPick: () => void }) {
-  // A pressed choice takes the text color; an open one stays faint, so the current selection reads on its own.
-  const tone = pressed ? "text-text font-medium" : "text-faint";
+  // A pressed pill takes the accent fill; an open one keeps the panel fill, so the current choice reads on its own.
+  const tone = pressed ? "border-accent bg-accent-dim text-accent" : "border-border bg-panel text-muted";
   return (
-    <button type="button" aria-pressed={pressed} onClick={onPick} className={tone}>
+    <button type="button" aria-pressed={pressed} onClick={onPick} className={`rounded-full border px-2 py-0.5 ${tone}`}>
       {label}
     </button>
   );
@@ -105,16 +105,17 @@ function BriefView({ data }: { data: EvalPlanBrief }) {
 function Failure({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <div>
-      <p className="text-danger">{failureText(error)}</p>
+      <p className="text-err">{failureText(error)}</p>
       <button type="button" onClick={onRetry} className="text-accent">Retry</button>
     </div>
   );
 }
 
 /** Read-only brief, scaffold and gym previews for one owned plan. */
-export function EvalPlannerPreviews({ userId, planId }: { userId: string; planId: string }) {
+export function EvalPlannerPreviews({ userId, planId, planVersion }: { userId: string; planId: string; planVersion?: number }) {
   const [mode, setMode] = useState<(typeof MODES)[number]>("brief");
-  const [stage, setStage] = useState(evalPlanBriefStageSchema.options[1]);
+  const [stage, setStage] = useState<typeof evalPlanBriefStageSchema._output>("scaffold_gaps");
+  const version = planVersion ?? null;
   let planError = "";
   try {
     assertEvalPlanId(planId);
@@ -124,19 +125,19 @@ export function EvalPlannerPreviews({ userId, planId }: { userId: string; planId
   const open = planError === "";
   const options = (signal: AbortSignal): EvalPlannerOptions => ({ signal });
   const briefQuery = useQuery({
-    queryKey: ["eval-plan-preview", userId, planId, "brief", stage],
+    queryKey: ["eval-plan-preview", userId, planId, version, "brief", stage],
     enabled: open && mode === "brief",
     ...ON_DEMAND,
     queryFn: ({ signal }) => previewEvalPlanBrief(planId, { stage }, options(signal)),
   });
   const scaffoldQuery = useQuery({
-    queryKey: ["eval-plan-preview", userId, planId, "scaffold"],
+    queryKey: ["eval-plan-preview", userId, planId, version, "scaffold"],
     enabled: open && mode === "scaffold",
     ...ON_DEMAND,
     queryFn: ({ signal }) => previewEvalPlanScaffold(planId, undefined, options(signal)),
   });
   const gymQuery = useQuery({
-    queryKey: ["eval-plan-preview", userId, planId, "gym"],
+    queryKey: ["eval-plan-preview", userId, planId, version, "gym"],
     enabled: open && mode === "gym",
     ...ON_DEMAND,
     queryFn: ({ signal }) => previewEvalPlanGym(planId, undefined, options(signal)),
@@ -153,7 +154,7 @@ export function EvalPlannerPreviews({ userId, planId }: { userId: string; planId
           <Choice key={item} pressed={item === mode} label={MODE_LABELS.get(item) ?? item} onPick={() => setMode(item)} />
         ))}
       </div>
-      {planError !== "" ? <p className="text-danger">{planError}</p> : null}
+      {planError !== "" ? <p className="text-err">{planError}</p> : null}
       {mode === "brief" && planError === "" ? (
         <div role="group" aria-label="Brief stage">
           {evalPlanBriefStageSchema.options.map((item) => (
@@ -164,8 +165,7 @@ export function EvalPlannerPreviews({ userId, planId }: { userId: string; planId
       {active && active.data ? (
         <button type="button" onClick={() => void active.refetch()} className="text-accent">Refresh</button>
       ) : null}
-      {active && !active.data && active.isError ? <Failure error={active.error} onRetry={() => void active.refetch()} /> : null}
-      {active && active.data && active.isError ? <Failure error={active.error} onRetry={() => void active.refetch()} /> : null}
+      {active && active.isError ? <Failure error={active.error} onRetry={() => void active.refetch()} /> : null}
       {mode === "brief" && briefQuery.data ? <BriefView data={briefQuery.data} /> : null}
       {mode === "scaffold" && scaffoldQuery.data ? <FilesView preview={scaffoldQuery.data} /> : null}
       {mode === "gym" && gymQuery.data ? <FilesView preview={gymQuery.data} /> : null}

@@ -90,6 +90,14 @@ describe("EvalPlannerPreviews", () => {
     expect(await screen.findByRole("heading", { name: "Next" })).toBeInTheDocument();
   });
 
+  it("rereads the preview when the plan version changes", async () => {
+    const { rerender } = render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" planVersion={3} />));
+    expect(await screen.findByText("body")).toBeInTheDocument();
+    brief.mockResolvedValueOnce({ ...BRIEF, brief: { ...BRIEF.brief, markdown: "# Version 4" } });
+    rerender(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" planVersion={4} />));
+    expect(await screen.findByRole("heading", { name: "Version 4" })).toBeInTheDocument();
+  });
+
   it("refuses an invalid plan id before any request", () => {
     render(frame(<EvalPlannerPreviews userId="u1" planId="Bad Id" />));
     expect(screen.getByText(/invalid plan id/)).toBeInTheDocument();
