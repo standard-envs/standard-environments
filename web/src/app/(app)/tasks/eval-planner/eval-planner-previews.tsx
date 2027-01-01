@@ -47,8 +47,10 @@ function failureText(error: unknown): string {
 
 /** One toggle in a group: pressed marks the current choice. */
 function Choice({ pressed, label, onPick }: { pressed: boolean; label: string; onPick: () => void }) {
+  // A pressed choice takes the text color; an open one stays faint, so the current selection reads on its own.
+  const tone = pressed ? "text-text font-medium" : "text-faint";
   return (
-    <button type="button" aria-pressed={pressed} onClick={onPick} className="text-accent">
+    <button type="button" aria-pressed={pressed} onClick={onPick} className={tone}>
       {label}
     </button>
   );
@@ -74,12 +76,14 @@ function FilesView({ preview }: { preview: EvalPlanPreview }) {
   const files = new Map(Object.entries(preview.files).filter(([name]) => Object.hasOwn(preview.files, name)));
   const names = [...files.keys()].sort();
   const [chosen, setChosen] = useState(names[0] ?? "");
-  const text = files.get(chosen) ?? "";
+  // A refresh can drop the chosen name; fall back to the first file that exists now.
+  const shown = names.includes(chosen) ? chosen : names[0] ?? "";
+  const text = files.get(shown) ?? "";
   return (
     <div>
       <div role="group" aria-label="Files">
         {names.map((name) => (
-          <Choice key={name} pressed={name === chosen} label={`${name} ${byteCount(files.get(name) ?? "")} B`} onPick={() => setChosen(name)} />
+          <Choice key={name} pressed={name === shown} label={`${name} ${byteCount(files.get(name) ?? "")} B`} onPick={() => setChosen(name)} />
         ))}
       </div>
       <pre className="text-text">{text}</pre>
@@ -91,12 +95,7 @@ function FilesView({ preview }: { preview: EvalPlanPreview }) {
 /** A brief's markdown, with images left as text so nothing is fetched. */
 function BriefView({ data }: { data: EvalPlanBrief }) {
   const markdown = typeof data.brief.markdown === "string" ? data.brief.markdown : "";
-  return (
-    <div>
-      <p className="text-faint">{String(data.brief.stage ?? "")} {String(data.brief.skill ?? "")}</p>
-      <Markdown images={false}>{markdown}</Markdown>
-    </div>
-  );
+  return <Markdown images={false}>{markdown}</Markdown>;
 }
 
 /** A failed load beside whatever is already on screen, with one retry. */

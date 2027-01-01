@@ -59,6 +59,17 @@ describe("EvalPlannerPreviews", () => {
     expect(screen.getByText("gym_id")).toBeInTheDocument();
   });
 
+  it("falls back to a file that still exists after a refresh drops the chosen one", async () => {
+    render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
+    await userEvent.click(screen.getByRole("button", { name: "Scaffold preview" }));
+    await userEvent.click(await screen.findByRole("button", { name: "b.txt 3 B" }));
+    expect(screen.getByText("bee").tagName).toBe("PRE");
+    scaffold.mockResolvedValueOnce({ format: 1 as const, files: { "c.txt": "cee" }, contract: {} });
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("cee")).toBeInTheDocument();
+    expect(screen.queryByText("bee")).not.toBeInTheDocument();
+  });
+
   it("reads the gym preview through its own query", async () => {
     render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
     await userEvent.click(screen.getByRole("button", { name: "Gym preview" }));
