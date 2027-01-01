@@ -9,6 +9,7 @@ import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
+import * as plannerApi from "@/data/eval-planner-client";
 import * as organizationsApi from "@/data/organizations-client";
 import * as refinementApi from "@/data/refinement-client";
 import * as statusApi from "@/data/refinement-status-client";
@@ -603,7 +604,22 @@ describe("TasksSurface sidebar and category views", () => {
     }
   });
 
-  it.each(["evals", "eval-library", "edd", "workflows", "refinements"] as const)(
+  it("lets a lab owner manage their Planner draft in Workspace", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    window.history.replaceState(null, "", "/tasks?section=eval-planner&plan=checkout");
+    const plan = { id: "checkout", name: "Checkout" };
+    vi.spyOn(plannerApi, "fetchEvalPlans").mockResolvedValue({ format: 1, plans: [plan] });
+    vi.spyOn(plannerApi, "fetchEvalPlan").mockResolvedValue({ format: 1, plan, version: 1 });
+    renderPage({ section: "eval-planner" });
+    const pane = screen.getByRole("region", { name: "Eval planner" });
+    expect(pane).toHaveAttribute("data-docs-target", "tasks-eval-planner");
+    expect(await within(pane).findByRole("button", { name: "Save to library" })).toBeEnabled();
+    expect(within(pane).getByRole("button", { name: "Delete draft" })).toBeEnabled();
+    expect(within(pane).getByRole("button", { name: "New draft" })).toBeEnabled();
+    expect(screen.queryByText(/authoring is disabled/)).toBeNull();
+  });
+
+  it.each(["evals", "eval-library", "edd", "eval-planner", "workflows", "refinements"] as const)(
     "skips task, fork, and custom benchmark reads on cold %s loads",
     async (section) => {
       const tasksSpy = mockTaskLists(() => EMPTY_PAGE);

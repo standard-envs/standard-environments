@@ -629,6 +629,7 @@ hosting Tasks, Drafts, Forks, and conditional teammates' organization tasks), Ev
 (`?section=evals`), Eval library (`?section=eval-library`, `eval-library.tsx`, showing the
 owner's dated eval tasks with filters), EDD (`?section=edd`, `edd/edd-workspace.tsx`, Paths &
 Probes, Seed First, Agent Loop & Briefs, and read-only Board summary over the hosted EDD routes),
+Eval planner (`?section=eval-planner`, [App Library and drafts](../adrs/adr-0134-hosted-eval-planner.md)),
 Workflows (`?section=workflows`, which shows
 `AgentTraces` for every signed-in user), and Refinements (`?section=refinements`, `refinements.tsx`,
 also for every signed-in user; `?section=refinement-sessions` redirects there, while the `admin` role's

@@ -33,6 +33,7 @@ describe("CommandPalette", () => {
     expect(within(dialog).getByText("Go to Tasks")).toBeVisible();
     expect(within(dialog).getByText("Go to Evals")).toBeVisible();
     expect(within(dialog).getByText("Go to Eval library")).toBeVisible();
+    expect(within(dialog).getByText("Go to Eval planner")).toBeVisible();
     expect(within(dialog).getByText("Go to Workflows")).toBeVisible();
     expect(within(dialog).getByText("Go to Refinements")).toBeVisible();
     expect(within(dialog).getByText("Go to Benchmarks")).toBeVisible();

@@ -1,0 +1,68 @@
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T08:56:19.559298Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0134 and the availability and Planner passages of trace-data against the workspace, client ID check, refinement status, catalog keys, action routes, saved artifact client and library URL parser. Did not review other trace pages."
+  details: "Documented the owner workspace, live draft reads, missing and refused drafts, save replay, library link and reload."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T08:56:19.559298Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0134 and the availability and Planner passages of trace-data against the workspace, client ID check, refinement status, catalog keys, action routes, saved artifact client and library URL parser. Did not review other trace pages."
+  details: "Documented the owner workspace, live draft reads, missing and refused drafts, save replay, library link and reload."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T08:59:54.596676Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these because gcp-control-plane.md gained the Planner content mark. Searched both for page_load, page-reads, Eval planner, useMarkContent, time to content, tasks-edd and queryView. No matches. Did not read the full notes."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T08:59:54.596676Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these because gcp-control-plane.md gained the Planner content mark. Searched both for page_load, page-reads, Eval planner, useMarkContent, time to content, tasks-edd and queryView. No matches. Did not read the full notes."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T10:05:42.031276Z"
+  kind: reread
+  status: pass
+  method: "Checked the supersession link and current Workspace lists against tasks-sections.ts, app-sidebar.tsx, tasks-surface.tsx and docs-targets.ts. Did not review other navigation."
+  details: "Added Eval planner after EDD with its Follow target."
+- note: "okf/adrs/adr-0132-persistent-left-navigation.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T10:05:42.031276Z"
+  kind: reread
+  status: pass
+  method: "Checked the supersession link and current Workspace lists against tasks-sections.ts, app-sidebar.tsx, tasks-surface.tsx and docs-targets.ts. Did not review other navigation."
+  details: "Added Eval planner after EDD with its Follow target."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T10:05:42.031276Z"
+  kind: reread
+  status: pass
+  method: "Checked the supersession link and current Workspace lists against tasks-sections.ts, app-sidebar.tsx, tasks-surface.tsx and docs-targets.ts. Did not review other navigation."
+  details: "Added Eval planner after EDD with its Follow target."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T10:05:43.541151Z"
+  kind: reread
+  status: pass
+  method: "Checked the Planner section against the Workspace guide, docs target, workspace actions, artifact retry helper and catalog filters. Did not review unrelated guides."
+  details: "Added Planner controls to the Workspace guide."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T10:05:45.018621Z"
+  kind: reread
+  status: pass
+  method: "Checked the Planner page load passage against useMarkContent, queryView and the tasks-eval-planner mark cases. Did not review other pages."
+  details: "Specified when the draft list and selected draft mark content."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T10:41:32.519068Z"
+  kind: reread
+  status: pass
+  method: "Checked Planner timing against Workspace, ConfiguredCatalogBrowser, queryView, useMarkContent and the timing inventory. Did not review other pages."
+  details: "App Library waits for drafts, summary and current results. Plan waits for the draft list and any selected draft."

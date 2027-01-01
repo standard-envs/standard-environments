@@ -63,6 +63,7 @@ describe("AppSidebar navigation", () => {
     expect(follow("Evals")).toBe("tasks-evals");
     expect(follow("Eval library")).toBe("tasks-eval-library");
     expect(follow("EDD")).toBe("tasks-edd");
+    expect(follow("Eval planner")).toBe("tasks-eval-planner");
     expect(follow("Workflows")).toBe("tasks-agent-traces");
     expect(follow("Refinements")).toBe("tasks-refinements");
 
@@ -75,6 +76,18 @@ describe("AppSidebar navigation", () => {
     expect(within(nav).getByRole("link", { name: "Campaigns" })).toHaveAttribute("href", "/campaigns");
     expect(within(nav).queryByRole("link", { name: "Hub" })).toBeNull();
     expect(within(nav).queryByRole("link", { name: "Settings" })).toBeNull();
+  });
+
+  it("highlights Eval planner after EDD on a draft link", () => {
+    navState.search = "section=eval-planner&plan=checkout&view=plan";
+    render(<DocsProvider><AppSidebar /></DocsProvider>);
+
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    const planner = nav.getByRole("link", { name: "Eval planner" });
+    expect(nav.getByRole("link", { name: "EDD" }).nextElementSibling).toBe(planner);
+    expect(planner).toHaveAttribute("href", "/tasks?section=eval-planner");
+    expect(planner).toHaveAttribute("aria-current", "page");
+    expect(planner).toHaveTextContent(/^Eval planner$/);
   });
 
   it.each([

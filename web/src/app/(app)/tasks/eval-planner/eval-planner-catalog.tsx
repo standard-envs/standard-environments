@@ -13,6 +13,7 @@ import {
   fetchEvalPlannerCatalog,
   searchEvalPlannerCatalog,
 } from "@/data/eval-planner-client";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn } from "@/lib/utils";
 
 const PAGE_LIMIT = 60;
@@ -215,19 +216,14 @@ function catalogAlerts(catalog: UseQueryResult, results: UseInfiniteQueryResult)
 /** Standalone read-only Eval Planner Catalog Browser gated on refinement availability. */
 export function EvalPlannerCatalog({ userId }: { userId: string }) {
   return (
-    <section
-      aria-label="Eval Planner catalog"
-      className="grid min-h-0 min-w-0 content-start gap-3"
-    >
-      <RefinementAvailability userId={userId}>
-        <ConfiguredCatalogBrowser userId={userId} />
-      </RefinementAvailability>
-    </section>
+    <RefinementAvailability userId={userId}>
+      <ConfiguredCatalogBrowser userId={userId} listReady={false} />
+    </RefinementAvailability>
   );
 }
 
-/** Load catalog counts and paginated search results without polling or mutating state. */
-function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
+/** Render catalog counts and search results inside the caller's refinement availability check. */
+export function ConfiguredCatalogBrowser({ userId, listReady }: { userId: string; listReady: boolean }) {
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const catalog = useQuery({
     queryKey: ["eval-planner-catalog", userId],
@@ -260,6 +256,12 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
     },
     placeholderData: (previous) => previous,
   });
+
+  useMarkContent(
+    listReady && !results.isPlaceholderData &&
+    queryView(catalog, { keepsData: true }) === "content" &&
+    queryView(results, { keepsData: true }) === "content",
+  );
 
   const { topAlert, nextPageAlert } = catalogAlerts(catalog, results);
   const pages = results.data?.pages ?? [];
@@ -310,7 +312,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
   }
 
   return (
-    <>
+    <section aria-label="Eval Planner catalog" className="grid min-h-0 min-w-0 content-start gap-3">
       {topAlert}
       <CatalogFilters
         value={filters}
@@ -319,7 +321,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
         onChange={setFilters}
       />
       {body}
-    </>
+    </section>
   );
 }
 

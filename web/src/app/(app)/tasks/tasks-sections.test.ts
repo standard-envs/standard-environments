@@ -23,6 +23,7 @@ describe("tasks sections", () => {
     for (const section of TASKS_SECTIONS) {
       expect(tasksSectionFrom(section.id)).toBe(section.id);
     }
+    expect(tasksSectionFrom("eval-planner")).toBe("eval-planner");
     expect(tasksSectionFrom("refinement-sessions")).toBe("refinements");
     expect(tasksSectionFrom(undefined)).toBe(DEFAULT_TASKS_SECTION);
     expect(tasksSectionFrom("unknown")).toBe("benchmarks");
@@ -35,6 +36,7 @@ describe("tasks sections", () => {
       "evals",
       "eval-library",
       "edd",
+      "eval-planner",
       "workflows",
       "refinements",
     ]);
@@ -44,6 +46,7 @@ describe("tasks sections", () => {
     expect(CORE_TASKS_SECTIONS.find((section) => section.id === "edd")?.label).toBe("EDD");
     expect(tasksSectionFrom("edd")).toBe("edd");
     expect(tasksSectionHref("edd")).toBe("/tasks?section=edd");
+    expect(tasksSectionHref("eval-planner")).toBe("/tasks?section=eval-planner");
   });
 
   it("resolves every registered benchmarks sub-tab and falls back to mine", () => {
