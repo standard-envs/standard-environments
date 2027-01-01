@@ -22,7 +22,7 @@ app = typer.Typer(help="List and pull saved eval artifacts.", no_args_is_help=Tr
 
 #: The four hosted artifact sections, in display order.
 SECTIONS = ("eval-plans", "edd", "state-packs", "eval-builds")
-_ARTIFACT_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,95}$")
+_ARTIFACT_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _TOP_LEVEL = {"state-packs": "state-pack.json"}
 _CHUNK = 64 * 1024
 
@@ -36,7 +36,7 @@ def _section(value: str) -> str:
 
 def _artifact_id(value: str) -> str:
     """Return *value* when it is safe to place in a URL path."""
-    if _ARTIFACT_ID.fullmatch(value) is None or ".." in value:
+    if _ARTIFACT_ID.fullmatch(value) is None:
         raise _push.PushRefused(f"invalid artifact id: {value!r}")
     return value
 

@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "claude-haiku-5-5/sta-2078-eval-pull-artifact-id"
+  at: "2027-01-01T03:29:22.905914Z"
+  kind: reread
+  status: pass
+  method: "Read task-bundle-downloads.md lines 95-104 at head after the edit, against cli/src/ge_cli/_eval.py:25 (regex), :39 (check), and its callers pull_eval:236 (before _manifest:237) and eval_pull:326 (before load_login:327). The rest of the note was not re-read."
+  details: "Describes the id rule the CLI now enforces: URL-safe class with a dot allowed after the first character, so a..b is accepted; no length limit (the 96-char cap is removed)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude-haiku-5-5/sta-2078-eval-pull-artifact-id"
+  at: "2027-01-01T03:30:10.536419Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: grep for 'eval pull', 'eval-artifacts', 'artifact id', 'cli.json', 'URL-safe' and 'se eval' in docs-authoring.md returned no matches. The note was named because its covers include services/api/src/ge_api/docs_seed/*.json, and cli.json changed in one paragraph. Its text was not re-read."
+  details: "The cli-eval-pull paragraph now states the id rule (URL-safe characters, a..b accepted, leading dot refused). docs-authoring.md says nothing about this command."
