@@ -1172,3 +1172,42 @@ it("offers Retry alone after a lost reply, even when the draft it reads back has
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]).toEqual(writes[0]);
 });
+
+it("recovers each draft's unanswered recompute after another draft was recomputed", async () => {
+  const lost = () => Response.json({}, { status: 503 });
+  const { writes } = openScoped("convert", { ["POST " + CONVERT]: lost, [`POST ${PLANS}/bank/convert`]: lost });
+  const draft = await screen.findByLabelText("Draft");
+  const failure = "Refinement is unavailable. Try again later.";
+  fireEvent.click(await screen.findByRole("button", { name: "Recompute conversion" }));
+  expect(await screen.findByText(failure)).toBeVisible();
+  fireEvent.change(draft, { target: { value: "bank" } });
+  await screen.findByRole("heading", { name: "Refunds" });
+  expect(screen.queryByText(failure)).toBeNull();
+  press("Recompute conversion");
+  expect(await screen.findByText(failure)).toBeVisible();
+  fireEvent.change(draft, { target: { value: "shop" } });
+  await screen.findByRole("heading", { name: "Checkout" });
+  expect(screen.getByText(failure)).toBeVisible();
+  press("Recompute conversion");
+  await waitFor(() => expect(writes).toHaveLength(3));
+  expect(writes[2]).toEqual(writes[0]);
+});
+
+it("opens the seed brief for its own draft only and carries a chosen stage across drafts", async () => {
+  const { writes } = openScoped("seeds");
+  const briefs = () => writes.filter(({ path }) => path.endsWith("/brief")).map(({ path, body }) => [path.split("/").at(-2), body.stage]);
+  // A draft read before stays on screen through a switch, so Previews is not rebuilt by a loading state.
+  fireEvent.change(await screen.findByLabelText("Draft"), { target: { value: "bank" } });
+  await screen.findByText("Refunds collector");
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "shop" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Open seed brief" }));
+  await waitFor(() => expect(briefs()).toEqual([["shop", "seed_capture"]]));
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "bank" } });
+  await waitFor(() => expect(briefs().slice(1)).toEqual([["bank", "scaffold_gaps"]]));
+  press("Plan");
+  press("Previews");
+  press("deep scan");
+  await waitFor(() => expect(briefs().at(-1)).toEqual(["bank", "deep_scan"]));
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "shop" } });
+  await waitFor(() => expect(briefs().at(-1)).toEqual(["shop", "deep_scan"]));
+});

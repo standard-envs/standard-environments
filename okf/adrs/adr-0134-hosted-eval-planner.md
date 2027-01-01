@@ -118,9 +118,9 @@ One write runs per draft at a time: scope, recompute, save or delete. An
 uncertain reply offers the same request again. A newer version or a reused
 request keeps the changes and offers Reload latest, which carries them to the
 version read and drops choices for components that are gone. Each failed scope
-or recompute rereads the draft once. A failed recompute is neither shown nor
-repeated once the draft moves past the version it met. Recompute waits while that
-draft has unapplied scope changes.
+or recompute rereads the draft once. A failed recompute is kept per draft, and is
+neither shown nor repeated once that draft moves past the version it met.
+Recompute waits while the draft has unapplied scope changes.
 
 ## Rollout
 

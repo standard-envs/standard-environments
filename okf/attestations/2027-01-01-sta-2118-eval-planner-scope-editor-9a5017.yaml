@@ -33,3 +33,10 @@
   status: pass
   method: "Reread the last paragraph of Scope changes against the recompute mutation and its error in the Planner workspace. Did not reread the rest of the ADR this time."
   details: "Said when a failed recompute stops being shown and repeated."
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-01T23:04:59.844665Z"
+  kind: reread
+  status: pass
+  method: "Reread the last two paragraphs of Scope changes against the per-draft recompute failures, the tray's retry and reload, and the scope reducer. Did not reread the rest of the ADR this time."
+  details: "Said a failed recompute is kept per draft."

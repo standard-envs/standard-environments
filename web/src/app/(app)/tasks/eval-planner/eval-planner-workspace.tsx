@@ -108,25 +108,40 @@ function Workspace({ userId }: { userId: string }) {
   const scope = useEvalPlannerScope({ detail, writes, refetch: async () => (await draft.refetch()).data });
   const held = detail !== undefined && detail !== null && writes.pending.has(detail.plan.id);
   const unapplied = !!scope && (scope.changes > 0 || !!scope.edits.scopeDue);
-  const [seedBrief, setSeedBrief] = useState(false);
+  const [seedBrief, setSeedBrief] = useState<string | null>(null);
+  const [recomputes, setRecomputes] = useState(() => new Map<string, FailedRecompute>());
+
+  /** Keep one draft's failed recompute, or forget it. */
+  function setRecompute(plan: string, failed?: FailedRecompute) {
+    setRecomputes((old) => {
+      const next = new Map(old);
+      if (failed) next.set(plan, failed);
+      else next.delete(plan);
+      return next;
+    });
+  }
 
   /** Recompute the saved version; an unanswered press sends the same request again. */
   function recompute({ plan, version }: EvalPlanDetail) {
     if (!writes.claim(plan.id, "convert")) return;
-    const last = recomputeError && uncertain(recomputeError) ? convert.variables?.body : undefined;
+    const last = recomputed && uncertain(recomputed.error) ? recomputed.body : undefined;
+    setRecompute(plan.id);
     convert.mutate({ plan: plan.id, body: last ?? newPress(version) });
   }
   const convert = useMutation({
     mutationFn: async ({ plan, body }: { plan: string; body: ConvertEvalPlanInput }) => receiptFor(plan, await convertEvalPlan(plan, body)),
     retry: false,
     onSuccess: writes.install,
-    onError: (_error, { plan }) => writes.refresh(plan),
+    onError: (error, { plan, body }) => {
+      setRecompute(plan, { error, body });
+      writes.refresh(plan);
+    },
     onSettled: (_receipt, _error, { plan }) => writes.release(plan),
   });
-  const conflict = convert.error instanceof EvalPlannerConflictError ? convert.error.conflict.version : undefined;
-  const met = conflict ?? convert.variables?.body.expected_version;
+  const failed = detail ? recomputes.get(detail.plan.id) : undefined;
+  const met = (failed?.error instanceof EvalPlannerConflictError ? failed.error.conflict.version : undefined) ?? failed?.body.expected_version;
   // A failed recompute counts only until the draft moves past the version it met.
-  const recomputeError = detail && convert.variables?.plan === id && met !== undefined && detail.version <= met ? convert.error : null;
+  const recomputed = detail && met !== undefined && detail.version <= met ? failed : undefined;
 
   const [creating, setCreating] = useState(false);
   const pendingCreates = useRef(new Map<string, CreateEvalPlanInput>());
@@ -233,7 +248,7 @@ function Workspace({ userId }: { userId: string }) {
             {views.map(([value, label]) => (
               <Button key={value} aria-pressed={value === view} variant={value === view ? "secondary" : "ghost"}
                 onClick={() => {
-                  setSeedBrief(false);
+                  if (view !== "previews") setSeedBrief(null);
                   show(id, value);
                 }}>{label}</Button>
             ))}
@@ -275,20 +290,22 @@ function Workspace({ userId }: { userId: string }) {
       {selected && draft.isError && !missing && (
         <Failure text={message(draft.error)} onRetry={() => void draft.refetch()} />
       )}
-      {view === "convert" && recomputeError && (
-        <WriteFailure error={recomputeError} onReload={() => void draft.refetch().then(({ isSuccess }) => isSuccess && convert.reset())} />
+      {view === "convert" && detail && recomputed && (
+        <WriteFailure error={recomputed.error} onReload={() => void draft.refetch().then(({ isSuccess, data }) => {
+          if (isSuccess && data?.plan.id === detail.plan.id) setRecompute(detail.plan.id);
+        })} />
       )}
       {view === "convert" && detail && (
         <EvalPlannerConversion key={detail.plan.id} plan={detail.plan} busy={writes.pending.get(detail.plan.id) === "convert"}
           held={held || unapplied} onRecompute={() => recompute(detail)} />
       )}
       {view === "seeds" && detail && <EvalPlannerSeeds plan={detail.plan} onOpenSeedBrief={() => {
-        setSeedBrief(true);
+        setSeedBrief(detail.plan.id);
         show(id, "previews");
       }} />}
       {view === "previews" && detail && (
-        <EvalPlannerPreviews userId={userId} planId={detail.plan.id} planVersion={detail.version}
-          initialStage={seedBrief ? "seed_capture" : undefined} />
+        <EvalPlannerPreviews key={seedBrief === detail.plan.id ? "seed" : "chosen"} userId={userId} planId={detail.plan.id} planVersion={detail.version}
+          initialStage={seedBrief === detail.plan.id ? "seed_capture" : undefined} />
       )}
       {view === "plan" && detail && (
         <Draft key={detail.plan.id} detail={detail} state={state} deleteError={deletion?.error}
@@ -387,6 +404,7 @@ function NewDraft({ request, onCreate, onClose }: {
   );
 }
 
+type FailedRecompute = { error: Error; body: ConvertEvalPlanInput };
 type SaveState = { error: Error; retry?: SaveEvalPlanArtifactRequest };
 
 const counts = z.array(z.unknown()).transform((items) => items.length);
