@@ -13,7 +13,9 @@ sources:
   - "services/api/src/ge_api/services/refinement_claim.py"
   - "web/src/app/(app)/tasks/edd/edd-library.tsx"
   - "web/src/app/(app)/tasks/edd/edd-agent-loop-view.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-board-view.tsx"
   - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-handoff-modal.tsx"
   - "web/src/app/(app)/tasks/edd/edd-repos-panel.tsx"
   - "web/src/app/(app)/tasks/edd/edd-scaffold-modal.tsx"
   - "web/src/app/(app)/tasks/edd/edd-seed-view.tsx"
@@ -33,6 +35,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2116"
   - "https://linear.app/standard-environments/issue/STA-2119"
   - "https://linear.app/standard-environments/issue/STA-2126"
+  - "https://linear.app/standard-environments/issue/STA-2128"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -136,6 +139,16 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    on demand (keeping the list live via `refinement_evals`, with pagination and retry) while
    leaving `State Pack ID` editable for manual or unlisted IDs.
    The live sandbox monitor is outside this proxy.
+
+9. **Editable architecture board and Eval Planner handoff.** Writers can add,
+   edit and delete nodes (label, kind, runtime mode, description) and edges
+   (source, target, kind, label) directly in the Hub Board view; saving sends
+   merged `graph.nodes` and `graph.edges` through `PUT /refinement/edd/boards/{board_id}`
+   and drops edges attached to deleted nodes. Writers can also launch
+   **Create Eval Plan** from a loaded board to create a new draft via
+   [Eval Planner](adr-0134-hosted-eval-planner.md) seeded with the board's name,
+   goal, and optional deduplicated connected GitHub repository selections, then
+   navigate to `/tasks?section=eval-planner&plan=<id>&view=plan`.
 
 ## Consequences
 

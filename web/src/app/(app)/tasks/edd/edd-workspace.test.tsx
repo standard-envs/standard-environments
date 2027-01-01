@@ -8,6 +8,7 @@ import * as settingsSections from "@/app/(app)/settings/settings-sections";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as eddClient from "@/data/edd-client";
 import type { EddBoard } from "@/data/edd-client";
+import * as evalPlannerClient from "@/data/eval-planner-client";
 import * as refinementClient from "@/data/refinement-client";
 import { refinementKeys } from "@/data/refinement-client";
 import * as statusClient from "@/data/refinement-status-client";
@@ -20,13 +21,17 @@ import { EddWorkspace } from "./edd-workspace";
 
 // Next re-renders `useSearchParams` readers when page code calls history.replaceState, as here.
 const urlListeners = vi.hoisted(() => new Set<() => void>());
+const routerPush = vi.hoisted(() => vi.fn());
 const useRepoSources = vi.hoisted(() => vi.fn());
 vi.mock("@/components/repo-imports", () => ({ useRepoSources }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   /** Subscribe to the URL writes the patched history reports. */
   const subscribe = (listener: () => void) => { urlListeners.add(listener); return () => { urlListeners.delete(listener); }; };
-  return { useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)) };
+  return {
+    useRouter: () => ({ push: routerPush }),
+    useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)),
+  };
 });
 const replaceState = window.history.replaceState.bind(window.history);
 
@@ -130,6 +135,7 @@ function renderWorkspace(options?: {
 }
 
 beforeEach(() => {
+  routerPush.mockReset();
   useRepoSources.mockReset().mockReturnValue({
     lookupState: "ready",
     data: [{
@@ -951,12 +957,89 @@ describe("EddWorkspace", () => {
     expect(writeText).toHaveBeenCalledWith(command);
   });
 
-  it("shows read-only Board nodes and edges summary", async () => {
+  it("edits, adds, deletes, and saves Board nodes and edges and cascades removed node edges", async () => {
+    const user = userEvent.setup();
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
+      ...sampleBoard(), ...next, updated_at: "2027-01-01T02:00:00Z",
+    }));
+
     renderWorkspace({ view: "board" });
     const nodesRegion = await screen.findByRole("region", { name: "Board nodes" });
     const edgesRegion = screen.getByRole("region", { name: "Board edges" });
-    expect(within(nodesRegion).getByText("Checkout Agent")).toBeVisible();
-    expect(within(edgesRegion).getByText("queries invoices")).toBeVisible();
+    expect(within(nodesRegion).getByDisplayValue("Checkout Agent")).toBeVisible();
+    expect(within(edgesRegion).getByDisplayValue("queries invoices")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Add node" }));
+    const newNodeInput = await within(nodesRegion).findByDisplayValue("New component");
+    await user.clear(newNodeInput);
+    await user.type(newNodeInput, "Webhook Worker");
+
+    await user.click(screen.getByRole("button", { name: "Add edge" }));
+    expect(within(edgesRegion).getAllByLabelText(/^Label for edge /)).toHaveLength(2);
+
+    await user.click(within(nodesRegion).getByRole("button", { name: "Delete node Billing DB" }));
+    expect(within(edgesRegion).queryByDisplayValue("queries invoices")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save board" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const savedGraph = updateSpy.mock.calls[0]![1].graph as {
+      nodes: Array<{ id: string; label: string }>;
+      edges: Array<{ id: string; source: string; target: string }>;
+    };
+    expect(savedGraph.nodes.some((node) => node.label === "Webhook Worker")).toBe(true);
+    expect(savedGraph.nodes.some((node) => node.id === "stripe-db")).toBe(false);
+    expect(savedGraph.edges.some((edge) => edge.target === "stripe-db")).toBe(false);
+    expect(await screen.findByText("Board saved.")).toBeVisible();
+  });
+
+  it("creates an Eval Plan from an EDD board with attached repos or as a blank draft", async () => {
+    const user = userEvent.setup();
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    const createSpy = vi.spyOn(evalPlannerClient, "createEvalPlan")
+      .mockRejectedValueOnce(new DatasetRequestError("Temporarily unavailable", 503))
+      .mockResolvedValueOnce({
+        format: 1,
+        version: 1,
+        plan: { id: "payments-eval-plan", name: "Payments Eval" },
+      });
+
+    renderWorkspace({ view: "paths" });
+    await screen.findByDisplayValue("Primary checkout");
+
+    await user.click(screen.getByRole("button", { name: "Create Eval Plan" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create Eval Plan" });
+    expect(within(dialog).getByLabelText("Plan name")).toHaveValue("Payments Eval");
+    expect(within(dialog).getByLabelText(/Scan attached GitHub repositories/)).toBeChecked();
+
+    await user.click(within(dialog).getByRole("button", { name: "Create & open plan" }));
+    expect(await within(dialog).findByText("Refinement is unavailable. Try again later.")).toBeVisible();
+    const firstRequestId = createSpy.mock.calls[0]![0].request_id;
+
+    await user.click(within(dialog).getByRole("button", { name: "Create & open plan" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));
+    expect(createSpy.mock.calls[1]![0]).toMatchObject({
+      request_id: firstRequestId,
+      name: "Payments Eval",
+      description: "Test checkout recovery flows",
+      goal: "Test checkout recovery flows",
+      sources: [{ repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" }],
+    });
+    expect(routerPush).toHaveBeenCalledWith("/tasks?section=eval-planner&plan=payments-eval-plan&view=plan");
+
+    // Reopen and uncheck attached repo scan to create a blank draft without sources.
+    createSpy.mockResolvedValueOnce({
+      format: 1,
+      version: 1,
+      plan: { id: "blank-eval-plan", name: "Blank Eval" },
+    });
+    await user.click(screen.getByRole("button", { name: "Create Eval Plan" }));
+    const blankDialog = await screen.findByRole("dialog", { name: "Create Eval Plan" });
+    await user.click(within(blankDialog).getByLabelText(/Scan attached GitHub repositories/));
+    await user.click(within(blankDialog).getByRole("button", { name: "Create & open plan" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(3));
+    expect(createSpy.mock.calls[2]![0]).not.toHaveProperty("sources");
+    expect(createSpy.mock.calls[2]![0]).not.toHaveProperty("goal");
+    expect(routerPush).toHaveBeenLastCalledWith("/tasks?section=eval-planner&plan=blank-eval-plan&view=plan");
   });
 
   it("preserves loaded board, validation, and scaffold data on refetch errors and isolates preview keys from live invalidation", async () => {

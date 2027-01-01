@@ -6,7 +6,6 @@ import { useSearchParams } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
-import { Chip } from "@/components/ui/chip";
 import { Failure } from "@/components/workflow-refinement";
 import {
   createEddBoard, deleteEddBoard, type EddBoard, type EddBriefStage, fetchEddBoard,
@@ -19,7 +18,9 @@ import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
 import { EddAgentLoopView } from "./edd-agent-loop-view";
-import { logDraftIsDirty, nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
+import { EddBoardView } from "./edd-board-view";
+import { graphUpdate, logDraftIsDirty, nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
+import { EddCreatePlanModal } from "./edd-handoff-modal";
 import { EddSavedLink, EddSaveModal, useEddLibrary } from "./edd-library";
 import { EddPaperMarkdown } from "./edd-paper-markdown";
 import { EddPathsView } from "./edd-paths-view";
@@ -27,9 +28,9 @@ import { EddReposPanel, useEddRepoWrites } from "./edd-repos-panel";
 import { EddScaffoldModal } from "./edd-scaffold-modal";
 import { EddSeedView } from "./edd-seed-view";
 import {
-  boardEdges, boardNodes, boardPaths, BRIEF_STAGES, copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL,
+  boardPaths, BRIEF_STAGES, copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL,
   EDD_VIEWS, eddErrorMessage, eddKeys, eddPreviewKeys, eddRepoWriteFilter, eddTemplateKeys, eddUrl,
-  type EddView, eddViewFrom, humanToken, isEddNotFound,
+  type EddView, eddViewFrom, isEddNotFound,
 } from "./edd-types";
 
 /** Hub `/tasks?section=edd` workspace gated on refinement service availability. */
@@ -56,6 +57,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const [deleting, setDeleting] = useState<{ id: string; busy?: boolean; error?: string } | null>(null);
   const [scaffoldOpen, setScaffoldOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const [briefStage, setBriefStage] = useState<EddBriefStage | null>(null);
 
   const boardsQuery = useQuery({ queryKey: eddKeys.boards(userId), queryFn: ({ signal }) => fetchEddBoards(signal), retry: false });
@@ -89,13 +91,21 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   }
 
   /** Save one part's edits over the board as the service holds it now. */
-  function saveEdits(boardId: string, part: "nodes" | "paths") {
-    const edits = drafts.draftOf(boardId)[part];
-    const update = part === "paths" ? pathsUpdate : nodesUpdate;
+  function saveEdits(boardId: string, part: "nodes" | "board" | "paths") {
+    const currentDraft = drafts.draftOf(boardId);
+    const refusal = part === "paths" ? "Could not save paths." : part === "board" ? "Could not save board." : "Could not save seeding settings.";
     void drafts.save(
       boardId, part,
-      async () => storeBoard(await updateEddBoard(boardId, update(await fetchEddBoard(boardId), edits))),
-      part === "paths" ? "Could not save paths." : "Could not save seeding settings.",
+      async () => {
+        const fresh = await fetchEddBoard(boardId);
+        const body = part === "paths"
+          ? pathsUpdate(fresh, currentDraft.paths)
+          : part === "board"
+            ? graphUpdate(fresh, currentDraft.nodes, currentDraft.edges)
+            : nodesUpdate(fresh, currentDraft.nodes);
+        storeBoard(await updateEddBoard(boardId, body));
+      },
+      refusal,
     );
   }
 
@@ -155,20 +165,24 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   if (missing && scaffoldOpen) setScaffoldOpen(false);
   if (missing && briefStage) setBriefStage(null);
   if (missing && saveOpen) setSaveOpen(false);
+  if (missing && handoffOpen) setHandoffOpen(false);
   const openId = missing ? null : activeBoardId;
   const board = openId ? boardQuery.data : undefined;
   const unlisted = activeBoardId && !boards.some((item) => item.id === activeBoardId) ? activeBoardId : null;
   const draft = drafts.draftOf(activeBoardId ?? "");
   const pathsDirty = Object.keys(draft.paths).length > 0;
   const nodesDirty = Object.keys(draft.nodes).length > 0;
+  const edgesDirty = Object.keys(draft.edges).length > 0;
+  const graphDirty = nodesDirty || edgesDirty;
   const logDirty = logDraftIsDirty(draft);
+  const hasUnsavedEdits = pathsDirty || graphDirty || logDirty;
   const boardBusy = Object.values(draft.status).some((status) => status.busy)
     || (board && library.saveOf(board).busy) || deleting?.id === activeBoardId;
   const boardCanWrite = canWrite && !repoWrites.busy;
   let repoGuard: string | undefined;
   if (boardBusy) {
     repoGuard = "Wait for the current board change to finish.";
-  } else if (pathsDirty || nodesDirty || logDirty) {
+  } else if (hasUnsavedEdits) {
     repoGuard = "Save or discard unsaved board edits before changing repositories.";
   }
 
@@ -193,6 +207,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <button type="button" className="button-secondary" onClick={() => setScaffoldOpen(true)}>Validate &amp; Compose</button>
               <button type="button" className="button-secondary" onClick={() => setBriefStage("design_and_build")}>Brief</button>
+              {canWrite && board ? <button type="button" className="button-secondary" disabled={repoWrites.busy} onClick={() => setHandoffOpen(true)}>Create Eval Plan</button> : null}
               {board ? <button type="button" className="button-secondary" disabled={repoWrites.busy} onClick={() => setSaveOpen(true)}>Save to library</button> : null}
               {board ? <EddSavedLink board={board} /> : null}
               {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" disabled={repoWrites.busy} onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
@@ -243,7 +258,14 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
               onEdit={(patch) => drafts.editLog(board.id, patch)} onSubmit={() => logIteration(board)} onDiscard={() => drafts.discard(board.id, "log")} onOpenBrief={setBriefStage}
             />
           ) : null}
-          {view === "board" ? <EddBoardSummary board={board} /> : null}
+          {view === "board" ? (
+            <EddBoardView
+              board={{ ...board, ...graphUpdate(board, draft.nodes, draft.edges) }} canWrite={boardCanWrite} dirty={graphDirty} status={draft.status.board}
+              onEditNode={(id, patch) => drafts.edit(board.id, "nodes", id, patch)}
+              onEditEdge={(id, patch) => drafts.edit(board.id, "edges", id, patch)}
+              onSave={() => saveEdits(board.id, "board")} onDiscard={() => drafts.discard(board.id, "board")}
+            />
+          ) : null}
         </div>
       ) : null}
 
@@ -276,51 +298,13 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           onClose={() => setSaveOpen(false)}
         />
       ) : null}
+      {handoffOpen && board ? (
+        <EddCreatePlanModal
+          userId={userId} board={board} hasUnsavedEdits={hasUnsavedEdits}
+          onClose={() => setHandoffOpen(false)}
+        />
+      ) : null}
       {briefStage && openId ? <EddBriefModal userId={userId} boardId={openId} stage={briefStage} onChangeStage={setBriefStage} onClose={() => setBriefStage(null)} /> : null}
-    </div>
-  );
-}
-
-/** Read-only summary of board nodes and edges until the interactive canvas lands. */
-function EddBoardSummary({ board }: { board: EddBoard }) {
-  const nodes = boardNodes(board);
-  const edges = boardEdges(board);
-  const labels = new Map(nodes.map((node) => [node.id, node.label]));
-  return (
-    <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
-      <section aria-label="Board nodes" className="surface-card grid min-w-0 gap-2 p-4">
-        <div className="flex items-center gap-2"><h2 className="text-[14px] font-semibold text-text">Nodes</h2><Chip className="font-mono tabular-nums">{nodes.length}</Chip></div>
-        {nodes.length === 0 ? <p className="text-[12.5px] text-muted">No nodes on this board yet.</p> : (
-          <ul className="divide-y divide-border-soft">
-            {nodes.map((node) => (
-              <li key={node.id} className="grid min-w-0 gap-1 py-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <strong className="text-[12.5px] font-semibold text-text">{node.label}</strong>
-                  <Chip>{humanToken(node.kind)}</Chip>
-                  {node.seed_strategy !== "none" ? <Chip tone="accent">{humanToken(node.seed_strategy)}</Chip> : null}
-                </div>
-                {node.description ? <p className="text-[12px] text-muted">{node.description}</p> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section aria-label="Board edges" className="surface-card grid min-w-0 gap-2 p-4">
-        <div className="flex items-center gap-2"><h2 className="text-[14px] font-semibold text-text">Edges</h2><Chip className="font-mono tabular-nums">{edges.length}</Chip></div>
-        {edges.length === 0 ? <p className="text-[12.5px] text-muted">No edges on this board yet.</p> : (
-          <ul className="divide-y divide-border-soft">
-            {edges.map((edge) => (
-              <li key={edge.id} className="flex min-w-0 flex-wrap items-center gap-1.5 py-2 text-[12px]">
-                <span className="font-medium text-text">{labels.get(edge.source) ?? edge.source}</span>
-                <span className="text-faint">→</span>
-                <span className="font-medium text-text">{labels.get(edge.target) ?? edge.target}</span>
-                {edge.kind ? <Chip>{humanToken(edge.kind)}</Chip> : null}
-                {edge.label ? <span className="text-muted">{edge.label}</span> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
     </div>
   );
 }

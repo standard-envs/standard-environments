@@ -20,21 +20,21 @@ export interface EddLogDraft {
 /** What the last save of one part of a board is doing or answered. */
 export interface EddSaveStatus { busy?: boolean; error?: string; saved?: boolean }
 
-type EddPart = "nodes" | "paths" | "log";
+type EddPart = "nodes" | "board" | "paths" | "log";
 
 /** One board's unsaved work, with a save status for each part. */
 export interface EddDraft {
-  nodes: EddEdits; paths: EddEdits; log: EddLogDraft; status: Record<EddPart, EddSaveStatus>;
+  nodes: EddEdits; edges: EddEdits; paths: EddEdits; log: EddLogDraft; status: Record<EddPart, EddSaveStatus>;
   savedLog?: EddLogDraft;
 }
 
 const EMPTY_DRAFT: EddDraft = {
-  nodes: {}, paths: {},
+  nodes: {}, edges: {}, paths: {},
   log: {
     phase: "run_eval", model_used: "", summary: "", what_broke: "", fix_plan: "",
     linked_eval_id: "", linked_session_id: "", linked_state_pack_id: "", path_results: {},
   },
-  status: { nodes: {}, paths: {}, log: {} },
+  status: { nodes: {}, board: {}, paths: {}, log: {} },
 };
 
 /** Compare the iteration form's displayed values to its last saved or initial values. */
@@ -75,6 +75,20 @@ export function nodesUpdate(board: EddBoard, edits: EddEdits): EddBoardUpdateInp
   return { graph: { ...graph, nodes: applyEdits(graph?.nodes, edits) } };
 }
 
+/** The board fields an Architecture Board save sends, dropping edges whose endpoint node was deleted. */
+export function graphUpdate(board: EddBoard, nodeEdits: EddEdits, edgeEdits: EddEdits): EddBoardUpdateInput {
+  const graph = asRecord(board.graph);
+  const deletedNodes = new Set(
+    Object.entries(nodeEdits).filter(([, value]) => value === null).map(([id]) => id),
+  );
+  const nextEdges = applyEdits(graph?.edges, edgeEdits).filter((entry) => {
+    const edge = asRecord(entry);
+    if (!edge) return false;
+    return !deletedNodes.has(String(edge.source ?? "")) && !deletedNodes.has(String(edge.target ?? ""));
+  });
+  return { graph: { ...graph, nodes: applyEdits(graph?.nodes, nodeEdits), edges: nextEdges } };
+}
+
 /** Unsaved work and save status for each board, outliving the view that edits it. */
 export function useEddDrafts() {
   const [drafts, setDrafts] = useState<Record<string, EddDraft>>({});
@@ -92,10 +106,15 @@ export function useEddDrafts() {
     draftOf: (boardId: string): EddDraft => drafts[boardId] ?? EMPTY_DRAFT,
 
     /** Merge *patch* into one record's edit, or mark the record deleted with `null`. */
-    edit(boardId: string, part: "nodes" | "paths", id: string, patch: Record<string, unknown> | null) {
+    edit(boardId: string, part: "nodes" | "edges" | "paths", id: string, patch: Record<string, unknown> | null) {
       change(boardId, (draft) => ({
         [part]: { ...draft[part], [id]: patch && { ...draft[part][id], ...patch, user_edited: true } },
-        status: { ...draft.status, [part]: {} },
+        status: {
+          ...draft.status,
+          ...(part === "paths" ? { paths: {} } : {}),
+          ...(part === "nodes" ? { nodes: {}, board: {} } : {}),
+          ...(part === "edges" ? { board: {} } : {}),
+        },
       }));
     },
 
@@ -106,10 +125,15 @@ export function useEddDrafts() {
 
     /** Drop one part's edits. */
     discard(boardId: string, part: EddPart) {
-      change(boardId, (draft) => ({
-        [part]: part === "log" ? (draft.savedLog ?? EMPTY_DRAFT.log) : {},
-        status: { ...draft.status, [part]: {} },
-      }));
+      change(boardId, (draft) => {
+        if (part === "board") {
+          return { nodes: {}, edges: {}, status: { ...draft.status, nodes: {}, board: {} } };
+        }
+        return {
+          [part]: part === "log" ? (draft.savedLog ?? EMPTY_DRAFT.log) : {},
+          status: { ...draft.status, [part]: {} },
+        };
+      });
     },
 
     /** Forget a deleted board's draft. */
@@ -119,18 +143,36 @@ export function useEddDrafts() {
 
     /** Run one part's save: success clears that part alone, a refusal keeps its edits. */
     async save(boardId: string, part: EddPart, send: () => Promise<unknown>, refusal: string) {
-      change(boardId, (draft) => ({ status: { ...draft.status, [part]: { busy: true } } }));
+      change(boardId, (draft) => ({
+        status: {
+          ...draft.status,
+          [part]: { busy: true },
+          ...(part === "board" ? { nodes: { busy: true } } : {}),
+        },
+      }));
       try {
         await send();
         // Clearing the whole part drops nothing newer: every control that edits it is disabled while it is busy.
         change(boardId, (draft) => {
-          const status = { ...draft.status, [part]: { saved: true } };
+          const status = {
+            ...draft.status,
+            [part]: { saved: true },
+            ...(part === "board" ? { nodes: {} } : {}),
+          };
+          if (part === "board") return { nodes: {}, edges: {}, status };
           if (part !== "log") return { [part]: {}, status };
           const log = { ...draft.log, summary: "", what_broke: "", fix_plan: "", path_results: {} };
           return { log, savedLog: log, status };
         });
       } catch (error) {
-        change(boardId, (draft) => ({ status: { ...draft.status, [part]: { error: eddErrorMessage(error, refusal) } } }));
+        const err = eddErrorMessage(error, refusal);
+        change(boardId, (draft) => ({
+          status: {
+            ...draft.status,
+            [part]: { error: err },
+            ...(part === "board" ? { nodes: {} } : {}),
+          },
+        }));
       }
     },
   };

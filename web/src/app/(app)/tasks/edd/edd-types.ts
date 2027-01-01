@@ -24,6 +24,17 @@ export function eddViewFrom(requested: string | null | undefined): EddView {
   return EDD_VIEWS.find(/** Match view id. */ (item) => item.id === requested)?.id ?? DEFAULT_EDD_VIEW;
 }
 
+/** Build a `/tasks?section=eval-planner` URL for a draft while keeping unrelated query parameters. */
+export function evalPlannerUrl(search: string, planId: string): string {
+  const params = new URLSearchParams(search);
+  params.set("section", "eval-planner");
+  params.delete("board");
+  params.delete("view");
+  params.set("plan", planId);
+  params.set("view", "plan");
+  return `/tasks?${params.toString()}`;
+}
+
 /** Build a `/tasks?section=edd` URL while keeping unrelated query parameters such as `docs`. */
 export function eddUrl(search: string, boardId: string | null, view: EddView): string {
   const params = new URLSearchParams(search);
@@ -90,6 +101,39 @@ export interface EddIterationRecord extends Record<string, unknown> {
   summary?: string; what_broke?: string; fix_plan?: string; path_results?: Record<string, string>;
   linked_eval_id?: string | null; linked_session_id?: string | null; linked_state_pack_id?: string | null;
 }
+
+export const NODE_KINDS = [
+  { id: "agent", label: "Agent" },
+  { id: "subagent", label: "Subagent" },
+  { id: "persistent_agent", label: "Persistent Agent" },
+  { id: "delegated_agent", label: "Delegated Agent" },
+  { id: "template_blueprint", label: "Template Blueprint" },
+  { id: "distributed_system", label: "Distributed System" },
+  { id: "alert_trigger", label: "Alert / Trigger" },
+  { id: "data_store", label: "Data Store" },
+  { id: "repo_piece", label: "Repo Piece" },
+  { id: "fake_app", label: "Fake App / Twin" },
+  { id: "sticky_note", label: "Sticky Note" },
+] as const;
+
+export const RUNTIME_MODES = [
+  { id: "planned", label: "Planned" },
+  { id: "fake_stub", label: "Fake Stub" },
+  { id: "seeded_sandbox", label: "Seeded Sandbox" },
+  { id: "real_recon", label: "Real Recon" },
+  { id: "live_readonly", label: "Live Read-only" },
+] as const;
+
+export const EDGE_KINDS = [
+  { id: "delegates_to", label: "Delegates To" },
+  { id: "triggers", label: "Triggers" },
+  { id: "reads_writes", label: "Reads / Writes" },
+  { id: "recons", label: "Recons" },
+  { id: "calls_tool", label: "Calls Tool" },
+  { id: "reuses_from", label: "Reuses From" },
+  { id: "seeds_into", label: "Seeds Into" },
+  { id: "annotates", label: "Annotates" },
+] as const;
 
 export const PATH_CATEGORIES = [
   { id: "core_workflow", label: "Core Workflow" },
@@ -279,13 +323,22 @@ export function toneForStatus(status: string): "neutral" | "accent" | "ok" | "wa
 /** Replace underscores with spaces for compact badge labels. */
 export const humanToken = (value: string): string => value.replaceAll("_", " ");
 
-/** Generate a unique local id for a newly added scenario path. */
-export function newPathId(): string {
+/** Generate a unique local id with the given *prefix* for a new board record. */
+function newLocalId(prefix: string): string {
   const rand = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID().slice(0, 8)
     : Math.random().toString(36).slice(2, 10);
-  return `path-${Date.now().toString(36)}-${rand}`;
+  return `${prefix}-${Date.now().toString(36)}-${rand}`;
 }
+
+/** Generate a unique local id for a newly added scenario path. */
+export const newPathId = (): string => newLocalId("path");
+
+/** Generate a unique local id for a newly added architecture node. */
+export const newNodeId = (): string => newLocalId("node");
+
+/** Generate a unique local id for a newly added architecture edge. */
+export const newEdgeId = (): string => newLocalId("edge");
 
 /** Copy plain text to the system clipboard and report whether it succeeded. */
 export async function copyToClipboard(text: string): Promise<boolean> {

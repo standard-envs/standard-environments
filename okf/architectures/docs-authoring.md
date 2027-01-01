@@ -77,7 +77,8 @@ where to connect a repository, how to clear drafts, and when to retry a conflict
 It also explains how to review the GitHub selections for **Generate board from repos**
 and recover from a failed lookup or a changed selection (STA-2116).
 The Repositories paragraph documents the optional **Subfolder** input, blank omission,
-nested slashes and spaces, and invalid path refusals (STA-2119).
+nested slashes and spaces, and invalid path refusals (STA-2119), plus editable
+Board nodes/edges and Create Eval Plan handoff to Eval planner (STA-2128).
 The EDD and Validate & Compose paragraphs document the Seed First saved State Pack picker
 (with pagination, retry, and manual ID entry) and guarding the CLI pull command until
 the board is saved to the Eval library (STA-2126).

@@ -36,7 +36,7 @@ function scanSelection(repo: Record<string, unknown>): ScanEddRepoInput | undefi
 }
 
 /** Read the repository shelf from a passthrough board. */
-function attachedRepos(board: EddBoard) {
+export function attachedRepos(board: EddBoard) {
   if (!Array.isArray(board.repos)) return [];
   return board.repos.map(asRecord).flatMap((repo) => {
     if (!repo || typeof repo.id !== "string") return [];
