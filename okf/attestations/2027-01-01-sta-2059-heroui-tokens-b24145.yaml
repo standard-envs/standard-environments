@@ -145,3 +145,10 @@
   status: pass
   method: "Reread the sentence naming the report sheet's classes against globals.css and the report elements in analysis-report.tsx, analysis-task-report.tsx, ge-analysis-results.tsx and plan-points.tsx. The rest of the note was not reread."
   details: "The paper-report class is gone; report sheets use .paper and .report."
+- note: "okf/adrs/adr-0131-heroui-v3-neutral-tokens.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T02:04:01.523049Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole ADR against globals.css, theme-contrast.test.ts, docs-surface.module.css, app/layout.tsx, global-error.tsx, motion/src/root.tsx and HeroUI 3.2.9's variables.css, theme.css and base.css, and recomputed the two HeroUI contrast ratios. Did not reread the Linear plan it cites."
+  details: "New ADR for STA-2059."
