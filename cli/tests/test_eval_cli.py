@@ -367,22 +367,29 @@ def test_bad_section_and_id(signed: Path, monkeypatch: pytest.MonkeyPatch) -> No
     result = CliRunner().invoke(app, ["eval", "pull", "edd", "Art-1"])
     assert result.exit_code == 2
     assert "invalid artifact id" in result.output
-    result = CliRunner().invoke(app, ["eval", "pull", "edd", "a..b"])
+    result = CliRunner().invoke(app, ["eval", "pull", "edd", ".."])
+    assert result.exit_code == 2
+    assert "invalid artifact id" in result.output
+    result = CliRunner().invoke(app, ["eval", "pull", "edd", "a/b"])
     assert result.exit_code == 2
     assert "invalid artifact id" in result.output
 
 
-def test_dotted_id_is_accepted(signed: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A lowercase id with a dot, such as v1.0, is a valid artifact id."""
+@pytest.mark.parametrize("artifact", ["v1.0", "a..b", "a" * 97])
+def test_url_safe_ids_are_accepted(
+    signed: Path, monkeypatch: pytest.MonkeyPatch, artifact: str
+) -> None:
+    """A lowercase id of URL-safe characters is accepted, dots and length included."""
     manifest, _ = _artifact("edd", {"board.md": b"b"})
-    manifest["id"] = "v1.0"
-    top = json.dumps({"id": "v1.0", "revision": "rev-9"}).encode()
+    manifest["id"] = artifact
+    top = json.dumps({"id": artifact, "revision": "rev-9"}).encode()
     archive = _tar_gz([("artifact.json", top, 0o644), ("board.md", b"b", 0o644)])
     body = json.dumps(manifest).encode()
-    base = "/refinement/eval-artifacts/edd/v1.0"
+    base = f"/refinement/eval-artifacts/edd/{artifact}"
     _serve(monkeypatch, {base: (200, body), f"{base}/archive": (200, archive)})
-    result = CliRunner().invoke(app, ["eval", "pull", "edd", "v1.0"])
+    result = CliRunner().invoke(app, ["eval", "pull", "edd", artifact])
     assert result.exit_code == 0, result.output
+    assert (signed / f"edd-{artifact}" / "board.md").read_bytes() == b"b"
 
 
 def test_manifest_error_keeps_its_detail(

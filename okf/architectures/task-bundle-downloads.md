@@ -96,7 +96,10 @@ discovery and archive checkout using the stored `se auth` API key:
 eval artifact. It reads `GET /refinement/eval-artifacts/{section}/{id}`, refuses a `--revision`
 that is not the manifest's current revision, then streams
 `GET /refinement/eval-artifacts/{section}/{id}/archive?revision=<current>`. The section is one of
-`eval-plans`, `edd`, `state-packs`, `eval-builds`, and the id is checked before it enters a URL.
+`eval-plans`, `edd`, `state-packs`, `eval-builds`. The id must match `^[a-z0-9][a-z0-9._-]*$`
+(`cli/src/ge_cli/_eval.py:25`, checked at `:39` before any request), so a dot is allowed after the
+first character and `a..b` is accepted. Earlier versions also refused any id containing `..` and any
+id over 96 characters; the CLI now applies no length limit.
 After extraction it requires the archive's top-level `artifact.json` (or `state-pack.json` for a
 state pack) to name the same id and revision, and the remaining files to equal the manifest's
 `files` table (plus `scenario_files` for a state pack) in path, size, SHA-256 and mode (`0755`
