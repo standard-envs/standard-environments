@@ -139,12 +139,23 @@ static uint64_t pinned_time(void) {
  * agent's). The directory is world-writable but not sticky, and an existing
  * file is opened without O_CREAT: with fs.protected_regular, an O_CREAT open
  * of another user's file in a sticky directory is refused, even to root. */
+/* fd if it is a regular file; otherwise closed, and -1. */
+static int regular(int fd) {
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) return fd;
+    close(fd);
+    errno = EINVAL;
+    return -1;
+}
+
+/* O_NOFOLLOW and the regular-file check: anyone can add entries to this directory,
+ * so a counter name planted as a link must not turn the write onto its target. */
 static int open_counter(const char *path) {
     for (int i = 0; i < 1000; i++) {
-        int fd = open(path, O_RDWR | O_CLOEXEC);
-        if (fd >= 0) return fd;
+        int fd = open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+        if (fd >= 0) return regular(fd);
         if (errno == ENOENT) {
-            fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+            fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0666);
             if (fd >= 0) { fchmod(fd, 0666); return fd; }  /* umask may have narrowed it */
             if (errno == ENOENT && (mkdir(random_dir(), 0777) == 0 || errno == EEXIST)) {
                 chmod(random_dir(), 0777);
@@ -222,14 +233,16 @@ static int pinned_bytes(void *p, size_t n) {
     return 0;
 }
 
-static void fill(void *p, size_t n) {
-    if (pinned_bytes(p, n) == 0) return;
+/* Fills p with n bytes; returns 0, or -1 with errno when the kernel source fails. */
+static int fill(void *p, size_t n) {
+    if (pinned_bytes(p, n) == 0) return 0;
     uint8_t *o = p;
     while (n) {
         long k = raw_getrandom(o, n, 0);
-        if (k <= 0) { if (errno == EINTR) continue; return; }
+        if (k <= 0) { if (errno == EINTR) continue; if (k == 0) errno = EIO; return -1; }
         o += k; n -= (size_t)k;
     }
+    return 0;
 }
 
 /* -- libc entry points ------------------------------------------------- */
@@ -241,12 +254,12 @@ ssize_t getrandom(void *p, size_t n, unsigned int flags) {
 
 int getentropy(void *p, size_t n) {
     if (n > 256) { errno = EIO; return -1; }
-    fill(p, n);
-    return 0;
+    return fill(p, n);
 }
 
-uint32_t arc4random(void) { uint32_t v; fill(&v, sizeof v); return v; }
-void arc4random_buf(void *p, size_t n) { fill(p, n); }
+/* arc4random cannot report failure; glibc's aborts rather than return bad bytes. */
+uint32_t arc4random(void) { uint32_t v; if (fill(&v, sizeof v) != 0) abort(); return v; }
+void arc4random_buf(void *p, size_t n) { if (fill(p, n) != 0) abort(); }
 uint32_t arc4random_uniform(uint32_t bound) {
     if (bound < 2) return 0;
     uint32_t min = -bound % bound, v;  /* rejection sampling, no modulo bias */
@@ -276,7 +289,7 @@ static void *feeder(void *arg) {
     int fd = (int)(intptr_t)arg;
     uint8_t chunk[4096];
     for (;;) {
-        fill(chunk, sizeof chunk);
+        if (fill(chunk, sizeof chunk) != 0) break;  /* no bytes rather than bad ones */
         if (write(fd, chunk, sizeof chunk) < 0) break;  /* reader closed: EPIPE */
     }
     close(fd);

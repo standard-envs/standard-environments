@@ -688,3 +688,57 @@ def test_waiting_for_processes(waiter_box):
         "kill $b"
     )
     assert in_box(waiter_box, script) == 0
+
+
+def test_a_counter_planted_as_a_link_is_not_written_through(image, shared_dir):
+    """A counter name made a symlink is refused, so the shim never truncates and
+    writes the link's target (the directory is writable by every user)."""
+    env = docker_env(image, f"resumable-test-link-{shared_dir.name}")
+    env.clock.pin(1764000000)
+    boot_env = env.clock.env([FAKETIME, RANDPIN], env.platform) | {
+        "RESUMABLE_EVALS_SEED": "0",
+        "RESUMABLE_EVALS_RANDOM_DIR": env.random_dir,
+    }
+    plant = (
+        f"echo keep > /tmp/target && ln -s /tmp/target {env.random_dir}/boot-1764000000"
+        " && python -c 'import os; os.urandom(8)'; cat /tmp/target"
+    )
+    try:
+        rt = env.start(boot_env)
+        argv, host_env, cwd = rt.command(["sh", "-c", plant], boot_env)
+        out = subprocess.run(
+            argv, env=host_env, cwd=cwd, capture_output=True, text=True
+        ).stdout
+    finally:
+        env.stop()
+    assert out == "keep\n"
+
+
+def test_getentropy_fails_rather_than_return_unfilled_bytes(image, tmp_path):
+    """With the kernel source failing (seccomp makes getrandom EPERM), getentropy
+    reports the error instead of success over an unfilled buffer."""
+    profile = tmp_path / "seccomp.json"
+    profile.write_text(
+        json.dumps(
+            {
+                "defaultAction": "SCMP_ACT_ALLOW",
+                "syscalls": [
+                    {"names": ["getrandom"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1}
+                ],
+            }
+        )
+    )
+    call = (
+        "import ctypes; libc = ctypes.CDLL(None, use_errno=True); "
+        "b = ctypes.create_string_buffer(16); "
+        "print(libc.getentropy(b, 16), ctypes.get_errno())"
+    )
+    out = subprocess.run(
+        ["docker", "run", "--rm", "--security-opt", f"seccomp={profile}"]
+        + ["-e", f"LD_PRELOAD={RANDPIN}", "-e", "PYTHONHASHSEED=0"]
+        + [image, "python", "-c", call],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out == "-1 1\n"

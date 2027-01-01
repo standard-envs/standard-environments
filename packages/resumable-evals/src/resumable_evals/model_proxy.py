@@ -172,7 +172,13 @@ def tool_results(body: dict[str, Any]) -> list[dict[str, Any]]:
         content = message.get("content") if isinstance(message, dict) else None
         if isinstance(content, list):
             out += [
-                {"content": b.get("content"), "is_error": bool(b.get("is_error"))}
+                {
+                    # The ID ties a result to its call; it is stable, since the
+                    # assistant turns that carry it are replayed.
+                    "tool_use_id": b.get("tool_use_id"),
+                    "content": b.get("content"),
+                    "is_error": bool(b.get("is_error")),
+                }
                 for b in content
                 if isinstance(b, dict) and b.get("type") == "tool_result"
             ]
@@ -600,6 +606,9 @@ class ModelProxy:
 
             def _handle(self) -> None:
                 """Read the request, let the proxy answer it and write the response."""
+                # Review, shown invalid: a read deadline or request bound would be a cap
+                # with no recorded incident (Code rule 12); the container is the proxy's
+                # one client, and the attempt's end stops the server.
                 n = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(n) if n else None
                 if (

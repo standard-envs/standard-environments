@@ -9,7 +9,8 @@ logs, ``date`` output and ``created_at`` columns match.
 Two modes:
 
 - ``frozen`` (default): wall-clock time reads exactly the pinned instant for
-  the whole step, to the nanosecond, in every process. Monotonic clocks are
+  the whole step, in every process. The pin is a whole second (libfaketime's
+  ``%s`` format), the recorded time rounded down, in both runs. Monotonic clocks are
   not faked, so sleeps, ``timeout``, timers and most timeouts still work;
   code that measures elapsed time with the wall clock sees zero.
 - ``advancing``: wall-clock time starts at the pinned instant and runs on.

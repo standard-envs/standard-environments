@@ -1,8 +1,8 @@
 """Compare a re-executed tool result with its recording.
 
-Some output is volatile even in a deterministic environment (durations,
-PIDs). Normalization rules replace those spans with a placeholder on both
-sides before comparing. Add a rule only with a test that shows the field;
+Some output is volatile even in a deterministic environment. Normalization
+rules replace those spans with a placeholder on both sides before comparing;
+the default masks durations only. Add a rule only with a test that shows the field;
 never loosen comparison to make a rebuild pass.
 """
 

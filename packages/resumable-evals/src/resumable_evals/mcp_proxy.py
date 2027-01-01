@@ -201,6 +201,9 @@ class StdioProxy:
                 self._inflight = None
                 self._done.set()
             else:
+                # Review, shown invalid: a reply with the wrong ID leaves the client
+                # waiting on the same call too, so it hangs as without the proxy, and
+                # --attempt-timeout ends it; a deadline here would be a second one.
                 self._to_client(line)
         self._done.set()
         self._stop.set()
@@ -303,7 +306,10 @@ class McpListener:
         self.proxy: StdioProxy | None = None
         self._conn: socket.socket | None = None
         self._serving: threading.Thread | None = None
-        threading.Thread(target=self._accept, daemon=True).start()
+        self._lock = threading.Lock()  # a connection registers, or stop() wins
+        self._stopped = False
+        self._accepting = threading.Thread(target=self._accept, daemon=True)
+        self._accepting.start()
 
     def _accept(self) -> None:
         """Serve the first connection; refuse later ones, which would be a second
@@ -313,24 +319,28 @@ class McpListener:
                 conn, _ = self.sock.accept()
             except OSError:
                 return  # stopped
-            if self.proxy is not None:
-                self.refused += 1
-                conn.close()
-                continue
-            argv, env, cwd = self.server
-            self._conn = conn
-            self.proxy = StdioProxy(
-                Recording(self.recording_path),
-                argv,
-                conn.makefile("rb"),
-                conn.makefile("wb"),
-                env,
-                cwd,
-                self.on_diverge,
-                self.step,
-            )
-            self._serving = threading.Thread(target=self._serve, daemon=True)
-            self._serving.start()
+            with self._lock:
+                if self._stopped:
+                    conn.close()
+                    return
+                if self.proxy is not None:
+                    self.refused += 1
+                    conn.close()
+                    continue
+                argv, env, cwd = self.server
+                self._conn = conn
+                self.proxy = StdioProxy(
+                    Recording(self.recording_path),
+                    argv,
+                    conn.makefile("rb"),
+                    conn.makefile("wb"),
+                    env,
+                    cwd,
+                    self.on_diverge,
+                    self.step,
+                )
+                self._serving = threading.Thread(target=self._serve, daemon=True)
+                self._serving.start()
 
     def _serve(self) -> None:
         """Run the proxy for the connection, closing it when the proxy ends."""
@@ -346,6 +356,13 @@ class McpListener:
 
     def stop(self) -> None:
         """Close the connection and wait for the proxy, so the recording is final."""
+        with self._lock:
+            self._stopped = True  # no connection registers after this
+        # close() does not wake a blocked accept() on Linux; a connection of our own
+        # does, and the accept loop then sees it is stopped.
+        with contextlib.suppress(OSError):
+            socket.create_connection(self.sock.getsockname()[:2]).close()
+        self._accepting.join()
         self.sock.close()
         if self._conn is not None:
             with contextlib.suppress(OSError):

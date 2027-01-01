@@ -214,3 +214,23 @@ def test_a_tool_call_is_recorded_at_the_agent_step_it_belongs_to(tmp_path):
     )
     proxy.run()
     assert [e.step for e in Recording(tmp_path / "mcp.jsonl").of_kind("tool")] == [7, 7]
+
+
+def test_a_stopped_listener_accepts_no_late_relay(tmp_path):
+    """stop() wakes and joins the accept loop, so a relay arriving after it gets no
+    server and the recording stays final."""
+    import socket
+
+    import pytest
+
+    from resumable_evals.mcp_proxy import McpListener
+
+    listener = McpListener(
+        tmp_path / "mcp.jsonl",
+        ([sys.executable, str(SERVER), "x"], None, None),
+        "127.0.0.1",
+    )
+    listener.stop()
+    assert not listener._accepting.is_alive() and listener.proxy is None
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", listener.port), timeout=2)

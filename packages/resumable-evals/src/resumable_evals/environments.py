@@ -349,7 +349,11 @@ def check_mounts(run_args: list[str]) -> None:
             opts = dict(kv.partition("=")[::2] for kv in spec.split(","))
             kind = opts.get("type", "volume")
             source = opts.get("source") or opts.get("src")
-            readonly = "readonly" in opts or "ro" in opts
+            # Docker reads readonly=false and ro=0 as writable; a bare key is true.
+            readonly = any(
+                opts.get(key, "false").lower() in ("", "true", "1")
+                for key in ("readonly", "ro")
+            )
             if kind == "volume" and source:
                 raise ValueError(
                     f"--mount {spec}: named volume outlives the container; use "

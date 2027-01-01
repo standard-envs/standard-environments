@@ -576,3 +576,33 @@ def test_a_header_value_with_a_line_break_cannot_split_the_response(tmp_path, up
     proxy.httpd.shutdown()
     assert r.getheader("X-Injected") is None
     assert r.getheader("X-Note") == "a  X-Injected: 1"
+
+
+def test_tool_results_swapped_between_calls_diverge():
+    """Results are compared with the call they answer, so two results that trade
+    places between calls are a mismatch, not a match."""
+    from resumable_evals.model_proxy import mismatch, shape
+
+    def body(a, b):
+        """A request reporting results ``a`` for call t1 and ``b`` for call t2."""
+        return {
+            "model": "m",
+            "messages": [
+                {"role": "user", "content": "go"},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "t1"}]},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "t1", "content": a},
+                        {"type": "tool_result", "tool_use_id": "t2", "content": b},
+                    ],
+                },
+            ],
+        }
+
+    recorded = body("alpha", "beta")
+    swapped = body("beta", "alpha")
+    swapped["messages"][2]["content"].reverse()  # t2=alpha, t1=beta, in that order
+    recorded_request = {"shape": shape(recorded), "body": recorded}
+    assert mismatch(recorded_request, recorded) is None
+    assert mismatch(recorded_request, swapped) is not None

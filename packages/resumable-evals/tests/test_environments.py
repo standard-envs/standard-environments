@@ -18,6 +18,8 @@ from resumable_evals.environments import check_mounts
         ["-v", "/srv/fixtures:/fixtures"],
         ["-v", "./fixtures:/fixtures:z"],
         ["--mount", "type=bind,source=/srv,target=/srv"],
+        ["--mount", "type=bind,source=/srv,target=/srv,readonly=false"],
+        ["--mount", "type=bind,source=/srv,target=/srv,ro=0"],
     ],
 )
 def test_mounts_that_keep_state_across_attempts_are_refused(args):
@@ -34,6 +36,8 @@ def test_mounts_that_keep_state_across_attempts_are_refused(args):
         ["-v", "/srv/fixtures:/fixtures:ro"],
         ["-v", "/srv/fixtures:/fixtures:ro,z"],
         ["--mount", "type=bind,source=/srv,target=/srv,readonly"],
+        ["--mount", "type=bind,source=/srv,target=/srv,readonly=true"],
+        ["--mount", "type=bind,source=/srv,target=/srv,ro=1"],
         ["--mount", "type=tmpfs,target=/tmp"],
         ["--network", "none", "--memory", "2g"],
     ],
