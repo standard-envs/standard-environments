@@ -1,0 +1,7 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "grok/sta-2079-edd-web-client"
+  at: "2027-01-01T03:38:16.526505Z"
+  kind: reread
+  status: pass
+  method: "Re-read the classification rules (lines 28-36) and the STA-2071 paragraph (line 111) against refinement_edd.py and the regenerated web/rest-inventory.json. Did not re-read the rest of the note."
+  details: "STA-2079: edd-client.ts now calls all ten /refinement/edd routes, so the three GETs and the three marked preview POSTs move from api-read to page-read."
