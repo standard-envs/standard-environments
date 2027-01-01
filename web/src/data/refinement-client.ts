@@ -3070,11 +3070,12 @@ export async function fetchRoundPatch(workflowId: string, roundId: string): Prom
 const evalArtifactWorldSchema = z.enum(["captured", "invented"]);
 const evalArtifactPlanIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/);
 const evalArtifactIdSchema = z.string().regex(ARTIFACT_ID_PATTERN);
-const evalArtifactUuidSchema = z.uuid();
+const evalArtifactUuidSchema = z.guid();
 
 const saveEvalPlanArtifactRequestSchema = z.strictObject({
   request_id: evalArtifactUuidSchema,
   expected_version: countSchema,
+  // SaveEvalPlan declares the optional artifact, gym, and pack selectors as nullable strings.
   artifact_id: z.string().nullable().optional(),
   include_scaffold: z.boolean().optional(),
   gym_id: z.string().nullable().optional(),
@@ -3111,8 +3112,11 @@ const evalArtifactConflictSchema = z.object({
   detail: z.object({
     error: z.literal("newer_version"),
     summary: z.string(),
-    version: z.number().int(),
+    version: countSchema,
   }),
+});
+const evalArtifactConflictSummarySchema = z.object({
+  detail: evalArtifactConflictSchema.shape.detail.pick({ summary: true }),
 });
 
 export type EvalArtifactWorld = z.infer<typeof evalArtifactWorldSchema>;
@@ -3136,27 +3140,35 @@ export class EvalArtifactConflictError extends DatasetRequestError {
 const UNREADABLE_ARTIFACT_RECEIPT =
   "Could not read the saved receipt. Check the library and retry with the same request_id if needed.";
 
-/** POST an eval artifact mutation and turn structured 409 conflicts into EvalArtifactConflictError. */
-async function postEvalArtifact(path: string, body: object, signal?: AbortSignal): Promise<unknown> {
+/** POST an artifact write, preserving cancellation and validating the receipt against its schema. */
+async function postEvalArtifact<T>(
+  path: string,
+  body: object,
+  receiptSchema: z.ZodType<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal,
   });
+  const payload: unknown = await response.json().catch((error: unknown) => {
+    if (error && typeof error === "object" && "name" in error && error.name === "AbortError") throw error;
+    return null;
+  });
   if (!response.ok) {
-    const payload: unknown = await response.json().catch(() => null);
     if (response.status === 409) {
       const conflict = evalArtifactConflictSchema.safeParse(payload);
       if (conflict.success) throw new EvalArtifactConflictError(conflict.data.detail);
+      const summary = evalArtifactConflictSummarySchema.safeParse(payload);
+      if (summary.success) throw new DatasetRequestError(summary.data.detail.summary, response.status);
     }
     throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
   }
-  try {
-    return await response.json();
-  } catch {
-    throw new DatasetRequestError(UNREADABLE_ARTIFACT_RECEIPT, response.status);
-  }
+  const receipt = receiptSchema.safeParse(payload);
+  if (receipt.success) return receipt.data;
+  throw new DatasetRequestError(UNREADABLE_ARTIFACT_RECEIPT, response.status);
 }
 
 /** Save a copy of the owner's selected eval plan draft version, preserving omitted vs null state_pack_id. */
@@ -3168,7 +3180,7 @@ export async function saveEvalPlanArtifact(
   const checkedPlanId = evalArtifactPlanIdSchema.parse(planId);
   const checkedBody = saveEvalPlanArtifactRequestSchema.parse(body);
   const path = `/refinement/eval-artifacts/eval-plans/${encodeURIComponent(checkedPlanId)}/save`;
-  return evalPlanSaveReceiptSchema.parse(await postEvalArtifact(path, checkedBody, signal));
+  return postEvalArtifact(path, checkedBody, evalPlanSaveReceiptSchema, signal);
 }
 
 /** Save a copy of the owner's selected Eval library task by UUID. */
@@ -3180,7 +3192,7 @@ export async function saveEvalBuildArtifact(
   const checkedTaskId = evalArtifactUuidSchema.parse(taskId);
   const checkedBody = saveEvalBuildArtifactRequestSchema.parse(body);
   const path = `/refinement/eval-artifacts/eval-builds/${encodeURIComponent(checkedTaskId)}/save`;
-  return evalBuildSaveReceiptSchema.parse(await postEvalArtifact(path, checkedBody, signal));
+  return postEvalArtifact(path, checkedBody, evalBuildSaveReceiptSchema, signal);
 }
 
 /** Delete a saved eval artifact at the confirmed 64-hex revision. */
@@ -3193,7 +3205,8 @@ export async function deleteEvalArtifact(
   const checkedSection = artifactSectionSchema.parse(section);
   const checkedId = evalArtifactIdSchema.parse(artifactId);
   const checkedBody = deleteEvalArtifactRequestSchema.parse(body);
-  // Encode section so its string type stays `{}` in rest-inventory.mjs instead of expanding the union.
+  // Encode both path parameters at the URL boundary. The inventory expands literal action
+  // names, while section here is a parameter of one OpenAPI route.
   const path = `/refinement/eval-artifacts/${encodeURIComponent(checkedSection)}/${encodeURIComponent(checkedId)}/delete`;
-  return evalArtifactDeleteReceiptSchema.parse(await postEvalArtifact(path, checkedBody, signal));
+  return postEvalArtifact(path, checkedBody, evalArtifactDeleteReceiptSchema, signal);
 }

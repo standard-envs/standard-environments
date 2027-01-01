@@ -2327,18 +2327,22 @@ it("rejects invalid eval artifact paths, aliases, coercion and extra fields befo
   expect(calls).toHaveLength(0);
 });
 
-it("rejects malformed eval artifact success receipts", async () => {
+it("reports an unreadable plan save receipt with its HTTP status", async () => {
   captureArtifactFetch(200, { section: "eval-builds", id: "plan_1", revision: ARTIFACT_REV });
   await expect(
     saveEvalPlanArtifact("plan_1", { request_id: ARTIFACT_REQUEST_ID, expected_version: 0 }),
-  ).rejects.toMatchObject({ name: "ZodError" });
+  ).rejects.toMatchObject({ name: "DatasetRequestError", status: 200, message: expect.stringContaining("request_id") });
+});
 
+it("reports an unreadable build save receipt with its HTTP status", async () => {
   captureArtifactFetch(200, { section: "eval-plans", id: ARTIFACT_TASK_ID, revision: ARTIFACT_REV });
   await expect(
     saveEvalBuildArtifact(ARTIFACT_TASK_ID, { request_id: ARTIFACT_REQUEST_ID }),
-  ).rejects.toMatchObject({ name: "ZodError" });
+  ).rejects.toMatchObject({ name: "DatasetRequestError", status: 200, message: expect.stringContaining("request_id") });
+});
 
-  captureArtifactFetch(200, {
+it("reports an unreadable delete receipt with its HTTP status", async () => {
+  captureArtifactFetch(202, {
     section: "state-packs",
     id: "pack.v1",
     revision: ARTIFACT_REV,
@@ -2350,7 +2354,7 @@ it("rejects malformed eval artifact success receipts", async () => {
       confirm: true,
       expected_version: ARTIFACT_REV,
     }),
-  ).rejects.toMatchObject({ name: "ZodError" });
+  ).rejects.toMatchObject({ name: "DatasetRequestError", status: 202, message: expect.stringContaining("request_id") });
 });
 
 it.each(["", "{"])("throws DatasetRequestError on unreadable 200 receipt %j", async (raw) => {
@@ -2363,6 +2367,39 @@ it.each(["", "{"])("throws DatasetRequestError on unreadable 200 receipt %j", as
   expect(caught).not.toBeInstanceOf(EvalArtifactConflictError);
   expect(caught).toMatchObject({ status: 200 });
   expect((caught as Error).message).toContain("request_id");
+});
+
+it.each([200, 409])("preserves cancellation while reading an artifact response with status %i", async (status) => {
+  const aborted = new DOMException("Cancelled while reading the body", "AbortError");
+  const response = new Response(null, { status });
+  vi.spyOn(response, "json").mockRejectedValueOnce(aborted);
+  vi.stubGlobal("fetch", vi.fn(async () => response));
+
+  await expect(saveEvalBuildArtifact(ARTIFACT_TASK_ID, { request_id: ARTIFACT_REQUEST_ID }))
+    .rejects.toBe(aborted);
+});
+
+it("saves an eval build with UUIDs that use a non-RFC variant", async () => {
+  const taskId = "cd14d2fa-f954-5a59-7c54-2d8aba279e27";
+  const requestId = "92869790-1d58-4e0b-7a69-8b696977a42c";
+  const calls = captureArtifactFetch(200, { section: "eval-builds", id: taskId, revision: ARTIFACT_REV });
+
+  await expect(saveEvalBuildArtifact(taskId, { request_id: requestId }))
+    .resolves.toMatchObject({ section: "eval-builds", id: taskId, revision: ARTIFACT_REV });
+  expect(calls[0]?.url).toBe(`/api/ge/refinement/eval-artifacts/eval-builds/${taskId}/save`);
+  expect(calls[0]?.rawBody).toBe(JSON.stringify({ request_id: requestId }));
+});
+
+it.each([-1, "7"])("preserves a 409 summary when the draft version %j cannot be reused", async (version) => {
+  captureArtifactFetch(409, { detail: { error: "newer_version", summary: "Reload the draft.", version } });
+
+  const caught = await saveEvalPlanArtifact("plan_1", {
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 1,
+  }).catch((error: unknown) => error);
+  expect(caught).toBeInstanceOf(DatasetRequestError);
+  expect(caught).not.toBeInstanceOf(EvalArtifactConflictError);
+  expect(caught).toMatchObject({ status: 409, message: "Reload the draft." });
 });
 
 it("throws EvalArtifactConflictError for structured 409 newer_version and DatasetRequestError otherwise", async () => {
