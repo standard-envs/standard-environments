@@ -33,6 +33,7 @@ async function open(initial: ReturnType<typeof detail> | null = detail()) {
   const writes: { path: string; body: Record<string, unknown> }[] = [];
   const api = {
     read: initial ?? detail(1),
+    reload: undefined as Promise<Response> | undefined,
     send: async () => Response.json(detail(4)),
   };
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -42,7 +43,7 @@ async function open(initial: ReturnType<typeof detail> | null = detail()) {
       return api.send();
     }
     if (path === base) return Response.json({ format: 1, plans: [plan, { id: "other", name: "Other" }] });
-    if (path === base + "/shop") return Response.json(api.read);
+    if (path === base + "/shop") return api.reload ?? Response.json(api.read);
     if (path === base + "/other") return Response.json({ ...detail(), plan: { ...detail().plan, id: "other", name: "Other" } });
     if (path.endsWith("/status")) return Response.json({ configured: true });
     if (path.endsWith("/catalog")) return Response.json({ format: 1, catalog: {} });
@@ -381,3 +382,31 @@ it("treats an incomplete scan receipt as uncertain without erasing the saved dra
   expect(screen.getByText("Version 3")).toBeVisible();
   expect(screen.getByText(/Saved · old\/store/)).toHaveTextContent(saved.commit_sha);
 });
+
+it("keeps stale edits on the original draft when a reload switches to a cached draft", async () => {
+  const { api, refresh } = await open(detail(2));
+  fill("Draft", "other");
+  refresh();
+  await screen.findByRole("heading", { name: "Other" });
+  fill("Draft", "shop");
+  refresh();
+  add("frontend");
+  api.read = detail(3, [{ ...saved, role: "service" }]);
+  act(() => emitChange([`refinement_evals:${owner}`]));
+  await screen.findByText("Version 3");
+  const reply = Promise.withResolvers<Response>();
+  api.reload = reply.promise;
+  fireEvent.click(button("Reload latest"));
+  fill("Draft", "other");
+  refresh();
+  await act(async () => reply.resolve(Response.json(api.read)));
+  api.reload = undefined;
+  await screen.findByRole("heading", { name: "Other" });
+  fill("Draft", "shop");
+  refresh();
+  expect(screen.getByText(/frontend/)).toBeVisible();
+  expect(button(rescan)).toBeDisabled();
+  fireEvent.click(button("Reload latest"));
+  await waitFor(() => expect(button(rescan)).toBeEnabled());
+  expect(screen.getByText(/Saved · old\/store/)).toHaveTextContent("service");
+}, 2000);

@@ -259,7 +259,7 @@ function Workspace({ userId }: { userId: string }) {
   async function reloadRepos() {
     if (newDraft) return (await list.refetch()).isSuccess;
     const latest = await draft.refetch();
-    return latest.isSuccess && latest.data;
+    return latest.isSuccess && latest.data?.plan.id === id && latest.data;
   }
 
   if (denied) return <Failure text="Sign in to access your drafts and repositories." onRetry={async () => {
