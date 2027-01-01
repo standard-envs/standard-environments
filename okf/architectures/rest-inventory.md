@@ -118,6 +118,9 @@ STA-2071 (2027-01-01) adds ten operations tagged `refinement` under `/refinement
 STA-2072 (2027-01-01) adds seven Eval Planner operations tagged `refinement`: four reads
 and three `write` routes. STA-2091 calls all seven from
 `web/src/data/eval-planner-client.ts`, so the four reads are `page-read`.
+STA-2095 adds trace search and three stateless preview POSTs as `api-read`,
+plus scope, convert and checks as `write`. The preview marks are in
+`web/scripts/rest-inventory.marks.json`.
 
 STA-1898 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/evals/{eval_id}/resume-form` (`page-read`) and `POST /refinement/evals/{eval_id}/resume` (`write`). The form supplies the workflow and lane for the existing credentials read, and the write accepts optional credential IDs by role.
 

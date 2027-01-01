@@ -18,6 +18,7 @@ from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal, Role
 
 REQUEST_ID = "0b076ca4-6a46-47bc-aefa-a66e7458d103"
+WORKFLOW_ID = "12402b0d-41c1-4ceb-8fdc-93ea72337c72"
 
 
 def _settings(pem: str) -> ApiSettings:
@@ -176,6 +177,264 @@ async def test_search_forwards_every_filter(planner) -> None:
         )
     assert answer.status_code == 200
     assert dict(planner.calls[0].url.params) == params
+
+
+async def test_traces_sign_owned_workflow(planner, monkeypatch) -> None:
+    """Trace search names the owned workflow in a read-only claim."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import refinement_eval_planner
+
+    monkeypatch.setattr(
+        refinement_eval_planner,
+        "opens_workflow",
+        AsyncMock(return_value=True),
+        raising=False,
+    )
+    params = {
+        "workflow_id": WORKFLOW_ID,
+        "lane": "dev",
+        "run": "trial",
+        "q": "word",
+        "limit": "7",
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get(
+            "/refinement/eval-planner/traces",
+            params=params,
+            headers={"Authorization": "Bearer se_example"},
+        )
+    assert answer.status_code == 200
+    assert dict(planner.calls[0].url.params) == params
+    assert planner.claims[0]["workflows"] == [WORKFLOW_ID]
+    assert planner.claims[0]["may_act"] is False
+    assert planner.notices == []
+    planner.session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("owned", [False, None])
+@pytest.mark.parametrize("action", ["traces", "scope"])
+async def test_foreign_workflow_is_not_forwarded(
+    planner, monkeypatch, owned, action
+) -> None:
+    """Shared and inaccessible workflows cannot be named in planner claims."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import refinement_eval_planner
+
+    monkeypatch.setattr(
+        refinement_eval_planner, "opens_workflow", AsyncMock(return_value=owned)
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        if action == "traces":
+            answer = await client.get(
+                "/refinement/eval-planner/traces", params={"workflow_id": WORKFLOW_ID}
+            )
+        else:
+            answer = await client.post(
+                "/refinement/eval-planner/plans/p/scope",
+                json={"workflow_id": WORKFLOW_ID},
+            )
+    assert (answer.status_code, answer.json()) == (
+        404,
+        {"detail": "Workflow not found"},
+    )
+    assert planner.calls == []
+    assert planner.notices == []
+    planner.session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("workflow", [WORKFLOW_ID, None])
+async def test_scope_names_only_selected_workflow(
+    planner, monkeypatch, workflow
+) -> None:
+    """Scope signs the selected owned workflow, or no workflow when absent."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import refinement_eval_planner
+
+    owned = AsyncMock(return_value=True)
+    monkeypatch.setattr(refinement_eval_planner, "opens_workflow", owned)
+    body = {"request_id": REQUEST_ID, "expected_version": 4, "workflow_id": workflow}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post("/refinement/eval-planner/plans/p/scope", json=body)
+    assert answer.status_code == 200
+    assert planner.claims[0]["workflows"] == ([WORKFLOW_ID] if workflow else [])
+    assert planner.claims[0]["may_act"] is True
+    assert owned.await_count == (1 if workflow else 0)
+    assert planner.notices == ["owner"]
+    planner.session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("action", ["scope", "convert", "checks"])
+async def test_actions_forward_and_notify(planner, action) -> None:
+    """Each draft action sends its input and one notice to its owner."""
+    import json
+
+    body = {"request_id": REQUEST_ID, "expected_version": 4, "id": "check-1"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            f"/refinement/eval-planner/plans/p/{action}", json=body
+        )
+    assert answer.status_code == 200
+    assert planner.calls[0].url.path == f"/v1/eval-planner/plans/p/{action}"
+    assert json.loads(planner.calls[0].content) == body
+    assert planner.claims[0]["may_act"] is True
+    assert planner.notices == ["owner"]
+    planner.session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("action", ["brief", "scaffold-preview", "gym-preview"])
+async def test_previews_are_read_only_for_api_keys(planner, action) -> None:
+    """An API-key preview forwards the payload without a notice or commit."""
+    import json
+
+    body = {"stage": "scaffold_gaps"} if action == "brief" else {"world": "captured"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            f"/refinement/eval-planner/plans/p/{action}",
+            json=body,
+            headers={"Authorization": "Bearer se_example"},
+        )
+    assert answer.status_code == 200
+    assert planner.calls[0].url.path == f"/v1/eval-planner/plans/p/{action}"
+    assert json.loads(planner.calls[0].content) == body
+    assert planner.claims[0]["may_act"] is False
+    assert planner.claims[0]["workflows"] == []
+    assert planner.notices == []
+    planner.session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("action", ["scope", "convert", "checks"])
+async def test_actions_reject_api_keys(planner, action) -> None:
+    """Draft mutations require a signed-in browser session."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            f"/refinement/eval-planner/plans/p/{action}",
+            json={},
+            headers={"Authorization": "Bearer se_example"},
+        )
+    assert answer.status_code == 403
+    assert planner.calls == []
+
+
+@pytest.mark.parametrize("action", ["scope", "convert", "checks"])
+@pytest.mark.parametrize("error", ["newer_version", "different_form"])
+async def test_action_conflicts_preserve_structure(planner, action, error) -> None:
+    """The draft conflict and current version reach the caller."""
+    planner.response = httpx.Response(
+        409, json={"error": error, "summary": "Conflict.", "version": 7}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            f"/refinement/eval-planner/plans/p/{action}", json={}
+        )
+    assert answer.status_code == 409
+    assert answer.json() == {
+        "detail": {"error": error, "summary": "Conflict.", "version": 7}
+    }
+    path = f"/refinement/eval-planner/plans/{{plan_id}}/{action}"
+    schema = planner.app.openapi()["paths"][path]["post"]["responses"]["409"][
+        "content"
+    ]["application/json"]["schema"]
+    validate(answer.json(), schema)
+    assert planner.notices == []
+
+
+@pytest.mark.parametrize("action", ["scope", "convert", "checks"])
+async def test_action_unreadable_success_notifies(planner, action) -> None:
+    """A successful action with an unreadable body may have changed the draft."""
+    planner.response = httpx.Response(200, content=b"{")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            f"/refinement/eval-planner/plans/p/{action}", json={}
+        )
+    assert answer.status_code == 503
+    assert planner.notices == ["owner"]
+    planner.session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "traces",
+        "scope",
+        "convert",
+        "checks",
+        "brief",
+        "scaffold-preview",
+        "gym-preview",
+    ],
+)
+@pytest.mark.parametrize("code", [404, 422, 503])
+async def test_new_routes_propagate_refusals(
+    planner, monkeypatch, action, code
+) -> None:
+    """Each new route preserves upstream missing, invalid and unavailable statuses."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import refinement_eval_planner
+
+    monkeypatch.setattr(
+        refinement_eval_planner, "opens_workflow", AsyncMock(return_value=True)
+    )
+    error = "not_found" if code == 404 else "bad_request"
+    planner.response = httpx.Response(
+        code, json={"error": error, "summary": "Refused."}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        if action == "traces":
+            answer = await client.get(
+                "/refinement/eval-planner/traces", params={"workflow_id": WORKFLOW_ID}
+            )
+        else:
+            answer = await client.post(
+                f"/refinement/eval-planner/plans/p/{action}", json={}
+            )
+    assert answer.status_code == code
+    path = (
+        "/refinement/eval-planner/traces"
+        if action == "traces"
+        else f"/refinement/eval-planner/plans/{{plan_id}}/{action}"
+    )
+    method = "get" if action == "traces" else "post"
+    responses = planner.app.openapi()["paths"][path][method]["responses"]
+    assert str(code) in responses
+    if code == 422:
+        validate(
+            answer.json(), responses["422"]["content"]["application/json"]["schema"]
+        )
+
+
+@pytest.mark.parametrize("workflow", ["bad", 23, [], {}])
+async def test_scope_rejects_invalid_workflow(planner, workflow) -> None:
+    """A workflow selector must be a UUID before it can be signed."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            "/refinement/eval-planner/plans/p/scope", json={"workflow_id": workflow}
+        )
+    assert answer.status_code == 422
+    assert planner.calls == []
 
 
 @pytest.mark.parametrize(

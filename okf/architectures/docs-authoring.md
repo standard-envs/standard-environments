@@ -72,6 +72,8 @@ The Hub guide describes the owner-only EDD whiteboard API: its reads, previews, 
 changes and refusals (STA-2071).
 The Hub guide describes the owner-only Eval Planner catalog and draft API, its
 search filters, draft actions, version conflicts and live notice (STA-2072).
+It also describes workflow trace search, scope, checks, conversion and the
+three stateless Planner previews (STA-2095).
 
 The checked-in guides, listed parents first in `services/api/src/ge_api/docs_seed.json`,
 distill the cited OKF notes in application navigation order and are maintained manually.
