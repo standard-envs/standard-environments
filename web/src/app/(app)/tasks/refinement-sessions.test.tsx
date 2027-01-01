@@ -28,11 +28,6 @@ it.each([
   vi.stubGlobal("fetch", fetched);
   identityStore.setIdentity(preset);
   renderPage({ section: "refinements" });
-  const nav = screen.getByRole("navigation", { name: "Hub sections" });
-  expect(within(nav).getByRole("link", { name: "Refinements" })).toHaveAttribute(
-    "href", "/tasks?section=refinements",
-  );
-  expect(within(nav).queryByRole("link", { name: "Refinement sessions" })).toBeNull();
   const section = await screen.findByRole("region", { name: "Refinements" });
   expect(await within(section).findByText("No workflows available.")).toBeVisible();
   expect(within(section).queryByRole("checkbox", { name: "Collect sessions" })).toBeNull();

@@ -1,13 +1,22 @@
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Identity } from "@/contracts";
+import {
+  TASKS_SECTIONS,
+  isCoreTasksSection,
+  tasksSectionFrom,
+  type TasksSection,
+  type TasksSectionMeta,
+} from "@/app/(app)/tasks/tasks-sections";
+import {
+  REFINEMENTS_PLAN_SOURCE,
+  isWorkflowRoundPath,
+} from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { EXTRA_NAV_ITEMS } from "@/lib/nav-extensions";
 
 /**
  * ONE route tree (SPEC §6.2). No role segments, no second copy of a page for
  * a second role — a capability predicate decides what renders in the nav and
- * what a route allows. The predecessor carried 7 role types across 3 scopes
- * driving 9 parallel page trees, with ~40 files existing only to pass a role
- * string around.
+ * what a route allows.
  */
 export interface NavItem {
   href: string;
@@ -15,22 +24,18 @@ export interface NavItem {
   visible: (identity: Identity, capabilities: ModuleCapabilities) => boolean;
 }
 
+/** Always show a route available to every signed-in role. */
 const always = () => true;
 
 export const CORE_NAV: readonly NavItem[] = [
-  { href: "/tasks", label: "Hub", visible: always },
-  { href: "/harnesses", label: "Harnesses", visible: always },
-  { href: "/mcp", label: "MCP", visible: always },
   {
-    // The benchmark hierarchy: domains/categories -> benchmarks -> tasks -> runs ->
-    // traces. Visible to everyone: the benchmark corpus is
-    // readable by every principal (`services/visibility.py`), and browsing it
-    // is the point -- gating the entrance to rows the API already hands out
-    // would hide the surface without hiding the data.
+    // The benchmark hierarchy: domains/categories -> benchmarks -> tasks -> runs -> traces.
     href: "/benchmarks",
     label: "Benchmarks",
     visible: always,
   },
+  { href: "/harnesses", label: "Harnesses", visible: always },
+  { href: "/mcp", label: "MCP", visible: always },
   { href: "/campaigns", label: "Campaigns", visible: always },
   {
     // Kept, and never shown (#2475). RouteStub reads this row, and a missing
@@ -39,22 +44,10 @@ export const CORE_NAV: readonly NavItem[] = [
     label: "Review",
     visible: () => false,
   },
-  // No "Bench" entry. The bench was a top-level page listing every trial we
-  // hold; it now renders inside the benchmark that owns those trials, as the
-  // Runs tab of `/benchmarks/[id]`. "Every benchmark should have that --
-  // you can run with whatever model you want, that's the point of the
-  // benchmark -- so it is dead weight" (principal ruling, 2026-08-26). That
-  // tab reads the live runs API as of ruling 6 (2026-08-27); the snapshot
-  // Results view and its leaderboard are retired.
-  // No "Registry" entry: the not-built component registry page was removed (#1791) with no
-  // redirect, since its content moved nowhere; /registry 404s as /catalog does since #1335.
   {
     href: "/settings",
     label: "Settings",
-    // Visible to every identity, including `lab`. A credential belongs to the
-    // person who registered it and the server scopes every operation to the
-    // caller, so there is no role for whom this page is meaningless -- and a
-    // lab user who cannot store their own key is a bug, not a policy.
+    // Visible to every identity, including `lab`, so everyone can manage credentials.
     visible: always,
   },
 ];
@@ -92,4 +85,75 @@ export function visibleNav(
   items: readonly NavItem[] = NAV,
 ): readonly NavItem[] {
   return items.filter(/** Evaluate each nav entry's visibility predicate. */ (item) => item.visible(identity, capabilities));
+}
+
+/** Select Refinements only for a round plan opened with the single Refinements marker. */
+export function activeWorkflowsSection(pathname: string, fromValues: readonly string[]): TasksSection {
+  return isWorkflowRoundPath(pathname) && fromValues.length === 1 && fromValues[0] === REFINEMENTS_PLAN_SOURCE
+    ? "refinements"
+    : "workflows";
+}
+
+/** Resolve which `/tasks` workspace section and optional tab are active for *pathname*. */
+export function activeTasksTarget(
+  pathname: string,
+  searchParams: URLSearchParams,
+  sections: readonly TasksSectionMeta[] = TASKS_SECTIONS,
+): { section: string; tab: string | null } | null {
+  if (pathname === "/tasks") {
+    const requested = searchParams.get("section") ?? undefined;
+    const section = sections.find(/** Match an explicit registered section id. */ (item) => item.id === requested)?.id
+      ?? tasksSectionFrom(requested);
+    return { section, tab: searchParams.get("tab") };
+  }
+  if (!pathname.startsWith("/tasks/")) return null;
+  if (pathname === "/tasks/build" || pathname.startsWith("/tasks/build/")) {
+    return { section: "benchmarks", tab: null };
+  }
+  if (pathname === "/tasks/evals" || pathname.startsWith("/tasks/evals/")) {
+    return { section: "evals", tab: null };
+  }
+  if (pathname === "/tasks/eval-library" || pathname.startsWith("/tasks/eval-library/")) {
+    return { section: "eval-library", tab: null };
+  }
+  if (pathname === "/tasks/workflows" || pathname.startsWith("/tasks/workflows/")) {
+    return { section: activeWorkflowsSection(pathname, searchParams.getAll("from")), tab: null };
+  }
+  if (
+    pathname === "/tasks/traces"
+    || pathname.startsWith("/tasks/traces/")
+    || pathname === "/tasks/refinement-sessions"
+    || pathname.startsWith("/tasks/refinement-sessions/")
+  ) {
+    return { section: "workflows", tab: null };
+  }
+  for (const extra of sections) {
+    if (isCoreTasksSection(extra.id)) continue;
+    const prefix = `/tasks/${extra.id}`;
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+      return { section: extra.id, tab: null };
+    }
+  }
+  return { section: "tasks", tab: null };
+}
+
+/** Pick the active child link inside a deployment sidebar section for *activeTab*. */
+export function activeTasksChildId(section: TasksSectionMeta, activeTab: string | null): string | null {
+  const children = section.children;
+  if (!children?.length) return null;
+  if (activeTab) {
+    const matched = children.find(/** Match the child owning the requested tab query. */ (child) => child.tab === activeTab);
+    if (matched) return matched.id;
+  }
+  const fallback = children.find(/** Fall back to the default child without a tab query. */ (child) => !child.tab);
+  return fallback?.id ?? children[0]!.id;
+}
+
+/** Check whether an Explore or extension top-level route matches *pathname*. */
+export function isNavHrefActive(href: string, pathname: string): boolean {
+  if (pathname === href || pathname.startsWith(`${href}/`)) return true;
+  if (href === "/benchmarks") {
+    return pathname === "/bench" || pathname.startsWith("/bench/") || pathname === "/trials" || pathname.startsWith("/trials/");
+  }
+  return false;
 }

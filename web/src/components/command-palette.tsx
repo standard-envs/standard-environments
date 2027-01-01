@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { sectionVisibleTo } from "@/app/(app)/settings/settings-sections";
+import { TASKS_SECTIONS, tasksSectionHref } from "@/app/(app)/tasks/tasks-sections";
 import { ROLES } from "@/contracts";
 import { useIdentity } from "@/lib/identity";
 import { trapTab } from "@/lib/modal-focus";
@@ -36,22 +38,45 @@ export function CommandPalette() {
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
 
   const commands = useMemo<Command[]>(() => {
-    const nav = visibleNav(identity, capabilities).map((item) => ({
+    const workspace: Command[] = [];
+    for (const section of TASKS_SECTIONS) {
+      if (!sectionVisibleTo(section.audience ?? "all", capabilities)) continue;
+      if (section.children && section.children.length > 0) {
+        for (const child of section.children) {
+          workspace.push({
+            id: `go:tasks:${section.id}:${child.id}`,
+            label: `Go to ${section.label}: ${child.label}`,
+            icon: "→",
+            run: /** Navigate to a nested deployment workspace destination. */ () => router.push(child.href),
+          });
+        }
+      } else {
+        const href = tasksSectionHref(section.id);
+        workspace.push({
+          id: `go:tasks:${section.id}`,
+          label: `Go to ${section.label}`,
+          icon: "→",
+          run: /** Navigate to a workspace section. */ () => router.push(href),
+        });
+      }
+    }
+    const nav = visibleNav(identity, capabilities).map(/** Map each visible top-level route into a command. */ (item) => ({
       id: `go:${item.href}`,
       label: `Go to ${item.label}`,
       icon: "→",
-      run: () => router.push(item.href),
+      run: /** Navigate to a top-level destination. */ () => router.push(item.href),
     }));
     const roles: Command[] = ROLES
-      .filter((role) => role !== identity.role)
-      .map((role) => ({
+      .filter(/** Skip the role already active. */ (role) => role !== identity.role)
+      .map(/** Map a dev role switch command. */ (role) => ({
         id: `role:${role}`,
         label: `Switch identity to ${role}`,
         icon: "⇅",
         hint: "dev stub",
-        run: () => setRole(role),
+        run: /** Switch the local dev identity role. */ () => setRole(role),
       }));
-    return isDevelopment === false ? nav : [...nav, ...roles];
+    const destinations = [...workspace, ...nav];
+    return isDevelopment === false ? destinations : [...destinations, ...roles];
   }, [identity, capabilities, router, setRole, isDevelopment]);
 
   const filtered = useMemo(() => {

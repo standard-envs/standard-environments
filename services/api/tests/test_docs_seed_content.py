@@ -276,7 +276,7 @@ def _inline(content: list) -> str:
 def test_hub_guide_keeps_draft_bookmarks_and_places_actions_in_my_benchmarks():
     """Old bookmarks still open Drafts, and both benchmark actions have a home."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "tasks")
-    assert guide["title"] == "Hub"
+    assert guide["title"] == "Workspace"
     assert "tasks-new-draft" not in {target["key"] for target in guide["targets"]}
     assert "+ New task" not in json.dumps(guide["blocks"])
     assert _inline(_block("tasks", "tasks-new-task")["content"]) == "Drafts"
@@ -308,6 +308,7 @@ def test_tasks_guide_explains_prompt_recovery_after_downgrade():
 def test_tasks_guide_documents_the_eval_library_navigation_filters_and_states():
     """The Eval library guide covers its route, filters, rows, links and states."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "tasks")
+    assert "okf/adrs/adr-0132-persistent-left-navigation.md" in guide["source_refs"]
     assert "okf/adrs/adr-0072-evaluations-sidebar-navigation.md" in guide["source_refs"]
     assert "okf/architectures/trace-data.md" in guide["source_refs"]
     assert {"key": "tasks-eval-library", "block_id": "tasks-eval-library"} in guide[
@@ -502,7 +503,10 @@ def test_getting_started_explains_analytics_coverage_and_both_choice_controls():
     assert "public pages on standardenvs.com and public guides" in text
     assert "Google Analytics stays off signed-in pages" in text
     assert "Analytics choices in the standardenvs.com footer" in text
-    assert "open Settings and press Analytics choices at the top right" in text
+    assert (
+        "open Settings from the bottom-left account menu and press "
+        "Analytics choices in the Settings sidebar"
+    ) in text
 
 
 def test_getting_started_defines_a_round_and_says_who_can_read_a_run():

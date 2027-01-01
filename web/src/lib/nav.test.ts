@@ -28,7 +28,8 @@ describe("NAV", /** Group the Registry removal and MCP navigation checks on the 
     expect(DOCS_TARGETS.map(/** Read each docs target's route. */ (target) => target.href)).not.toContain("/registry");
   });
 
-  it("hides Review from every identity and keeps the row", /** RouteStub refuses /review from this row, so deleting it would open the page (#2475). */ () => {
+  it("omits Hub from CORE_NAV once /tasks is the default landing while keeping hidden Review", /** Verify Hub is gone from top-level NAV and hidden /review stays for RouteStub. */ () => {
+    expect(CORE_NAV.some(/** Match a Hub nav row. */ (item) => item.href === "/tasks" || item.label === "Hub")).toBe(false);
     const review = NAV.find(/** Find the Review row RouteStub reads. */ (item) => item.href === "/review");
     expect(review).toBeDefined();
     for (const identity of identities) {

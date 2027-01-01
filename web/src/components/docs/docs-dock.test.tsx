@@ -14,16 +14,24 @@ function Workspace() {
 
 beforeEach(/** Reset dock fixtures before each test. */ () => { localStorage.clear(); window.history.replaceState(null, "", "/benchmarks"); });
 
-it("keeps the app visible beside the reader through repeated open and close clicks", /** Keeps the app visible beside the reader through repeated open and close clicks. */ () => {
+it("keeps the app visible beside the right-docked light-surface reader through repeated open and close clicks", /** Verify right-side DOM order, light theme attribute, xl grid class, and state retention. */ () => {
   render(<DocsProvider><Workspace /></DocsProvider>);
   const input = screen.getByRole("textbox", { name: "Task filter" });
   fireEvent.change(input, { target: { value: "unsaved selection" } });
   fireEvent.click(screen.getByText("Docs"));
   expect(screen.getByText("Guide content")).toBeVisible();
-  expect(screen.getByRole("separator", { name: "Resize documentation and app" })).toBeVisible();
+  const separator = screen.getByRole("separator", { name: "Resize documentation and app" });
+  const aside = screen.getByRole("complementary", { name: "Documentation" });
+  const workspace = input.closest("[data-docs-workspace]")!;
+  expect(separator).toBeVisible();
+  expect(aside).toHaveAttribute("data-theme", "light");
+  expect(aside.className).toContain("border-l");
+  expect(workspace.parentElement?.className).toContain("xl:grid");
+  // Workspace sits on the left and documentation docks on the right.
+  expect(workspace.compareDocumentPosition(aside) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
-  expect(input.closest("[data-docs-workspace]")).not.toHaveAttribute("inert");
+  expect(workspace).not.toHaveAttribute("inert");
   fireEvent.click(screen.getByRole("button", { name: "Close documentation" }));
   expect(screen.getByRole("textbox", { name: "Task filter" })).toBe(input);
   expect(input).toHaveValue("unsaved selection");
@@ -31,6 +39,26 @@ it("keeps the app visible beside the reader through repeated open and close clic
   for (let click = 0; click < 8; click += 1) fireEvent.click(screen.getByText("Docs"));
   expect(screen.getByRole("textbox", { name: "Task filter" })).toBe(input);
   expect(input).toHaveValue("unsaved selection");
+});
+
+it("falls back to [data-user-menu-trigger] when [data-docs-trigger] is absent on close", /** Verify focus returns to the persistent account trigger when Docs opened from a popover. */ () => {
+  /** Workspace with only a persistent user-menu trigger (popover item unmounted). */
+  function PopoverWorkspace() {
+    const docs = useDocs();
+    return (
+      <>
+        <button type="button" data-user-menu-trigger onClick={/** Open documentation. */ () => docs.setOpen(true)}>
+          Account
+        </button>
+        <DocsDock><p>Workspace</p></DocsDock>
+      </>
+    );
+  }
+  render(<DocsProvider><PopoverWorkspace /></DocsProvider>);
+  const userTrigger = screen.getByRole("button", { name: "Account" });
+  fireEvent.click(userTrigger);
+  fireEvent.click(screen.getByRole("button", { name: "Close documentation" }));
+  expect(userTrigger).toHaveFocus();
 });
 
 it("traps keyboard focus and restores the trigger after Escape on narrow screens", /** Exercise the modal's keyboard dismissal and focus boundary. */ () => {

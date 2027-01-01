@@ -16,7 +16,7 @@ type DocsState = {
   showInApp: (key: DocsTargetKey, origin?: "manual" | "automatic") => void; appNotice: string | undefined;
 };
 const DocsContext = createContext<DocsState | null>(null);
-export const DOCS_MODAL_QUERY = "(max-width: 1023px)";
+export const DOCS_MODAL_QUERY = "(max-width: 1279px)";
 
 /** Restore only layout preferences; document text never enters browser storage. */
 function preference(key: string): boolean {

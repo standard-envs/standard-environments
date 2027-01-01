@@ -11,7 +11,7 @@
   },
   {
     "slug": "tasks",
-    "title": "Hub for Private Benchmarks, Tasks, and Agent Workflows",
+    "title": "Workspace for Private Benchmarks, Tasks, and Agent Workflows",
     "description": "Manage the benchmarks you build, forked evaluations, tasks you author, uploaded agent traces, workflow runs, and refinement loops."
   },
   {
@@ -42,7 +42,7 @@
   {
     "slug": "validate-and-push",
     "title": "Validate and Push Evaluations with the CLI",
-    "description": "Validate Harbor tasks locally with se push, verify grading and secret scanning rules, review start sheets, and upload to Hub."
+    "description": "Validate Harbor tasks locally with se push, verify grading and secret scanning rules, review start sheets, and upload to your workspace."
   },
   {
     "slug": "workflow-setup",

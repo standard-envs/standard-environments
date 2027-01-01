@@ -294,9 +294,10 @@ the total limit, it starts with the least recently updated sandbox.
 
 ### Sidebar
 
-A server may add sections below the core Evaluations sections in
-[ADR-0072](adr-0072-evaluations-sidebar-navigation.md). With no additional sections,
-the page is unchanged.
+A server may add deployment sections (and optional nested `children` links) in the
+persistent left sidebar ([ADR-0132](adr-0132-persistent-left-navigation.md), superseding
+[ADR-0072](adr-0072-evaluations-sidebar-navigation.md)). With no additional sections,
+the sidebar shows only the core Workspace and Explore groups.
 
 ### Charge so far
 
