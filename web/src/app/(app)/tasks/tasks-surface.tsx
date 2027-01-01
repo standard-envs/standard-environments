@@ -78,13 +78,9 @@ function forkCount(total: number | undefined): string {
 export function TasksSurface({
   section = DEFAULT_TASKS_SECTION,
   tab,
-  board,
-  view,
 }: {
   section?: TasksSection;
   tab?: string;
-  board?: string;
-  view?: string;
 }) {
   const { identity, capabilities } = useIdentity();
   return (
@@ -94,8 +90,6 @@ export function TasksSurface({
       capabilities={capabilities}
       section={section}
       tab={tab}
-      board={board}
-      view={view}
     />
   );
 }
@@ -106,15 +100,11 @@ function IdentityTasksSurface({
   capabilities,
   section,
   tab,
-  board,
-  view,
 }: {
   identity: Identity;
   capabilities: ModuleCapabilities;
   section: TasksSection;
   tab?: string;
-  board?: string;
-  view?: string;
 }) {
   const router = useRouter();
   const builder = useChatAccess(BUILDER.name);
@@ -444,14 +434,7 @@ function IdentityTasksSurface({
       case "eval-library":
         return <EvalLibrary userId={identity.userId} />;
       case "edd":
-        return (
-          <EddWorkspace
-            userId={identity.userId}
-            canWrite={capabilities.canWrite}
-            initialBoardId={board}
-            initialView={view}
-          />
-        );
+        return <EddWorkspace userId={identity.userId} canWrite={capabilities.canWrite} />;
       case "workflows":
         return (
           <section aria-label="Workflows" className="min-h-0">

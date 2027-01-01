@@ -47,13 +47,13 @@ export const eddTemplateKeys = { all: (userId: string) => ["edd-templates", user
 /** Separate preview keys outside `eddKeys.all` so live board events never wipe previews. */
 export const eddPreviewKeys = {
   brief: (userId: string, boardId: string, stage: EddBriefStage) => ["edd-preview", userId, "brief", boardId, stage] as const,
-  validate: (userId: string, boardId: string) => ["edd-preview", userId, "validate", boardId] as const,
-  scaffold: (userId: string, boardId: string) => ["edd-preview", userId, "scaffold", boardId] as const,
+  validate: (userId: string, boardId: string, port: number | null) => ["edd-preview", userId, "validate", boardId, port] as const,
+  scaffold: (userId: string, boardId: string, port: number | null) => ["edd-preview", userId, "scaffold", boardId, port] as const,
 };
 
 export interface EddNodeRecord extends Record<string, unknown> {
   id: string; label: string; kind: string; runtime_mode?: string; description?: string;
-  seed_strategy?: string; seed_spec?: string; db_source_hint?: string; state_pack_id?: string | null; recon_notes?: string;
+  seed_strategy: string; seed_spec: string; db_source_hint: string; state_pack_id: string; recon_notes: string;
 }
 export interface EddEdgeRecord extends Record<string, unknown> {
   id: string; source: string; target: string; kind?: string; label?: string;
@@ -124,7 +124,7 @@ export const BRIEF_STAGES: readonly { id: EddBriefStage; title: string; desc: st
 ];
 
 /** Read a plain object value or return undefined. */
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+export const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 /** Read a string property or return *fallback*. */
@@ -135,7 +135,11 @@ export function boardNodes(board: EddBoard): EddNodeRecord[] {
   const nodes = asRecord(board.graph)?.nodes;
   if (!Array.isArray(nodes)) return [];
   return nodes.map(asRecord).filter((n): n is Record<string, unknown> => Boolean(n && typeof n.id === "string"))
-    .map((n) => ({ ...n, id: String(n.id), label: asString(n.label, String(n.id)), kind: asString(n.kind, "distributed_system") }));
+    .map((n) => ({
+      ...n, id: String(n.id), label: asString(n.label, String(n.id)), kind: asString(n.kind, "distributed_system"),
+      seed_strategy: asString(n.seed_strategy, "none"), seed_spec: asString(n.seed_spec), db_source_hint: asString(n.db_source_hint),
+      state_pack_id: asString(n.state_pack_id), recon_notes: asString(n.recon_notes),
+    }));
 }
 
 /** Extract graph edges from a passthrough EDD board document. */

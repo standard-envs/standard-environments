@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { Chip } from "@/components/ui/chip";
 import { Failure } from "@/components/workflow-refinement";
@@ -28,32 +28,31 @@ function parsePortBase(raw: string): { value?: number; error?: string } {
 /** Validate & Scaffold Preview dialog using preview keys isolated from live board invalidation. */
 export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string; boardId: string; onClose: () => void }) {
   const [portInput, setPortInput] = useState("");
-  const portRef = useRef<number | undefined>(undefined);
+  const [port, setPort] = useState<number | null>(null);
   const [portError, setPortError] = useState<string>();
   const [copiedKey, setCopiedKey] = useState<"prompt" | "cli" | null>(null);
   const pullCmd = `se eval pull edd ${boardId}`;
 
   const validateQuery = useQuery({
-    queryKey: eddPreviewKeys.validate(userId, boardId),
-    queryFn: () => validateEddBoard(boardId, portRef.current !== undefined ? { port_base: portRef.current } : undefined),
+    queryKey: eddPreviewKeys.validate(userId, boardId, port),
+    queryFn: () => validateEddBoard(boardId, port === null ? undefined : { port_base: port }),
     staleTime: 0, refetchOnMount: "always", retry: false,
   });
   const scaffoldQuery = useQuery({
-    queryKey: eddPreviewKeys.scaffold(userId, boardId),
-    queryFn: () => previewEddScaffold(boardId, portRef.current !== undefined ? { port_base: portRef.current } : undefined),
+    queryKey: eddPreviewKeys.scaffold(userId, boardId, port),
+    queryFn: () => previewEddScaffold(boardId, port === null ? undefined : { port_base: port }),
     staleTime: 0, refetchOnMount: "always", retry: false,
   });
 
-  /** Validate the port input and re-run the requested preview query (or both if the port changed). */
+  /** Preview a newly typed port base in both panels, or re-run the pressed one for the same port. */
   function runWithPort(target: "validate" | "scaffold") {
     const parsed = parsePortBase(portInput);
-    if (parsed.error) return setPortError(parsed.error);
-    setPortError(undefined);
-    const portChanged = parsed.value !== portRef.current;
-    portRef.current = parsed.value;
-    if (portChanged || target === "scaffold") setCopiedKey(null);
-    if (portChanged || target === "validate") void validateQuery.refetch();
-    if (portChanged || target === "scaffold") void scaffoldQuery.refetch();
+    setPortError(parsed.error);
+    if (parsed.error) return;
+    const next = parsed.value ?? null;
+    if (next !== port || target === "scaffold") setCopiedKey(null);
+    if (next !== port) setPort(next);
+    else void (target === "validate" ? validateQuery : scaffoldQuery).refetch();
   }
 
   /** Copy *text* and mark the pressed button until refreshed or closed. */

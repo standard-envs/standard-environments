@@ -2,21 +2,24 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Plus, Trash2, X } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { type FormEvent, useState } from "react";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
 import { Chip } from "@/components/ui/chip";
 import { Failure } from "@/components/workflow-refinement";
 import {
   createEddBoard, deleteEddBoard, type EddBoard, type EddBriefStage, fetchEddBoard,
-  fetchEddBoards, fetchEddTemplates, logEddIteration, type LogEddIterationInput,
+  fetchEddBoards, fetchEddTemplates, logEddIteration,
   previewEddBrief, updateEddBoard,
 } from "@/data/edd-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
+import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
 import { EddAgentLoopView } from "./edd-agent-loop-view";
+import { nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
 import { EddPaperMarkdown } from "./edd-paper-markdown";
 import { EddPathsView } from "./edd-paths-view";
 import { EddScaffoldModal } from "./edd-scaffold-modal";
@@ -28,33 +31,26 @@ import {
 } from "./edd-types";
 
 /** Hub `/tasks?section=edd` workspace gated on refinement service availability. */
-export function EddWorkspace({
-  userId, canWrite, initialBoardId, initialView,
-}: {
-  userId: string; canWrite: boolean; initialBoardId?: string; initialView?: string;
-}) {
+export function EddWorkspace({ userId, canWrite }: { userId: string; canWrite: boolean }) {
   return (
     <section aria-label="EDD" data-docs-target="tasks-edd" tabIndex={-1} className="grid min-h-0 min-w-0 content-start gap-3">
       <RefinementAvailability userId={userId}>
-        <ConfiguredEddWorkspace userId={userId} canWrite={canWrite} initialBoardId={initialBoardId} initialView={initialView} />
+        <ConfiguredEddWorkspace userId={userId} canWrite={canWrite} />
       </RefinementAvailability>
     </section>
   );
 }
 
-/** Live EDD workspace shell coordinating board CRUD, URL state, and non-canvas sub-views. */
-function ConfiguredEddWorkspace({
-  userId, canWrite, initialBoardId, initialView,
-}: {
-  userId: string; canWrite: boolean; initialBoardId?: string; initialView?: string;
-}) {
+/** Live EDD workspace shell coordinating board CRUD, unsaved edits, and the views named in the URL. */
+function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite: boolean }) {
   const queryClient = useQueryClient();
-  const [selectedId, setSelectedId] = useState<string | null>(initialBoardId ?? null);
-  const [view, setView] = useState<EddView>(() => eddViewFrom(initialView));
+  const params = useSearchParams();
+  const view = eddViewFrom(params.get("view"));
+  const drafts = useEddDrafts();
+  const [defaultId, setDefaultId] = useState<string | null>(null);
+  const [deletedId, setDeletedId] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState<string>();
+  const [deleting, setDeleting] = useState<{ id: string; busy?: boolean; error?: string } | null>(null);
   const [scaffoldOpen, setScaffoldOpen] = useState(false);
   const [briefStage, setBriefStage] = useState<EddBriefStage | null>(null);
 
@@ -64,92 +60,79 @@ function ConfiguredEddWorkspace({
   useMarkContent(queryView(boardsQuery, { keepsData: true }) === "content");
 
   const boards = boardsQuery.data?.boards ?? [];
-  const activeBoardId = selectedId ?? boards[0]?.id ?? null;
+  // The list is newest first, so a save elsewhere must not move the page to another board.
+  if (!defaultId && boards[0]) setDefaultId(boards[0].id);
+  const urlId = params.get("board");
+  // A deleted board is ignored only until the URL moves off it.
+  if (deletedId && urlId !== deletedId) setDeletedId(null);
+  const activeBoardId = (urlId === deletedId ? null : urlId) || defaultId;
   const boardQuery = useQuery({
     queryKey: eddKeys.board(userId, activeBoardId ?? ""),
     queryFn: ({ signal }) => fetchEddBoard(activeBoardId!, signal),
     enabled: Boolean(activeBoardId), retry: false,
   });
 
-  /** Mirror board and view changes to the browser URL without adding history entries. */
-  const syncUrl = (nextBoardId: string | null, nextView: EddView) => {
-    if (typeof window !== "undefined") window.history.replaceState(null, "", eddUrl(window.location.search, nextBoardId, nextView));
-  };
+  /** Show a board and view by naming them in the URL, without adding a history entry. */
+  const show = (boardId: string | null, nextView: EddView) => replaceUrl(eddUrl(window.location.search, boardId, nextView));
 
-  /** Select a board and update the URL query string. */
-  function selectBoard(nextBoardId: string | null) {
-    setSelectedId(nextBoardId);
-    setDeleteOpen(false);
-    setDeleteError(undefined);
-    syncUrl(nextBoardId, view);
-  }
-
-  /** Switch the active sub-view and update the URL query string. */
-  function selectView(nextView: EddView) {
-    setView(nextView);
-    syncUrl(activeBoardId, nextView);
-  }
-
-  useEffect(() => {
-    /** Restore local board and view state on browser back/forward navigation. */
-    const onPopState = () => {
-      const params = new URLSearchParams(window.location.search);
-      setSelectedId(params.get("board"));
-      setView(eddViewFrom(params.get("view")));
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
-
-  /** Persist a board update and keep list/detail caches aligned. */
-  async function handleSaveBoard(nextBoard: EddBoard): Promise<EddBoard> {
-    const saved = await updateEddBoard(nextBoard.id, nextBoard);
+  /** Cache a board the service just answered with and re-read the list. */
+  function storeBoard(saved: EddBoard) {
     queryClient.setQueryData(eddKeys.board(userId, saved.id), saved);
     void queryClient.invalidateQueries({ queryKey: eddKeys.boards(userId) });
-    return saved;
   }
 
-  /** Append an iteration entry and refresh the cached board. */
-  async function handleLogIteration(input: LogEddIterationInput): Promise<EddBoard> {
-    const targetId = boardQuery.data?.id ?? activeBoardId;
-    if (!targetId) throw new Error("No board selected.");
-    const saved = await logEddIteration(targetId, input);
-    queryClient.setQueryData(eddKeys.board(userId, saved.id), saved);
-    void queryClient.invalidateQueries({ queryKey: eddKeys.boards(userId) });
-    return saved;
+  /** Save one part's edits over the board as the service holds it now. */
+  function saveEdits(boardId: string, part: "nodes" | "paths") {
+    const edits = drafts.draftOf(boardId)[part];
+    const update = part === "paths" ? pathsUpdate : nodesUpdate;
+    void drafts.save(
+      boardId, part,
+      async () => storeBoard(await updateEddBoard(boardId, update(await fetchEddBoard(boardId), edits))),
+      part === "paths" ? "Could not save paths." : "Could not save seeding settings.",
+    );
   }
 
-  /** Delete the selected board after confirmation and return to the remaining list. */
-  async function confirmDelete() {
-    if (!canWrite || !activeBoardId || deleteBusy) return;
-    setDeleteBusy(true);
-    setDeleteError(undefined);
+  /** Append the Log Iteration form's entry to the board. */
+  function logIteration(boardId: string) {
+    const { phase, path_results, ...text } = drafts.draftOf(boardId).log;
+    void drafts.save(boardId, "log", async () => storeBoard(await logEddIteration(boardId, {
+      phase, model_used: text.model_used.trim(), summary: text.summary.trim(),
+      what_broke: text.what_broke.trim(), fix_plan: text.fix_plan.trim(),
+      path_results: Object.keys(path_results).length > 0 ? path_results : null,
+      linked_eval_id: text.linked_eval_id.trim() || null, linked_session_id: text.linked_session_id.trim() || null,
+      linked_state_pack_id: text.linked_state_pack_id.trim() || null,
+    })), "Could not log iteration.");
+  }
+
+  /** Delete the board the dialog was opened for and show the next one. */
+  async function confirmDelete(id: string) {
+    setDeleting({ id, busy: true });
     try {
-      await deleteEddBoard(activeBoardId);
-      const remaining = boards.filter((item) => item.id !== activeBoardId);
-      const nextId = remaining[0]?.id ?? null;
+      await deleteEddBoard(id);
+      const nextId = boards.find((item) => item.id !== id)?.id ?? null;
       queryClient.setQueryData(eddKeys.boards(userId), (current: typeof boardsQuery.data) =>
-        current ? { ...current, boards: current.boards.filter((item) => item.id !== activeBoardId) } : current,
+        current ? { ...current, boards: current.boards.filter((item) => item.id !== id) } : current,
       );
-      queryClient.removeQueries({ queryKey: eddKeys.board(userId, activeBoardId) });
-      setDeleteOpen(false);
-      setSelectedId(nextId);
-      syncUrl(nextId, view);
+      queryClient.removeQueries({ queryKey: eddKeys.board(userId, id) });
+      drafts.forget(id);
+      setDeleting(null);
+      setDeletedId(id);
+      setDefaultId(nextId);
+      show(nextId, view);
       void queryClient.invalidateQueries({ queryKey: eddKeys.boards(userId) });
     } catch (err) {
-      setDeleteError(eddErrorMessage(err, "Could not delete board."));
-    } finally {
-      setDeleteBusy(false);
+      setDeleting({ id, error: eddErrorMessage(err, "Could not delete board.") });
     }
   }
 
-  /** Apply a newly created board to the cache and select it. */
+  /** List a newly created board and show it. */
   function handleCreated(created: EddBoard) {
-    queryClient.setQueryData(eddKeys.board(userId, created.id), created);
+    queryClient.setQueryData(eddKeys.boards(userId), (current: typeof boardsQuery.data) =>
+      current ? { ...current, boards: [{ id: created.id, name: created.name }, ...current.boards] } : current,
+    );
+    storeBoard(created);
     setNewOpen(false);
-    setSelectedId(created.id);
-    syncUrl(created.id, view);
-    void queryClient.invalidateQueries({ queryKey: eddKeys.boards(userId) });
+    show(created.id, view);
   }
 
   if (!boardsQuery.data && boardsQuery.isError) {
@@ -157,6 +140,8 @@ function ConfiguredEddWorkspace({
   }
   if (!boardsQuery.data) return <p role="status" className="font-mono text-[11px] text-faint">Loading EDD boards…</p>;
   const board = boardQuery.data;
+  const missing = !board && isEddNotFound(boardQuery.error);
+  const draft = drafts.draftOf(activeBoardId ?? "");
 
   return (
     <div className="grid min-w-0 gap-3">
@@ -167,18 +152,18 @@ function ConfiguredEddWorkspace({
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <label className="flex min-w-0 items-center gap-2">
               <span className={EDD_LABEL}>Board</span>
-              <select aria-label="EDD board" className="input min-w-0 max-w-full text-[13px]" value={activeBoardId ?? ""} disabled={boards.length === 0} onChange={(e) => selectBoard(e.target.value || null)}>
-                {boards.length === 0 ? <option value="">No boards yet</option> : null}
+              <select aria-label="EDD board" className="input min-w-0 max-w-full text-[13px]" value={activeBoardId ?? ""} disabled={boards.length === 0} onChange={(e) => show(e.target.value, view)}>
+                {!activeBoardId ? <option value="">No boards yet</option> : boards.some((item) => item.id === activeBoardId) ? null : <option value={activeBoardId}>{activeBoardId}</option>}
                 {boards.map((item) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
               </select>
             </label>
             {canWrite ? <button type="button" className="button-primary gap-1.5" onClick={() => setNewOpen(true)}><Plus className="size-3.5" aria-hidden="true" />New board</button> : null}
           </div>
-          {activeBoardId ? (
+          {activeBoardId && !missing ? (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <button type="button" className="button-secondary" onClick={() => setScaffoldOpen(true)}>Validate &amp; Compose</button>
               <button type="button" className="button-secondary" onClick={() => setBriefStage("design_and_build")}>Brief</button>
-              {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" onClick={() => { setDeleteError(undefined); setDeleteOpen(true); }}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
+              {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" onClick={() => setDeleting({ id: activeBoardId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
             </div>
           ) : null}
         </div>
@@ -186,7 +171,7 @@ function ConfiguredEddWorkspace({
           {EDD_VIEWS.map((item) => {
             const active = view === item.id;
             return (
-              <button key={item.id} type="button" role="tab" aria-selected={active} onClick={() => selectView(item.id)} className={cn("rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors", active ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_25%,transparent)]" : "text-muted hover:bg-elev hover:text-text")}>
+              <button key={item.id} type="button" role="tab" aria-selected={active} onClick={() => show(activeBoardId, item.id)} className={cn("rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors", active ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_25%,transparent)]" : "text-muted hover:bg-elev hover:text-text")}>
                 {item.label}
               </button>
             );
@@ -200,29 +185,42 @@ function ConfiguredEddWorkspace({
           {canWrite ? <button type="button" className="button-primary" onClick={() => setNewOpen(true)}>Create your first board</button> : null}
         </div>
       ) : !board && boardQuery.isError ? (
-        <Failure text={isEddNotFound(boardQuery.error) ? "Board not found." : eddErrorMessage(boardQuery.error, "Could not load board.")} onRetry={() => void boardQuery.refetch()} />
+        <Failure text={missing ? "Board not found." : eddErrorMessage(boardQuery.error, "Could not load board.")} onRetry={() => void boardQuery.refetch()} />
       ) : !board ? (
         <p role="status" className="font-mono text-[11px] text-faint">Loading board…</p>
       ) : (
         <div className="grid min-w-0 gap-3">
           {boardQuery.isError ? <Failure text={`Could not refresh board: ${eddErrorMessage(boardQuery.error, "request failed")}`} onRetry={() => void boardQuery.refetch()} /> : null}
-          {view === "paths" ? <EddPathsView key={board.id} board={board} canWrite={canWrite} onSave={handleSaveBoard} />
-            : view === "seed" ? <EddSeedView key={board.id} board={board} canWrite={canWrite} onSave={handleSaveBoard} onOpenBrief={() => setBriefStage("seed_world")} onOpenScaffold={() => setScaffoldOpen(true)} />
-            : view === "agent" ? <EddAgentLoopView key={board.id} board={board} canWrite={canWrite} onOpenBrief={setBriefStage} onLogIteration={handleLogIteration} />
-            : <EddBoardSummary board={board} />}
+          {view === "paths" ? (
+            <EddPathsView
+              board={{ ...board, ...pathsUpdate(board, draft.paths) }} canWrite={canWrite} dirty={Object.keys(draft.paths).length > 0} status={draft.status.paths}
+              onEdit={(id, patch) => drafts.edit(board.id, "paths", id, patch)} onSave={() => saveEdits(board.id, "paths")} onDiscard={() => drafts.discard(board.id, "paths")}
+            />
+          ) : view === "seed" ? (
+            <EddSeedView
+              board={{ ...board, ...nodesUpdate(board, draft.nodes) }} canWrite={canWrite} dirty={Object.keys(draft.nodes).length > 0} status={draft.status.nodes}
+              onEdit={(id, patch) => drafts.edit(board.id, "nodes", id, patch)} onSave={() => saveEdits(board.id, "nodes")} onDiscard={() => drafts.discard(board.id, "nodes")}
+              onOpenBrief={() => setBriefStage("seed_world")} onOpenScaffold={() => setScaffoldOpen(true)}
+            />
+          ) : view === "agent" ? (
+            <EddAgentLoopView
+              board={board} canWrite={canWrite} draft={draft.log} status={draft.status.log}
+              onEdit={(patch) => drafts.editLog(board.id, patch)} onSubmit={() => logIteration(board.id)} onOpenBrief={setBriefStage}
+            />
+          ) : <EddBoardSummary board={board} />}
         </div>
       )}
 
       {newOpen ? <EddNewBoardModal userId={userId} onCreated={handleCreated} onClose={() => setNewOpen(false)} /> : null}
-      {deleteOpen && activeBoardId ? (
+      {deleting ? (
         <div role="dialog" aria-modal="true" aria-label="Delete board confirmation" className={EDD_DIALOG}>
           <div className="surface-card grid w-full max-w-md min-w-0 gap-3 rounded-2xl p-5">
             <h2 className="text-[15px] font-semibold text-text">Delete board?</h2>
-            <p className="text-[12.5px] text-muted">This permanently removes <span className="font-mono text-text">{activeBoardId}</span>.</p>
-            {deleteError ? <Failure text={deleteError} /> : null}
+            <p className="text-[12.5px] text-muted">This permanently removes <span className="font-mono text-text">{deleting.id}</span>.</p>
+            {deleting.error ? <Failure text={deleting.error} /> : null}
             <div className="flex justify-end gap-2">
-              <button type="button" className="button-secondary" disabled={deleteBusy} onClick={() => setDeleteOpen(false)}>Cancel</button>
-              <button type="button" className="button-secondary text-err" disabled={deleteBusy} onClick={() => void confirmDelete()}>{deleteBusy ? "Deleting…" : "Confirm delete"}</button>
+              <button type="button" className="button-secondary" disabled={deleting.busy} onClick={() => setDeleting(null)}>Cancel</button>
+              <button type="button" className="button-secondary text-err" disabled={deleting.busy} onClick={() => void confirmDelete(deleting.id)}>{deleting.busy ? "Deleting…" : "Confirm delete"}</button>
             </div>
           </div>
         </div>
@@ -249,7 +247,7 @@ function EddBoardSummary({ board }: { board: EddBoard }) {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <strong className="text-[12.5px] font-semibold text-text">{node.label}</strong>
                   <Chip>{humanToken(node.kind)}</Chip>
-                  {node.seed_strategy && node.seed_strategy !== "none" ? <Chip tone="accent">{humanToken(String(node.seed_strategy))}</Chip> : null}
+                  {node.seed_strategy !== "none" ? <Chip tone="accent">{humanToken(node.seed_strategy)}</Chip> : null}
                 </div>
                 {node.description ? <p className="text-[12px] text-muted">{node.description}</p> : null}
               </li>
