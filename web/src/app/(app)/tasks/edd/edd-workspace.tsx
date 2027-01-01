@@ -168,11 +168,11 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             </div>
           ) : null}
         </div>
-        <div role="tablist" aria-label="EDD views" className="flex min-w-0 flex-wrap gap-1 border-t border-border-soft pt-3">
+        <div role="group" aria-label="EDD views" className="flex min-w-0 flex-wrap gap-1 border-t border-border-soft pt-3">
           {EDD_VIEWS.map((item) => {
             const active = view === item.id;
             return (
-              <button key={item.id} type="button" role="tab" aria-selected={active} onClick={() => show(activeBoardId, item.id)} className={cn("rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors", active ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_25%,transparent)]" : "text-muted hover:bg-elev hover:text-text")}>
+              <button key={item.id} type="button" aria-pressed={active} onClick={() => show(activeBoardId, item.id)} className={cn("rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors", active ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_25%,transparent)]" : "text-muted hover:bg-elev hover:text-text")}>
                 {item.label}
               </button>
             );

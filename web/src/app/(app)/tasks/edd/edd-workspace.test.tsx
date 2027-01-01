@@ -158,8 +158,10 @@ describe("EddWorkspace", () => {
     renderWorkspace();
     await screen.findByDisplayValue("Primary checkout");
 
-    await user.click(screen.getByRole("tab", { name: "Seed First" }));
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
     expect(window.location.search).toContain("view=seed");
+    const views = within(screen.getByRole("group", { name: "EDD views" }));
+    expect(views.getAllByRole("button", { pressed: true }).map((view) => view.textContent)).toEqual(["Seed First"]);
     expect(window.location.search).toContain("section=edd");
 
     await user.click(screen.getByRole("button", { name: "New board" }));
@@ -460,7 +462,7 @@ describe("EddWorkspace", () => {
     expect(savedPaths[2]!.category).toBe("custom");
     expect(Object.keys(updateSpy.mock.calls[0]![1])).toEqual(["paths"]);
 
-    await user.click(screen.getByRole("tab", { name: "Seed First" }));
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
     await user.selectOptions(screen.getByLabelText("Seed strategy for Checkout Agent"), "agent_fake_seed");
     await user.click(screen.getByRole("button", { name: "Save seeding" }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(2));
@@ -499,9 +501,9 @@ describe("EddWorkspace", () => {
 
     renderWorkspace();
     await user.type(await screen.findByLabelText("Path name"), " edited");
-    await user.click(screen.getByRole("tab", { name: "Seed First" }));
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
     await user.selectOptions(screen.getByLabelText("Seed strategy for Checkout Agent"), "recon_snapshot");
-    await user.click(screen.getByRole("tab", { name: "Agent Loop & Briefs" }));
+    await user.click(screen.getByRole("button", { name: "Agent Loop & Briefs" }));
     await user.type(screen.getByLabelText("Summary"), "Half-written note");
 
     await user.selectOptions(screen.getByLabelText("EDD board"), "alerts-eval");
@@ -509,14 +511,14 @@ describe("EddWorkspace", () => {
     await user.selectOptions(screen.getByLabelText("EDD board"), "payments-eval");
     await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue("Half-written note"));
 
-    await user.click(screen.getByRole("tab", { name: "Paths & Probes" }));
+    await user.click(screen.getByRole("button", { name: "Paths & Probes" }));
     expect(screen.getByLabelText("Path name")).toHaveValue("Primary checkout edited");
     await user.click(screen.getByRole("button", { name: "Save paths" }));
     expect(await screen.findByText("Paths saved.")).toBeVisible();
     expect(updateSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Save paths" })).toBeDisabled();
 
-    await user.click(screen.getByRole("tab", { name: "Seed First" }));
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
     expect(screen.getByLabelText("Seed strategy for Checkout Agent")).toHaveValue("recon_snapshot");
     expect(screen.getByRole("button", { name: "Save seeding" })).toBeEnabled();
   });
