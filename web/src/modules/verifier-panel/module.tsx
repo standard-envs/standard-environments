@@ -223,7 +223,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
                 {gateQueued ? "Gate queued…" : "Run gate (nop → oracle)"}
               </button>
               {gateError ? (
-                <span role="alert" className="font-mono text-[11.5px] text-danger">
+                <span role="alert" className="font-mono text-[11.5px] text-err">
                   {gateError}
                 </span>
               ) : null}

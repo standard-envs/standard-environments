@@ -97,7 +97,7 @@ function EvalLibraryTaskView({ userId, taskId }: { readonly userId: string; read
     body = read.isError ? (
       <Failure text={status === 503 ? UNAVAILABLE : "Could not load this task."} onRetry={retry} />
     ) : (
-      <p role="status" className="font-mono text-[11px] text-faint">Loading task…</p>
+      <p role="status" className="text-xs text-faint">Loading task…</p>
     );
   } else {
     body = <TaskDetail userId={userId} data={data} />;
@@ -109,7 +109,7 @@ function EvalLibraryTaskView({ userId, taskId }: { readonly userId: string; read
         <Link className="button-secondary" href={tasksSectionHref("evals")}>
           Evals
         </Link>
-        <h1 className="min-w-0 break-all font-mono text-[15px] font-medium">
+        <h1 className="min-w-0 break-all text-[15px] font-medium">
           {data?.task.name ?? "Eval library task"}
         </h1>
         {data ? <TaskStatusChip task={data.task} /> : null}
@@ -213,7 +213,7 @@ function TaskDetail({ userId, data }: { readonly userId: string; readonly data: 
             {running !== null ? (
               <li>
                 <span>{`Round ${running}${ofLabel}`}</span>{" "}
-                <span className="font-mono text-[11px] text-accent">running</span>
+                <span className="text-xs text-accent">running</span>
               </li>
             ) : null}
           </ul>

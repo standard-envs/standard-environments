@@ -427,9 +427,9 @@ function ModelCapabilities({ model }: { model: AgentCatalogModel }) {
     model.supportedParameters.join(", "),
   ].filter(Boolean);
   return details.length ? (
-    <details className="font-mono text-[10px] text-faint">
+    <details className="text-xs text-faint">
       <summary className="cursor-pointer">Model capabilities</summary>
-      <span>{details.join(" · ")}</span>
+      <span className="font-mono">{details.join(" · ")}</span>
     </details>
   ) : null;
 }
@@ -1377,7 +1377,7 @@ export function AgentSelector({
   // The pick refusal shows under the harness picker, or in its place on a locked join, where only
   // the route can change.
   const refusalAlert = pickRefusal ? (
-    <p role="alert" className="font-mono text-[10.5px] text-warn">
+    <p role="alert" className="text-xs text-warn">
       {pickRefusal}
     </p>
   ) : null;
@@ -1406,7 +1406,7 @@ export function AgentSelector({
                 {picksInDropdown ? null : <span className="font-mono text-[11px] text-muted">{target.harness}</span>}
                 <span
                   role={rowError ? "alert" : "status"}
-                  className={`font-mono text-[10px] ${rowError ? "text-warn" : "text-faint"}`}
+                  className={`text-xs ${rowError ? "text-warn" : "text-faint"}`}
                 >
                   {rowError
                     ? `${target.harness}: ${rowError.message}`
@@ -1415,7 +1415,7 @@ export function AgentSelector({
                 {targetLocked || suggested ? null : (
                   <button
                     type="button"
-                    className="font-mono text-[10px] text-faint hover:text-err"
+                    className="text-xs text-faint hover:text-err"
                     aria-label={`Remove ${target.harness} target`}
                     disabled={switchingCredential}
                     onClick={() =>
@@ -1942,14 +1942,14 @@ export function AgentSelector({
               <div className="grid w-full min-w-0 gap-1">
                 <label
                   htmlFor={routeId}
-                  className="font-mono text-[10.5px] text-faint"
+                  className="text-xs text-faint"
                 >
                   Credential / route
                 </label>
                 <select
                   id={routeId}
                   aria-label="Credential / route"
-                  className="h-7 min-w-0 max-w-full rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
+                  className="h-7 min-w-0 max-w-full rounded-sm border border-[var(--field-border)] bg-elev px-2 text-xs text-muted disabled:opacity-50"
                   disabled={isLoading || harnessLoading || switchingCredential || routeOptions.length === 0}
                   value={routeValue}
                   onChange={(event) => {
@@ -2055,7 +2055,7 @@ export function AgentSelector({
               ) : null}
               <div data-launch-step="credential" className="grid min-w-0 gap-1">
                 {picksInDropdown ? null : (
-                  <span className="font-mono text-[10.5px] text-faint">
+                  <span className="text-xs text-faint">
                     Credential / route
                   </span>
                 )}
@@ -2079,7 +2079,7 @@ export function AgentSelector({
                         <select
                           id={`target-${index}-route`}
                           aria-label={`${target.harness} route`}
-                          className="h-7 min-w-0 max-w-full rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
+                          className="h-7 min-w-0 max-w-full rounded-sm border border-[var(--field-border)] bg-elev px-2 text-xs text-muted"
                           // A switch disables every card's route select until its reads land; card and
                           // model edits stay enabled, and the switch applies to the cards as they are then.
                           disabled={switchingCredential}
@@ -2106,7 +2106,7 @@ export function AgentSelector({
                     </>
                     )}
                     {byokRoutes.filter((route) => route.catalog.reason || (route.catalog.freshness && route.catalog.freshness !== "fresh")).map((route) => (
-                      <span key={`unavailable:${route.credentialId}`} role="status" className="font-mono text-[10px] text-err">
+                      <span key={`unavailable:${route.credentialId}`} role="status" className="text-xs text-err">
                         {byokRouteLabel(route)}: {catalogUnavailableReasonLabel(route.catalog.reason, route.provider) ?? "The catalog is unavailable."}
                         {route.catalog.reason === "provider_unavailable" && credentialListings.get(route.credentialId)?.liveAccountCatalog !== true ? <> <Link href="/settings?section=credentials" className="inline-block rounded border border-accent bg-accent px-2 py-1 text-accent-fg">Refresh models in Settings</Link></> : null}
                       </span>
@@ -2114,14 +2114,14 @@ export function AgentSelector({
                   </>
                 ) : null}
                 {ownRoutesOnly && !target.credentialId && routeChoices.length === 0 && byokRoutes.length === 0 ? (
-                  <span className="font-mono text-[11px] text-muted">
+                  <span className="text-xs text-muted">
                     No API key or sign-in for {target.harness} yet.{" "}
                     <Link href="/settings" className="text-accent hover:underline">Add one in Settings</Link>.
                   </span>
                 ) : null}
                 {target.credentialId ? (
                   <span
-                    className="font-mono text-[9px] text-faint"
+                    className="text-xs text-faint"
                     title={`Credential ${target.credentialId}`}
                   >
                     {chosenCredential ? `${chosenCredential.label} · ` : ""}
@@ -2131,7 +2131,7 @@ export function AgentSelector({
               </div>
               <fieldset data-launch-step="model" className="grid min-w-0 gap-1" disabled={targetLocked}>
                 {picksInDropdown ? null : (
-                  <span className="font-mono text-[10.5px] text-faint">
+                  <span className="text-xs text-faint">
                     Model
                   </span>
                 )}
@@ -2374,7 +2374,7 @@ export function AgentSelector({
               {offerCompaction && !ownRoutesOnly && offersCompaction(agent, target) ? (
                 <label
                   data-launch-step="compaction"
-                  className="flex items-center gap-2 font-mono text-[10.5px] text-faint"
+                  className="flex items-center gap-2 text-xs text-faint"
                   title="Off by default. On, the agent's own setting compacts its history at 90% of this model's context window."
                 >
                   <input
@@ -2478,7 +2478,7 @@ export function AgentSelector({
               {targetLocked || suggested ? null : (
                 <button
                   type="button"
-                  className="font-mono text-[10px] text-faint hover:text-err"
+                  className="text-xs text-faint hover:text-err"
                   aria-label={`Remove ${target.harness} target`}
                   // An own-key pick finds its card by index after its read, so a removal would drop it (#1784).
                   disabled={switchingCredential}
@@ -2492,7 +2492,7 @@ export function AgentSelector({
                 </button>
               )}
               {shownReason ? (
-                <span role="status" className="font-mono text-[10px] text-warn">
+                <span role="status" className="text-xs text-warn">
                   {shownReason}
                 </span>
               ) : null}
@@ -2523,7 +2523,7 @@ export function AgentSelector({
         <div data-launch-step="harness" className="grid gap-1">
           <label
             htmlFor={harnessId}
-            className="font-mono text-[10.5px] text-faint"
+            className="text-xs text-faint"
           >
             Harness
           </label>
@@ -2571,7 +2571,7 @@ export function AgentSelector({
             ))}
           </select>
           {loadingModels ? (
-            <p role="status" className="font-mono text-[10.5px] text-faint">
+            <p role="status" className="text-xs text-faint">
               {loadingModels}
             </p>
           ) : null}
@@ -2582,7 +2582,7 @@ export function AgentSelector({
         <>
           {cardPick.route}
           <div className="grid w-full min-w-0 gap-1">
-            <span className="font-mono text-[10.5px] text-faint">Model</span>
+            <span className="text-xs text-faint">Model</span>
             <AgentDropdown
               summary={cardPick.summary}
               names={{ held: "Model", searched: "models" }}
@@ -2595,7 +2595,7 @@ export function AgentSelector({
         </>
       ) : null}
       {!atCap && !targetLocked && !picksInDropdown && addable.length > 0 ? (
-        <details className="max-w-full font-mono text-[10px] text-faint">
+        <details className="max-w-full text-xs text-faint">
           <summary className="cursor-pointer">Harness compatibility</summary>
           <ul className="mt-1 grid gap-1">
             {addable.map(({ agent, reason }) => (

@@ -129,7 +129,7 @@ const NUMERIC = new Set(["Count", "Launches", "People"]);
 /** A card table; count columns align right. */
 function Table({ label, head, children }: { label: string; head: readonly string[]; children: React.ReactNode }) {
   return (
-    <div className="surface-card overflow-x-auto">
+    <div className="overflow-x-auto">
       <table aria-label={label} className="w-full text-left text-[12px]">
         <thead className="text-[10.5px] uppercase tracking-wide text-faint">
           <tr>

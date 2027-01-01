@@ -128,7 +128,7 @@ export function ApiKeys() {
       </section>
       ) : null}
 
-      <section data-docs-target="settings-api-keys-revoke" tabIndex={-1} className="surface-card space-y-2 p-4">
+      <section data-docs-target="settings-api-keys-revoke" tabIndex={-1} className="space-y-2">
         <h2 className="text-[12.5px] font-medium">Your keys</h2>
         {keys.isLoading ? <p className="text-[11.5px] text-faint">Loading…</p> : null}
         {keys.data && live.length === 0 ? <p className="text-[11.5px] text-faint">No active keys.</p> : null}

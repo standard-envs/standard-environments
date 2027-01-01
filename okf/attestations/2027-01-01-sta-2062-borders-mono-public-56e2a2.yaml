@@ -1,0 +1,98 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:44.501290Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed layout sentences against BenchmarksPane, OrganizationBenchmarksCard, CustomBenchmarkCards, TileGrid, Tile, BenchmarksIndex and CommunityIndex. Checked the 4xl container width in the Tailwind theme. Did not review the remaining dataset rules."
+  details: "Document where benchmark tiles have frames and how the grids and campaign forms use the available width."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:44.501290Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed layout sentences against BenchmarksPane, OrganizationBenchmarksCard, CustomBenchmarkCards, TileGrid, Tile, BenchmarksIndex and CommunityIndex. Checked the 4xl container width in the Tailwind theme. Did not review the remaining dataset rules."
+  details: "Document where benchmark tiles have frames and how the grids and campaign forms use the available width."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/runbooks/connect-self-hosted-server.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:09:49.898394Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for surface-card, font-mono, text-danger, border-warning, max-w-5xl and TileGrid. Did not review the full notes or verify backend behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-2062"
+  at: "2027-01-01T01:11:06.292994Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for custom-benchmarks.md, TileGrid, surface-card, Shared with me and My organization. Did not reread the builder workflow."

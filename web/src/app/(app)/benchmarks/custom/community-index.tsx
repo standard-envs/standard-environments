@@ -39,16 +39,18 @@ export function CommunityIndex() {
   return (
     <div className="h-full overflow-y-auto">
       <h1 className="sr-only">Community Benchmarks</h1>
-      <div className="mx-auto max-w-5xl p-5">
+      <div className="p-5">
         {startFor !== null ? (
-          <CommunityCampaignStart
-            key={startFor}
-            devUserId={identity.userId}
-            initialId={startFor}
-            launching={startLaunching}
-            onLaunchingChange={setStartLaunching}
-            onClose={() => setStartFor(null)}
-          />
+          <div className="max-w-4xl">
+            <CommunityCampaignStart
+              key={startFor}
+              devUserId={identity.userId}
+              initialId={startFor}
+              launching={startLaunching}
+              onLaunchingChange={setStartLaunching}
+              onClose={() => setStartFor(null)}
+            />
+          </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" variant="primary" onClick={() => setStartFor("")}>Start A Campaign</Button>
@@ -92,7 +94,7 @@ export function CommunityIndex() {
             {filtered ? "No Community benchmarks match these filters." : "No benchmarks are published yet."}
           </p>
         ) : (
-          <div className="mt-3 -mx-3">
+          <div className="mt-5">
             <CustomBenchmarkCards benchmarks={rows} onStartCampaign={setStartFor} startHeld={startLaunching} />
           </div>
         )}

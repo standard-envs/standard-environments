@@ -37,7 +37,7 @@ export function useSharedOrganization(identity: Identity): {
 /** Alert shown when an organization work query fails, with a button to retry it. */
 export function OrganizationReadFailure({ retry }: { retry: () => void }) {
   return (
-    <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
+    <p role="alert" className="mb-4 text-xs text-err">
       Could not load your organization&apos;s work.{" "}
       <button type="button" className="underline" onClick={retry}>
         Retry
@@ -46,11 +46,11 @@ export function OrganizationReadFailure({ retry }: { retry: () => void }) {
   );
 }
 
-/** Render teammates' private organization benchmarks inside one card section. */
+/** Render teammates' private organization benchmarks in a wrapping grid. */
 export function OrganizationBenchmarksCard({ benchmarks }: { benchmarks: readonly CustomBenchmark[] }) {
   return (
-    <section aria-label="My organization" className="surface-card mb-4 overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+    <section aria-label="My organization" className="mb-4">
+      <div className="flex items-center gap-2 mb-3">
         <span className="section-label">My organization</span>
         <span className="font-mono text-[10.5px] text-faint">{benchmarks.length}</span>
       </div>
@@ -74,8 +74,8 @@ export function OrganizationTasksCard({
     ]),
   );
   return (
-    <section aria-label="My organization" className="surface-card mb-4 overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+    <section aria-label="My organization" className="mb-4">
+      <div className="flex items-center gap-2 mb-3">
         <span className="section-label">My organization</span>
         <span className="font-mono text-[10.5px] text-faint">{page.total}</span>
       </div>

@@ -1031,7 +1031,7 @@ export function JudgeControls({
 
   return (
     <fieldset className="contents [&_select]:w-full [&_select]:min-w-0 [&_select]:truncate" aria-label="Judge configuration" disabled={disabled}>
-      <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+      <label className="grid gap-1 text-xs text-faint">
         judge
         <select
           className="input"
@@ -1056,13 +1056,13 @@ export function JudgeControls({
         </select>
       </label>
       {judgeCatalogLoading ? (
-        <span className="font-mono text-[10px] text-faint">
+        <span className="text-xs text-faint">
           loading judge catalog…
         </span>
       ) : null}
       {!judgeCatalogLoading && judgeCatalogError ? (
         <div className="flex items-center gap-2">
-          <span role="alert" className="font-mono text-[10px] text-err">
+          <span role="alert" className="text-xs text-err">
             Failed to load judge catalog: {judgeCatalogError.message}
           </span>
           {onRetryJudgeCatalog ? (
@@ -1078,10 +1078,10 @@ export function JudgeControls({
         </div>
       ) : null}
       {judgeBackend ? (
-        <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+        <label className="grid gap-1 text-xs text-faint">
           judge model
           <select
-            className="input"
+            className="input font-mono"
             disabled={judgeLocked}
             value={judgeModel}
             onChange={(event) => onPickJudgeModel(event.target.value)}
@@ -1127,7 +1127,7 @@ export function JudgeControls({
         </label>
       ) : null}
       {judgeModel && judgeLevelChoices.length ? (
-        <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+        <label className="grid gap-1 text-xs text-faint">
           judge effort
           <select
             className="input"
@@ -1150,7 +1150,7 @@ export function JudgeControls({
         </label>
       ) : null}
       {judgeBackend && showJudgeCredentialSelector ? (
-        <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+        <label className="grid gap-1 text-xs text-faint">
           judge credential
           <select
             className="input"
@@ -1175,18 +1175,18 @@ export function JudgeControls({
         </label>
       ) : null}
       {judgeBackend && soleUsableCredentialIsSelected && !taskDefault ? (
-        <span className="font-mono text-[10px] text-faint">
+        <span className="text-xs text-faint">
           judge credential: {soleJudgeCredential.label} ({soleJudgeCredential.provider}{soleJudgeCredential.kind === "api_proxy" ? " · CLI proxy" : ""})
         </span>
       ) : null}
       {judgeBackend && judgeCredentialsLoading ? (
-        <span className="font-mono text-[10px] text-faint">
+        <span className="text-xs text-faint">
           loading judge credentials…
         </span>
       ) : null}
       {judgeBackend && !judgeCredentialsLoading && judgeCredentialsError ? (
         <div className="flex items-center gap-2">
-          <span role="alert" className="font-mono text-[10px] text-err">
+          <span role="alert" className="text-xs text-err">
             Failed to load judge credentials: {judgeCredentialsError.message}
           </span>
           {onRetryJudgeCredentials ? (
@@ -1207,7 +1207,7 @@ export function JudgeControls({
       !judgeCredentialsLoading &&
       !judgeCredentialsError &&
       judgeCredentialChoices.length === 0 ? (
-        <span className="font-mono text-[10px] text-warn">
+        <span className="text-xs text-warn">
           no {judgeSource?.credentialProvider ?? judgeBackend} credential in the vault —
           register one in settings
         </span>
@@ -1416,7 +1416,7 @@ export function EmptyRun({
         {running ? "Run in progress" : "Set up a run"}
       </h3>
       {!running && status === "failed" ? (
-        <p className="max-w-[340px] font-mono text-[10.5px] text-err">
+        <p className="max-w-[340px] text-xs text-err">
           last run failed{jobError ? `: ${jobError}` : ""}
         </p>
       ) : null}
@@ -1429,7 +1429,7 @@ export function EmptyRun({
         <div className={cn("grid gap-5 text-left", team ? "w-[min(720px,100cqw)]" : "w-[340px]")}>
           {alert}
           {agentsError ? (
-            <p role="alert" className="font-mono text-[10.5px] text-err">
+            <p role="alert" className="text-xs text-err">
               Failed to load harnesses: {agentsError.message}
             </p>
           ) : null}
@@ -1540,7 +1540,7 @@ export function EmptyRun({
             {team?.settings}
           </fieldset>
           {unavailableReason ?? selectedLaneReason ?? diskRefusal ?? loadNoticeText ? (
-            <p className="font-mono text-[10.5px] text-warn">
+            <p className="text-xs text-warn">
               {unavailableReason ?? selectedLaneReason ?? diskRefusal ?? loadNoticeText}
             </p>
           ) : null}

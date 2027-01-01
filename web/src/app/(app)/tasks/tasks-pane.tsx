@@ -196,11 +196,11 @@ export function TasksPane({
   /** Render the authored Tasks tab body using explicit branches instead of nested conditionals. */
   function renderTasksTab() {
     if (isPending) {
-      return <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>;
+      return <p className="py-4 text-xs text-faint">loading…</p>;
     }
     if (error && !data) {
       return (
-        <div role="alert" className="p-4 font-mono text-[11.5px] text-danger">
+        <div role="alert" className="py-4 text-xs text-err">
           {error.message}{" "}
           <button type="button" className="button-secondary" disabled={isFetching} onClick={() => void refetch()}>
             Retry tasks
@@ -210,15 +210,15 @@ export function TasksPane({
     }
     if (data?.items.length === 0) {
       return (
-        <p data-docs-target="tasks-table" tabIndex={-1} className="surface-card p-5 font-mono text-[11.5px] text-faint">
-          You haven&apos;t authored any tasks yet. Upload one with <code>se push</code> or fork a task
+        <p data-docs-target="tasks-table" tabIndex={-1} className="py-4 text-xs text-faint">
+          You haven&apos;t authored any tasks yet. Upload one with <code className="font-mono">se push</code> or fork a task
           from a <Link href="/benchmarks" className="underline">benchmark</Link>.
         </p>
       );
     }
     return (
-      <div data-docs-target="tasks-table" tabIndex={-1} className="surface-card overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+      <div data-docs-target="tasks-table" tabIndex={-1}>
+        <div className="flex items-center gap-2 mb-3">
           <span className="section-label">Tasks</span>
           <span className="font-mono text-[10.5px] text-faint">{data?.total ?? 0}</span>
         </div>
@@ -271,9 +271,9 @@ export function TasksPane({
             people={people.data}
           />
           <div ref={taskSentinel} aria-hidden="true" className="h-px" />
-          {isFetchingNextPage ? <p role="status" className="p-3 font-mono text-[11px] text-faint">Loading more tasks…</p> : null}
+          {isFetchingNextPage ? <p role="status" className="py-3 text-xs text-faint">Loading more tasks…</p> : null}
           {error ? (
-            <div role="alert" className="p-3 font-mono text-[11.5px] text-danger">
+            <div role="alert" className="py-3 text-xs text-err">
               {error.message}{" "}
               <button
                 type="button"
@@ -295,11 +295,11 @@ export function TasksPane({
   /** Render the Drafts tab body at full pane height with loading, error, and empty states. */
   function renderDraftsTab() {
     if (drafts.isPending) {
-      return <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>;
+      return <p className="py-4 text-xs text-faint">loading…</p>;
     }
     if (drafts.isError) {
       return (
-        <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
+        <p role="alert" className="mb-4 text-xs text-err">
           Could not load your drafts.{" "}
           <button type="button" className="underline" onClick={/** Retry loading drafts. */ () => void drafts.refetch()}>
             Retry
@@ -308,16 +308,16 @@ export function TasksPane({
       );
     }
     if (!drafts.data || drafts.data.length === 0) {
-      return <p className="surface-card p-5 font-mono text-[11.5px] text-faint">No drafts yet.</p>;
+      return <p className="py-4 text-xs text-faint">No drafts yet.</p>;
     }
     return (
-      <section aria-label="Drafts" className="surface-card mb-4 overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+      <section aria-label="Drafts" className="mb-4">
+        <div className="flex items-center gap-2 mb-3">
           <span className="section-label">Drafts</span>
           <span className="font-mono text-[10.5px] text-faint">{drafts.data.length}</span>
         </div>
         <div role="region" aria-label="Draft cards" tabIndex={0}>
-          <TileGrid as="ul" className="p-3">
+          <TileGrid as="ul">
             {drafts.data.map((draft) => (
               <DraftCard
                 key={draft.draftId}
@@ -337,11 +337,11 @@ export function TasksPane({
   /** Render the Forks tab body at full pane height with paging and loading, error, and empty states. */
   function renderForksTab() {
     if (forks.isPending) {
-      return <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>;
+      return <p className="py-4 text-xs text-faint">loading…</p>;
     }
     if (forks.isError) {
       return (
-        <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
+        <p role="alert" className="mb-4 text-xs text-err">
           Could not load your forks.{" "}
           <button type="button" className="underline" onClick={/** Retry loading forks. */ () => void forks.refetch()}>
             Retry
@@ -351,7 +351,7 @@ export function TasksPane({
     }
     if (!forks.data || forks.data.total === 0) {
       return (
-        <p data-docs-target="tasks-forks" tabIndex={-1} className="surface-card p-5 font-mono text-[11.5px] text-faint">
+        <p data-docs-target="tasks-forks" tabIndex={-1} className="py-4 text-xs text-faint">
           No forks yet. Fork a task from a{" "}
           <Link href="/benchmarks" className="underline">
             benchmark
@@ -362,8 +362,8 @@ export function TasksPane({
     }
     const forkPage = forks.data;
     return (
-      <section data-docs-target="tasks-forks" tabIndex={-1} aria-label="Forks" className="surface-card mb-4 overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+      <section data-docs-target="tasks-forks" tabIndex={-1} aria-label="Forks" className="mb-4">
+        <div className="flex items-center gap-2 mb-3">
           <span className="section-label">Forks</span>
           <span className="font-mono text-[10.5px] text-faint">{forkPage.total}</span>
         </div>
@@ -437,10 +437,10 @@ export function TasksPane({
               onClick={/** Switch tasks sub-tab in place. */ (event) => handleTabClick(event, tab.id)}
               onKeyDown={/** Select tasks sub-tab on Space. */ (event) => handleTabKeyDown(event, tab.id)}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors",
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[12px] font-medium transition-colors",
                 selected
-                  ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_22%,transparent)]"
-                  : "text-muted hover:bg-elev hover:text-text",
+                  ? "border-border bg-panel text-text"
+                  : "border-transparent text-muted hover:bg-elev hover:text-text",
               )}
             >
               <span>{tab.label}</span>

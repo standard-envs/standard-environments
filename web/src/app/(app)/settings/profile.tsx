@@ -89,7 +89,7 @@ function ProfileForm({ userId }: { userId: string }) {
         name are required to contribute; GitHub, LinkedIn and website are optional.
       </p>
 
-      <section className="surface-card space-y-3 p-4">
+      <section className="space-y-3">
         <h2 className="text-[12.5px] font-medium">Name</h2>
         <div className="flex flex-wrap items-start gap-4 text-[12px]">
           {NAME_FIELDS.map(field)}
@@ -100,7 +100,7 @@ function ProfileForm({ userId }: { userId: string }) {
         </p>
       </section>
 
-      <section className="surface-card space-y-3 p-4">
+      <section className="space-y-3">
         <h2 className="text-[12.5px] font-medium">Links</h2>
         <div className="flex flex-wrap items-start gap-4 text-[12px]">
           {PROFILE_FIELDS.filter((each) => !NAME_FIELDS.includes(each.key)).map((each) =>
@@ -112,7 +112,7 @@ function ProfileForm({ userId }: { userId: string }) {
         </p>
       </section>
 
-      <section className="surface-card space-y-1 p-4 text-[12px]">
+      <section className="space-y-1 text-[12px]">
         <h2 className="text-[12.5px] font-medium">Sign-in email</h2>
         <p className={saved?.email ? "font-mono text-[11.5px]" : "text-[11.5px] text-faint"}>
           {profile.isPending

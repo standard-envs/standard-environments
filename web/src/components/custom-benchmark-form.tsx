@@ -236,7 +236,7 @@ export function CustomBenchmarkFieldsEditor({
       </label>
       {/* A failed refetch keeps the cached registry's controls, with a Retry beside them. */}
       {registry.error ? (
-        <p role="alert" className="font-mono text-[11.5px] text-danger">
+        <p role="alert" className="font-mono text-[11.5px] text-err">
           {registry.error.message}{" "}
           <button type="button" className="underline" onClick={() => void registry.refetch()}>
             Retry
@@ -276,7 +276,7 @@ export function CustomBenchmarkFieldsEditor({
         />
       </label>
       {tagProblem(value.tags) ? (
-        <p role="alert" className="font-mono text-[11px] text-danger">
+        <p role="alert" className="font-mono text-[11px] text-err">
           {tagProblem(value.tags)}
         </p>
       ) : null}
@@ -317,7 +317,7 @@ export function CustomBenchmarkForm({
     <form className="grid gap-3" onSubmit={submit}>
       <CustomBenchmarkFieldsEditor value={value} onChange={onChange} disabled={readOnly || busy} />
       {error ? (
-        <p role="alert" className="font-mono text-[11.5px] text-danger">
+        <p role="alert" className="font-mono text-[11.5px] text-err">
           {error}
         </p>
       ) : null}

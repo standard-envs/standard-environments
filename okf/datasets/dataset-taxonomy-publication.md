@@ -178,6 +178,8 @@ implements:
 # Dataset Taxonomy and Publication Pipeline
 
 The benchmark index keeps “Benchmark Library” as a visually hidden heading. Its count (`N benchmarks`, `N benchmarks found` under a filter) is the first item on the result line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291); in Browse mode (unfiltered or single-select taxonomy) the update time and Refresh now follow it only when the cards are read over the API, while live browse and ranked reads show the count alone when known. Its cards wrap in the same `TileGrid` as Community cards.
+The Library and Community grids use the available page width inside the gutters.
+Both pages keep the Start A Campaign form within 56rem.
 Each `Tile` stays within 28rem even when a filter leaves one result. A card
 keeps its name, license and derived chips, source line, task and scored-run counts, publication date and Start A
 Campaign. The name and description clamp to two lines and the source line to one; each keeps its full text in its

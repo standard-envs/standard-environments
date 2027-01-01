@@ -19,7 +19,7 @@ export function CampaignLiveFeed({ tiles }: { tiles: readonly CampaignTask[] }) 
     [tiles],
   );
   return (
-    <section aria-label="Live feed" className="rounded-lg border border-border-soft bg-panel p-4">
+    <section aria-label="Live feed" className="min-w-0">
       <h2 className="section-label mb-2">Latest</h2>
       {newest.length === 0 ? (
         <p className="font-mono text-[11.5px] text-faint">Finished tasks land here.</p>

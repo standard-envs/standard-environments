@@ -150,21 +150,23 @@ export function BenchmarksIndex() {
   return (
     <div className="h-full overflow-y-auto">
       <h1 className="sr-only">Benchmark Library</h1>
-      <div className="mx-auto max-w-5xl p-5">
+      <div className="p-5">
         {startOpen ? (
-          <CampaignStart
-            key={startFor}
-            benchmarks={startable}
-            devUserId={identity.userId}
-            initialSection="library"
-            initialId={startFor ?? ""}
-            launching={startLaunching}
-            onLaunchingChange={setStartLaunching}
-            onClose={() => {
-              setStartFor(null);
-              setStartClosed(true);
-            }}
-          />
+          <div className="max-w-4xl">
+            <CampaignStart
+              key={startFor}
+              benchmarks={startable}
+              devUserId={identity.userId}
+              initialSection="library"
+              initialId={startFor ?? ""}
+              launching={startLaunching}
+              onLaunchingChange={setStartLaunching}
+              onClose={() => {
+                setStartFor(null);
+                setStartClosed(true);
+              }}
+            />
+          </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" variant="primary" onClick={() => setStartFor("")}>Start A Campaign</Button>

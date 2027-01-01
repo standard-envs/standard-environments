@@ -148,7 +148,7 @@ export function DatasetImports() {
         the canonical publication record.
       </p>
 
-      <section className="surface-card p-4">
+      <section>
         <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="text-[12.5px] font-medium">Catalog snapshot</h2>
@@ -177,8 +177,8 @@ export function DatasetImports() {
         ) : null}
       </section>
 
-      <section className="surface-card overflow-hidden">
-        <header className="flex items-center gap-2 border-b border-border-soft bg-elev px-3 py-2">
+      <section>
+        <header className="flex items-center gap-2 border-b border-border-soft py-2">
           <h2 className="text-[12.5px] font-medium">Catalog definitions</h2>
           <div className="flex-1" />
           <span className="font-mono text-[10.5px] text-faint">
@@ -209,7 +209,7 @@ export function DatasetImports() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[820px] text-left">
-              <thead className="border-y border-border-soft bg-elev text-[10.5px] text-faint">
+              <thead className="border-y border-border-soft text-[10.5px] text-faint">
                 <tr>
                   <th className="px-3 py-2 font-medium">Dataset</th>
                   <th className="px-3 py-2 font-medium">Readiness</th>
@@ -241,8 +241,8 @@ export function DatasetImports() {
         />
       </section>
 
-      <section className="surface-card overflow-hidden">
-        <header className="flex items-center gap-2 border-b border-border-soft bg-elev px-3 py-2">
+      <section>
+        <header className="flex items-center gap-2 border-b border-border-soft py-2">
           <h2 className="text-[12.5px] font-medium">Recent runs</h2>
           <div className="flex-1" />
           <span className="font-mono text-[10.5px] text-faint">
@@ -262,7 +262,7 @@ export function DatasetImports() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[980px] text-left">
-              <thead className="border-b border-border-soft bg-elev text-[10.5px] text-faint">
+              <thead className="border-b border-border-soft text-[10.5px] text-faint">
                 <tr>
                   <th className="px-3 py-2 font-medium">Dataset</th>
                   <th className="px-3 py-2 font-medium">State</th>

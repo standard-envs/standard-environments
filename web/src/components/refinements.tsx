@@ -75,8 +75,8 @@ function RefinementList({ viewer }: { viewer: string }) {
   useMarkContent(Boolean(error) || current);
 
   return (
-    <section aria-label="Refinements" className="surface-card mb-4 overflow-hidden">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+    <section aria-label="Refinements" className="mb-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 mb-3">
         <span className="section-label">Refinements</span>
         {showList && <span className="text-[11px] text-muted">{`${counted(visible.length, "refinement")}, newest first.`}</span>}
       </div>
@@ -95,7 +95,7 @@ function RefinementList({ viewer }: { viewer: string }) {
           ))}
         </ul>
       ) : (
-        <p role="status" className="p-4 text-[12.5px] text-muted">
+        <p role="status" className="py-4 text-[12.5px] text-muted">
           {current ? emptyNotice : "Loading refinements…"}
         </p>
       )}
@@ -107,10 +107,10 @@ function RefinementList({ viewer }: { viewer: string }) {
 function ListNotice({ error, retry }: { error: Error; retry: () => void }) {
   const status = error instanceof DatasetRequestError ? error.status : undefined;
   if (status === 401 || status === 403) {
-    return <p role="alert" className="p-4 text-[12.5px] text-err">You don’t have access to refinements.</p>;
+    return <p role="alert" className="py-4 text-[12.5px] text-err">You don’t have access to refinements.</p>;
   }
   return (
-    <div role="alert" className="flex items-center gap-3 p-4 text-[12.5px] text-err">
+    <div role="alert" className="flex items-center gap-3 py-4 text-[12.5px] text-err">
       Could not read refinements.
       <button type="button" className="button-secondary" onClick={retry}>Retry</button>
     </div>
@@ -165,7 +165,7 @@ function PlanList({ card }: { card: RefinementCard }) {
 function SavedRefinement({ card, folder, owned }: { card: RefinementCard; folder: TraceFolder; owned: boolean }) {
   const identity = card.workRun ? `Run ${card.workRun}` : `Session ${card.tree}`;
   return (
-    <article aria-label={card.title ?? identity} className="space-y-2 px-4 py-3">
+    <article aria-label={card.title ?? identity} className="space-y-2 py-3">
       {card.title && <h2 className="break-words text-sm font-semibold text-text">{card.title}</h2>}
       <p className="flex flex-wrap gap-x-3 gap-y-0.5 break-all text-[11px] text-muted">
         <span>{folder.name}</span>

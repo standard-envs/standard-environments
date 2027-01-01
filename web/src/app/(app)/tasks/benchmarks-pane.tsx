@@ -146,10 +146,10 @@ export function BenchmarksPane({
                 onClick={/** Switch benchmark sub-tab in place. */ (event) => handleTabClick(event, tab.id)}
                 onKeyDown={/** Select benchmark sub-tab on Space. */ (event) => handleTabKeyDown(event, tab.id)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors",
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[12px] font-medium transition-colors",
                   selected
-                    ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_22%,transparent)]"
-                    : "text-muted hover:bg-elev hover:text-text",
+                    ? "border-border bg-panel text-text"
+                    : "border-transparent text-muted hover:bg-elev hover:text-text",
                 )}
               >
                 <span>{tab.label}</span>
@@ -170,10 +170,10 @@ export function BenchmarksPane({
           data-docs-target={isMine ? "tasks-custom-benchmarks" : undefined}
           tabIndex={isMine ? -1 : undefined}
           aria-label={isMine ? "My benchmarks" : undefined}
-          className="surface-card mb-4 overflow-hidden"
+          className="mb-4"
         >
           {isMine ? (
-            <header className="flex flex-wrap items-center justify-end gap-2 border-b border-border-soft bg-elev/65 px-4 py-2">
+            <header className="mb-4 flex flex-wrap items-center justify-end gap-2">
               <div className="mr-auto flex items-center gap-2">
                 <h2 className="section-label">My benchmarks</h2>
                 {owned ? (
@@ -188,7 +188,7 @@ export function BenchmarksPane({
           {/* Keep the cards mounted after the last deletion to show its partial-delete notice. */}
           {owned ? <CustomBenchmarkCards benchmarks={owned} /> : null}
           {owned?.length === 0 ? (
-            <p className="px-4 py-3 font-mono text-[11px] text-faint">
+            <p className="py-3 text-xs text-faint">
               No custom benchmarks yet. Fork tasks from a{" "}
               <Link href="/benchmarks" className="underline">
                 benchmark
@@ -200,8 +200,8 @@ export function BenchmarksPane({
       ) : null}
 
       {selectedTab === "shared" && sharedList.length > 0 ? (
-        <section aria-label="Shared with me" className="surface-card mb-4 overflow-hidden">
-          <h2 className="section-label border-b border-border-soft bg-elev/65 px-4 py-2.5">
+        <section aria-label="Shared with me" className="mb-4">
+          <h2 className="section-label mb-3">
             Shared with me
           </h2>
           <CustomBenchmarkCards benchmarks={sharedList} />

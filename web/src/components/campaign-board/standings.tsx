@@ -107,7 +107,7 @@ export function CampaignStandings({
     message = { text: "loading…", className: "text-faint" };
   }
   return (
-    <section aria-label="Standings" className="flex flex-col gap-3 rounded-lg border border-border-soft bg-panel p-4">
+    <section aria-label="Standings" className="flex flex-col gap-3 min-w-0">
       <h2 className="section-label">Standings{provisional ? " · provisional" : ""}</h2>
       {message ? (
         <p role={message.role} className={cn("font-mono text-[11.5px]", message.className)}>{message.text}</p>
