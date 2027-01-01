@@ -266,6 +266,9 @@ export type RecordEvalPlanCheckInput = z.infer<typeof recordEvalPlanCheckInputSc
 /** The handoff stages a brief can render. */
 const BRIEF_STAGES = ["deep_scan", "scaffold_gaps", "seed_capture", "rehearse_export"] as const;
 
+/** The stages a brief preview accepts, in the order the selector shows them. */
+export const evalPlanBriefStageSchema = z.enum(BRIEF_STAGES);
+
 /** A brief preview. The service renders `scaffold_gaps` when `stage` is omitted. */
 export const previewEvalPlanBriefInputSchema = z
   .object({ stage: z.enum(BRIEF_STAGES).optional() })

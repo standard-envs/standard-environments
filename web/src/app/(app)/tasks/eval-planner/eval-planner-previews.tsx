@@ -1,0 +1,172 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { Markdown } from "@/components/ui/markdown";
+import { Tile, TileGrid } from "@/components/ui/tile-grid";
+import { DatasetRequestError } from "@/data/dataset-client";
+import {
+  assertEvalPlanId,
+  evalPlanBriefStageSchema,
+  previewEvalPlanBrief,
+  previewEvalPlanGym,
+  previewEvalPlanScaffold,
+  type EvalPlanBrief,
+  type EvalPlanPreview,
+  type EvalPlannerOptions,
+} from "@/data/eval-planner-client";
+
+/** The three read-only views, in selector order. */
+const MODES = ["brief", "scaffold", "gym"] as const;
+
+/** What each mode's button says. */
+const MODE_LABELS = new Map<string, string>([
+  ["brief", "Brief"],
+  ["scaffold", "Scaffold preview"],
+  ["gym", "Gym preview"],
+]);
+
+/** A stage id as words, so the button reads the same as the brief it asks for. */
+function stageLabel(stage: string): string {
+  return stage.replaceAll("_", " ");
+}
+
+/** UTF-8 bytes of one rendered file. */
+function byteCount(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** The notice a 503 gets; every other refusal shows its own message. */
+function failureText(error: unknown): string {
+  if (error instanceof DatasetRequestError && error.status === 503) {
+    return "Refinement is unavailable. Try again later.";
+  }
+  return error instanceof Error ? error.message : "Preview failed.";
+}
+
+/** One toggle in a group: pressed marks the current choice. */
+function Choice({ pressed, label, onPick }: { pressed: boolean; label: string; onPick: () => void }) {
+  return (
+    <button type="button" aria-pressed={pressed} onClick={onPick} className="text-accent">
+      {label}
+    </button>
+  );
+}
+
+/** The contract's own keys, each as a tile. A missing key reads as absent. */
+function ContractTiles({ contract }: { contract: Record<string, unknown> }) {
+  const entries = new Map(Object.entries(contract).filter(([key]) => Object.hasOwn(contract, key)));
+  return (
+    <TileGrid>
+      {[...entries].map(([key, value]) => (
+        <Tile key={key}>
+          <span className="text-text">{key}</span>
+          <span className="text-faint">{typeof value === "string" ? value : JSON.stringify(value)}</span>
+        </Tile>
+      ))}
+    </TileGrid>
+  );
+}
+
+/** Files in name order, with the chosen one's text in a plain box. */
+function FilesView({ preview }: { preview: EvalPlanPreview }) {
+  const files = new Map(Object.entries(preview.files).filter(([name]) => Object.hasOwn(preview.files, name)));
+  const names = [...files.keys()].sort();
+  const [chosen, setChosen] = useState(names[0] ?? "");
+  const text = files.get(chosen) ?? "";
+  return (
+    <div>
+      <div role="group" aria-label="Files">
+        {names.map((name) => (
+          <Choice key={name} pressed={name === chosen} label={`${name} ${byteCount(files.get(name) ?? "")} B`} onPick={() => setChosen(name)} />
+        ))}
+      </div>
+      <pre className="text-text">{text}</pre>
+      <ContractTiles contract={preview.contract} />
+    </div>
+  );
+}
+
+/** A brief's markdown, with images left as text so nothing is fetched. */
+function BriefView({ data }: { data: EvalPlanBrief }) {
+  const markdown = typeof data.brief.markdown === "string" ? data.brief.markdown : "";
+  return (
+    <div>
+      <p className="text-faint">{String(data.brief.stage ?? "")} {String(data.brief.skill ?? "")}</p>
+      <Markdown images={false}>{markdown}</Markdown>
+    </div>
+  );
+}
+
+/** A failed load beside whatever is already on screen, with one retry. */
+function Failure({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <div>
+      <p className="text-danger">{failureText(error)}</p>
+      <button type="button" onClick={onRetry} className="text-accent">Retry</button>
+    </div>
+  );
+}
+
+/** Read-only brief, scaffold and gym previews for one owned plan. */
+export function EvalPlannerPreviews({ userId, planId }: { userId: string; planId: string }) {
+  const [mode, setMode] = useState<(typeof MODES)[number]>("brief");
+  const [stage, setStage] = useState(evalPlanBriefStageSchema.options[1]);
+  let planError = "";
+  try {
+    assertEvalPlanId(planId);
+  } catch (error) {
+    planError = error instanceof Error ? error.message : "invalid plan id";
+  }
+  const open = planError === "";
+  const options = (signal: AbortSignal): EvalPlannerOptions => ({ signal });
+  const briefQuery = useQuery({
+    queryKey: ["eval-plan-preview", userId, planId, "brief", stage],
+    enabled: open && mode === "brief",
+    retry: false,
+    queryFn: ({ signal }) => previewEvalPlanBrief(planId, { stage }, options(signal)),
+  });
+  const scaffoldQuery = useQuery({
+    queryKey: ["eval-plan-preview", userId, planId, "scaffold"],
+    enabled: open && mode === "scaffold",
+    retry: false,
+    queryFn: ({ signal }) => previewEvalPlanScaffold(planId, undefined, options(signal)),
+  });
+  const gymQuery = useQuery({
+    queryKey: ["eval-plan-preview", userId, planId, "gym"],
+    enabled: open && mode === "gym",
+    retry: false,
+    queryFn: ({ signal }) => previewEvalPlanGym(planId, undefined, options(signal)),
+  });
+  const active = new Map<string, typeof briefQuery | typeof scaffoldQuery>([
+    ["brief", briefQuery],
+    ["scaffold", scaffoldQuery],
+    ["gym", gymQuery],
+  ]).get(mode);
+  return (
+    <section>
+      <div role="group" aria-label="Preview">
+        {MODES.map((item) => (
+          <Choice key={item} pressed={item === mode} label={MODE_LABELS.get(item) ?? item} onPick={() => setMode(item)} />
+        ))}
+      </div>
+      {planError !== "" ? <p className="text-danger">{planError}</p> : null}
+      {mode === "brief" && planError === "" ? (
+        <div role="group" aria-label="Brief stage">
+          {evalPlanBriefStageSchema.options.map((item) => (
+            <Choice key={item} pressed={item === stage} label={stageLabel(item)} onPick={() => setStage(item)} />
+          ))}
+        </div>
+      ) : null}
+      {active && active.data ? (
+        <button type="button" onClick={() => void active.refetch()} className="text-accent">Refresh</button>
+      ) : null}
+      {active && !active.data && active.isError ? <Failure error={active.error} onRetry={() => void active.refetch()} /> : null}
+      {active && active.data && active.isError ? <Failure error={active.error} onRetry={() => void active.refetch()} /> : null}
+      {mode === "brief" && briefQuery.data ? <BriefView data={briefQuery.data} /> : null}
+      {mode === "scaffold" && scaffoldQuery.data ? <FilesView preview={scaffoldQuery.data} /> : null}
+      {mode === "gym" && gymQuery.data ? <FilesView preview={gymQuery.data} /> : null}
+    </section>
+  );
+}
