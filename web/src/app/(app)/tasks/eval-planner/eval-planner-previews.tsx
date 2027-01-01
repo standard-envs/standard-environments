@@ -17,6 +17,9 @@ import {
   type EvalPlannerOptions,
 } from "@/data/eval-planner-client";
 
+/** A preview rereads only when the viewer asks: focus and reconnect change nothing on the server. */
+const ON_DEMAND = { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, staleTime: Infinity } as const;
+
 /** The three read-only views, in selector order. */
 const MODES = ["brief", "scaffold", "gym"] as const;
 
@@ -123,19 +126,19 @@ export function EvalPlannerPreviews({ userId, planId }: { userId: string; planId
   const briefQuery = useQuery({
     queryKey: ["eval-plan-preview", userId, planId, "brief", stage],
     enabled: open && mode === "brief",
-    retry: false,
+    ...ON_DEMAND,
     queryFn: ({ signal }) => previewEvalPlanBrief(planId, { stage }, options(signal)),
   });
   const scaffoldQuery = useQuery({
     queryKey: ["eval-plan-preview", userId, planId, "scaffold"],
     enabled: open && mode === "scaffold",
-    retry: false,
+    ...ON_DEMAND,
     queryFn: ({ signal }) => previewEvalPlanScaffold(planId, undefined, options(signal)),
   });
   const gymQuery = useQuery({
     queryKey: ["eval-plan-preview", userId, planId, "gym"],
     enabled: open && mode === "gym",
-    retry: false,
+    ...ON_DEMAND,
     queryFn: ({ signal }) => previewEvalPlanGym(planId, undefined, options(signal)),
   });
   const active = new Map<string, typeof briefQuery | typeof scaffoldQuery>([
