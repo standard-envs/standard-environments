@@ -1,0 +1,220 @@
+import { z } from "zod";
+
+import { API_BASE_URL } from "@/lib/api-base";
+
+import { DatasetRequestError, errorDetail } from "./dataset-client";
+
+// The hosted Eval Planner's records become front-end types here (ADR-0134).
+// The proxy answers dict[str, Any] and checks only the address, so a record keeps every key it arrived with.
+
+/** What is safe in the proxy's address. How long an id may be is the service's rule. */
+const PLAN_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
+
+/**
+ * A plan id the proxy will forward.
+ * Throws before the request: the proxy answers 404 for anything else.
+ */
+export function assertEvalPlanId(planId: string): string {
+  if (!PLAN_ID_RE.test(planId)) {
+    throw new Error(
+      `invalid plan id ${JSON.stringify(planId)}; use lowercase letters, digits, '-' or '_'`,
+    );
+  }
+  return planId;
+}
+
+/** The address of one plan, rejected before the request when the id is not forwardable. */
+function planPath(planId: string, tail = ""): string {
+  return `/refinement/eval-planner/plans/${encodeURIComponent(assertEvalPlanId(planId))}${tail}`;
+}
+
+/** A stale-version or repeated-form conflict the proxy carried back (ADR-0134). */
+export const evalPlannerConflictSchema = z
+  .object({
+    error: z.string(),
+    summary: z.string(),
+    version: z.number().int().optional(),
+  })
+  .strict();
+export type EvalPlannerConflict = z.infer<typeof evalPlannerConflictSchema>;
+
+/**
+ * A 409 whose detail names the conflict.
+ * Still a `DatasetRequestError`, so a catch of that class sees it too.
+ */
+export class EvalPlannerConflictError extends DatasetRequestError {
+  constructor(readonly conflict: EvalPlannerConflict) {
+    super(conflict.summary, 409);
+    this.name = "EvalPlannerConflictError";
+  }
+}
+
+export interface EvalPlannerOptions {
+  signal?: AbortSignal;
+}
+
+/**
+ * The proxy's answer.
+ * Same refusal as `datasetJson`, except a 409 whose detail names the conflict,
+ * which `datasetJson` would flatten to its sentence.
+ */
+async function plannerJson(
+  path: string,
+  method: "GET" | "POST",
+  body?: object,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method,
+    signal,
+    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (response.ok) return payload;
+  if (response.status === 409 && payload && typeof payload === "object" && "detail" in payload) {
+    const parsed = evalPlannerConflictSchema.safeParse(payload.detail);
+    if (parsed.success) throw new EvalPlannerConflictError(parsed.data);
+  }
+  throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+}
+
+/** The shared catalog, as the service returns it. */
+export const evalPlannerCatalogSchema = z.object({ catalog: z.array(z.object({}).passthrough()) }).passthrough();
+export type EvalPlannerCatalog = z.infer<typeof evalPlannerCatalogSchema>;
+
+/** One page of a catalog search. */
+export const evalPlannerSearchSchema = z
+  .object({ results: z.array(z.object({}).passthrough()) })
+  .passthrough();
+export type EvalPlannerSearch = z.infer<typeof evalPlannerSearchSchema>;
+
+/** Filters for a catalog search. An omitted one takes the proxy's default. */
+export const evalPlannerSearchInputSchema = z
+  .object({
+    q: z.string().optional(),
+    tier: z.string().optional(),
+    backend: z.string().optional(),
+    limit: z.number().int().positive().optional(),
+    offset: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+export type EvalPlannerSearchInput = z.infer<typeof evalPlannerSearchInputSchema>;
+
+/** A stored draft. Unnamed keys survive so an update sends the server's own fields back. */
+export const evalPlanSchema = z
+  .object({
+    id: z.string(),
+    version: z.number(),
+  })
+  .passthrough();
+export type EvalPlan = z.infer<typeof evalPlanSchema>;
+
+export const evalPlansResponseSchema = z.object({ plans: z.array(evalPlanSchema) }).passthrough();
+export type EvalPlansResponse = z.infer<typeof evalPlansResponseSchema>;
+
+/** Fields sent over a stored draft. The service merges them, then rebuilds the rest. */
+export const evalPlanUpdateInputSchema = z
+  .object({
+    request_id: z.string(),
+    expected_version: z.number().int(),
+    name: z.string().optional(),
+    description: z.string().optional(),
+    base_gym: z.string().optional(),
+    scope_preset: z.string().optional(),
+    goal_text: z.string().optional(),
+    reconvert: z.boolean().optional(),
+  })
+  .strict();
+export type EvalPlanUpdateInput = z.infer<typeof evalPlanUpdateInputSchema>;
+
+/** A new draft. The service checks the request id and answers 422 when it refuses one. */
+export const createEvalPlanInputSchema = z
+  .object({
+    request_id: z.string(),
+    name: z.string().optional(),
+    description: z.string().optional(),
+    base_gym: z.string().optional(),
+    scope_preset: z.string().optional(),
+    goal_text: z.string().optional(),
+  })
+  .strict();
+export type CreateEvalPlanInput = z.infer<typeof createEvalPlanInputSchema>;
+
+export const deleteEvalPlanInputSchema = z
+  .object({
+    request_id: z.string(),
+    expected_version: z.number().int(),
+    confirm: z.literal(true),
+  })
+  .strict();
+export type DeleteEvalPlanInput = z.infer<typeof deleteEvalPlanInputSchema>;
+
+export const deleteEvalPlanResponseSchema = z.object({ deleted: z.string() }).passthrough();
+export type DeleteEvalPlanResponse = z.infer<typeof deleteEvalPlanResponseSchema>;
+
+/** The shared catalog. */
+export async function fetchEvalPlannerCatalog(options?: EvalPlannerOptions): Promise<EvalPlannerCatalog> {
+  return evalPlannerCatalogSchema.parse(
+    await plannerJson("/refinement/eval-planner/catalog", "GET", undefined, options?.signal),
+  );
+}
+
+/** One page of the catalog under the service's filters. */
+export async function searchEvalPlannerCatalog(
+  input: EvalPlannerSearchInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlannerSearch> {
+  const filters = evalPlannerSearchInputSchema.parse(input);
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined) params.set(key, String(value));
+  }
+  const query = params.toString();
+  const path = `/refinement/eval-planner/catalog/search${query ? `?${query}` : ""}`;
+  return evalPlannerSearchSchema.parse(await plannerJson(path, "GET", undefined, options?.signal));
+}
+
+/** The caller's drafts, in the order the service lists them. */
+export async function fetchEvalPlans(options?: EvalPlannerOptions): Promise<EvalPlansResponse> {
+  return evalPlansResponseSchema.parse(
+    await plannerJson("/refinement/eval-planner/plans", "GET", undefined, options?.signal),
+  );
+}
+
+/** One stored draft and its version. */
+export async function fetchEvalPlan(planId: string, options?: EvalPlannerOptions): Promise<EvalPlan> {
+  return evalPlanSchema.parse(await plannerJson(planPath(planId), "GET", undefined, options?.signal));
+}
+
+/** A new draft. */
+export async function createEvalPlan(
+  input: CreateEvalPlanInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlan> {
+  const body = createEvalPlanInputSchema.parse(input);
+  return evalPlanSchema.parse(
+    await plannerJson("/refinement/eval-planner/plans", "POST", body, options?.signal),
+  );
+}
+
+/** The draft after the service merges these fields over its own. */
+export async function updateEvalPlan(
+  planId: string,
+  input: EvalPlanUpdateInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlan> {
+  const body = evalPlanUpdateInputSchema.parse(input);
+  return evalPlanSchema.parse(await plannerJson(planPath(planId, "/update"), "POST", body, options?.signal));
+}
+
+/** The service's record of the deletion. */
+export async function deleteEvalPlan(
+  planId: string,
+  input: DeleteEvalPlanInput,
+  options?: EvalPlannerOptions,
+): Promise<DeleteEvalPlanResponse> {
+  const body = deleteEvalPlanInputSchema.parse(input);
+  return deleteEvalPlanResponseSchema.parse(
+    await plannerJson(planPath(planId, "/delete"), "POST", body, options?.signal),
+  );
+}
