@@ -3133,6 +3133,9 @@ export class EvalArtifactConflictError extends DatasetRequestError {
   }
 }
 
+const UNREADABLE_ARTIFACT_RECEIPT =
+  "Could not read the saved receipt. Check the library and retry with the same request_id if needed.";
+
 /** POST an eval artifact mutation and turn structured 409 conflicts into EvalArtifactConflictError. */
 async function postEvalArtifact(path: string, body: object, signal?: AbortSignal): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -3141,15 +3144,19 @@ async function postEvalArtifact(path: string, body: object, signal?: AbortSignal
     body: JSON.stringify(body),
     signal,
   });
-  const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
     if (response.status === 409) {
       const conflict = evalArtifactConflictSchema.safeParse(payload);
       if (conflict.success) throw new EvalArtifactConflictError(conflict.data.detail);
     }
     throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
   }
-  return payload;
+  try {
+    return await response.json();
+  } catch {
+    throw new DatasetRequestError(UNREADABLE_ARTIFACT_RECEIPT, response.status);
+  }
 }
 
 /** Save a copy of the owner's selected eval plan draft version, preserving omitted vs null state_pack_id. */

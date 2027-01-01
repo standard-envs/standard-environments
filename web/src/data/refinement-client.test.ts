@@ -2353,6 +2353,18 @@ it("rejects malformed eval artifact success receipts", async () => {
   ).rejects.toMatchObject({ name: "ZodError" });
 });
 
+it.each(["", "{"])("throws DatasetRequestError on unreadable 200 receipt %j", async (raw) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(raw, { status: 200 })));
+  const caught = await saveEvalPlanArtifact("plan_1", {
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 0,
+  }).catch((error: unknown) => error);
+  expect(caught).toBeInstanceOf(DatasetRequestError);
+  expect(caught).not.toBeInstanceOf(EvalArtifactConflictError);
+  expect(caught).toMatchObject({ status: 200 });
+  expect((caught as Error).message).toContain("request_id");
+});
+
 it("throws EvalArtifactConflictError for structured 409 newer_version and DatasetRequestError otherwise", async () => {
   const conflict = { error: "newer_version" as const, summary: "Reload the draft.", version: 7 };
   captureArtifactFetch(409, { detail: conflict });
