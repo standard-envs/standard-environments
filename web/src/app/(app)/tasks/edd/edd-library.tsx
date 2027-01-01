@@ -88,7 +88,9 @@ export function EddSavedLink({ board }: { board: EddBoard }) {
 }
 
 /** Save to library dialog: the scaffold options, the last answer, and the saved copy's link and pull command. */
-export function EddSaveModal({ board, library, onClose }: { board: EddBoard; library: ReturnType<typeof useEddLibrary>; onClose: () => void }) {
+export function EddSaveModal({ board, library, repoBusy, onSave, onClose }: {
+  board: EddBoard; library: ReturnType<typeof useEddLibrary>; repoBusy: boolean; onSave: () => void; onClose: () => void;
+}) {
   const [copied, setCopied] = useState<string>();
   const save = library.saveOf(board);
   const artifact = boardArtifact(board);
@@ -98,7 +100,7 @@ export function EddSaveModal({ board, library, onClose }: { board: EddBoard; lib
   /** Save without leaving the page. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void library.submit(board);
+    onSave();
   }
 
   return (
@@ -122,7 +124,8 @@ export function EddSaveModal({ board, library, onClose }: { board: EddBoard; lib
           </label>
           {save.error ? <Failure text={save.error} /> : null}
           {save.saved && artifact ? <p role="status" className="text-[12px] text-ok">Saved to library.</p> : null}
-          <button type="submit" className="button-primary justify-self-end" disabled={save.busy}>{save.busy ? "Saving…" : idleLabel}</button>
+          {repoBusy ? <p role="status" className="text-[12px] text-muted">Wait for the repository update to finish.</p> : null}
+          <button type="submit" className="button-primary justify-self-end" disabled={save.busy || repoBusy}>{save.busy ? "Saving…" : idleLabel}</button>
         </form>
         {command ? (
           <section aria-label="Saved artifact" className="grid min-w-0 gap-2 border-t border-border-soft pt-3">

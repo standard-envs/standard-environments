@@ -44,6 +44,7 @@ links:
 
 Superseded by [ADR-0132](adr-0132-persistent-left-navigation.md) (STA-2060, 2027-01-01).
 For Eval planner in the persistent sidebar, see [ADR-0134](adr-0134-hosted-eval-planner.md).
+For EDD repository actions and their draft checks, see [ADR-0133](adr-0133-hosted-edd-whiteboard.md).
 
 Agreed in [STA-1106](https://linear.app/standard-environments/issue/STA-1106) on 2026-12-21. Implemented across [STA-1108](https://linear.app/standard-environments/issue/STA-1108), [STA-1109](https://linear.app/standard-environments/issue/STA-1109), and [STA-1110](https://linear.app/standard-environments/issue/STA-1110).
 

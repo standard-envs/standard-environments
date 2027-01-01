@@ -1,0 +1,105 @@
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T16:09:45.372900Z"
+  kind: reread
+  status: pass
+  method: "Read the new Hub paragraph against edd-repos-panel.tsx, edd-workspace.tsx, edd-drafts.tsx and the proxy logical path in refinement_edd.py. The rest of the ADR was outside this scoped reread."
+  details: "The selected EDD board lists its repositories and gives writers scan, generate and remove controls with draft protection and board cache refresh."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T16:13:09.558681Z"
+  kind: reread
+  status: pass
+  method: "Read the EDD mentions against the Workspace guide tasks-edd-repos-p block, the ADR-0133 repository controls paragraph, and the workspace draft guard. Other sections were outside this reread."
+  details: "The Workspace guide explains the repository write flow. The prior Hub ADR points to the EDD ADR for the panel and its draft guard."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T16:13:09.558681Z"
+  kind: reread
+  status: pass
+  method: "Read the EDD mentions against the Workspace guide tasks-edd-repos-p block, the ADR-0133 repository controls paragraph, and the workspace draft guard. Other sections were outside this reread."
+  details: "The Workspace guide explains the repository write flow. The prior Hub ADR points to the EDD ADR for the panel and its draft guard."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T17:16:23.842764Z"
+  kind: reread
+  status: pass
+  method: "Read the amended conflict wording against the EDD repository mutation, its pending state, workspace write controls and Tasks guide. Other sections were outside this reread."
+  details: "The 404 and 409 recovery reads finish before the affected board releases its repository write lock. The guide asks readers to wait for a refresh before retrying a conflict."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T17:16:23.842764Z"
+  kind: reread
+  status: pass
+  method: "Read the amended conflict wording against the EDD repository mutation, its pending state, workspace write controls and Tasks guide. Other sections were outside this reread."
+  details: "The 404 and 409 recovery reads finish before the affected board releases its repository write lock. The guide asks readers to wait for a refresh before retrying a conflict."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T17:44:08.934062Z"
+  kind: reread
+  status: pass
+  method: "Read the generation consent and draft wording against the repository panel, connected-source lookup, workspace guard, iteration comparison, and Tasks guide. Other sections were outside this reread."
+  details: "Generation confirms each connected GitHub selection and requires another review if selections change. Restoring the displayed iteration values clears that draft guard."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T17:44:08.934062Z"
+  kind: reread
+  status: pass
+  method: "Read the generation consent and draft wording against the repository panel, connected-source lookup, workspace guard, iteration comparison, and Tasks guide. Other sections were outside this reread."
+  details: "Generation confirms each connected GitHub selection and requires another review if selections change. Restoring the displayed iteration values clears that draft guard."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T18:12:34.483427Z"
+  kind: reread
+  status: pass
+  method: "Read the edited EDD repository section in ADR-0133 and the docs-authoring paragraph against the Tasks guide, the source review and focus handling in edd-repos-panel.tsx, and the per-board submit guards in edd-workspace.tsx and edd-library.tsx. Other sections were outside this reread."
+  details: "While the source list is unavailable generation keeps the reviewed selection visible and disables confirmation. The guide describes waiting, retrying, and Escape. Repository writes also pause library submission for the affected board."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T18:12:34.483427Z"
+  kind: reread
+  status: pass
+  method: "Read the edited EDD repository section in ADR-0133 and the docs-authoring paragraph against the Tasks guide, the source review and focus handling in edd-repos-panel.tsx, and the per-board submit guards in edd-workspace.tsx and edd-library.tsx. Other sections were outside this reread."
+  details: "While the source list is unavailable generation keeps the reviewed selection visible and disables confirmation. The guide describes waiting, retrying, and Escape. Repository writes also pause library submission for the affected board."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T18:38:29.130440Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR repository paragraph and docs-authoring EDD guide summary against the Tasks guide, the source-error priority in edd-repos-panel.tsx, and the shared source query in repo-imports.tsx. Other sections were outside this reread."
+  details: "A failed GitHub source refresh pauses generation and offers Retry even when the query keeps its cached connections visible."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T18:38:29.130440Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR repository paragraph and docs-authoring EDD guide summary against the Tasks guide, the source-error priority in edd-repos-panel.tsx, and the shared source query in repo-imports.tsx. Other sections were outside this reread."
+  details: "A failed GitHub source refresh pauses generation and offers Retry even when the query keeps its cached connections visible."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T19:03:54.475741Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR repository paragraph, docs-authoring EDD summary and Workspace guide against eddRepoWriteFilter, the workspace delete target and both submit guards, and the repository panel. Other sections were outside this reread."
+  details: "Open delete confirmation blocks repository writes for its own board, and a pending write for that target blocks Confirm delete even after selecting another board."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T19:03:54.475741Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR repository paragraph, docs-authoring EDD summary and Workspace guide against eddRepoWriteFilter, the workspace delete target and both submit guards, and the repository panel. Other sections were outside this reread."
+  details: "Open delete confirmation blocks repository writes for its own board, and a pending write for that target blocks Confirm delete even after selecting another board."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T19:37:21.157305Z"
+  kind: reread
+  status: pass
+  method: "Read the revised ADR repository paragraph, EDD guide summary and Workspace instructions against the narrowed repository panel, workspace write guards and shared source lookup. Other sections were outside this reread."
+  details: "Hub lists attachments and lets writers scan connected repositories or confirm attachment removal. The guide covers lookup Retry, draft and board-write guards, and conflict recovery. Generation remains documented in the existing API contract and is tracked separately for Hub under STA-2116."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T19:37:21.157305Z"
+  kind: reread
+  status: pass
+  method: "Read the revised ADR repository paragraph, EDD guide summary and Workspace instructions against the narrowed repository panel, workspace write guards and shared source lookup. Other sections were outside this reread."
+  details: "Hub lists attachments and lets writers scan connected repositories or confirm attachment removal. The guide covers lookup Retry, draft and board-write guards, and conflict recovery. Generation remains documented in the existing API contract and is tracked separately for Hub under STA-2116."

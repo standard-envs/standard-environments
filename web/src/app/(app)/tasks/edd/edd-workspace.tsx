@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Plus, Trash2, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useState } from "react";
@@ -19,15 +19,16 @@ import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
 import { EddAgentLoopView } from "./edd-agent-loop-view";
-import { nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
+import { logDraftIsDirty, nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
 import { EddSavedLink, EddSaveModal, useEddLibrary } from "./edd-library";
 import { EddPaperMarkdown } from "./edd-paper-markdown";
 import { EddPathsView } from "./edd-paths-view";
+import { EddReposPanel, useEddRepoWrites } from "./edd-repos-panel";
 import { EddScaffoldModal } from "./edd-scaffold-modal";
 import { EddSeedView } from "./edd-seed-view";
 import {
   boardEdges, boardNodes, boardPaths, BRIEF_STAGES, copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL,
-  EDD_VIEWS, eddErrorMessage, eddKeys, eddPreviewKeys, eddTemplateKeys, eddUrl,
+  EDD_VIEWS, eddErrorMessage, eddKeys, eddPreviewKeys, eddRepoWriteFilter, eddTemplateKeys, eddUrl,
   type EddView, eddViewFrom, humanToken, isEddNotFound,
 } from "./edd-types";
 
@@ -68,6 +69,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   // A deleted board is ignored only until the URL moves off it.
   if (deletedId && urlId !== deletedId) setDeletedId(null);
   const activeBoardId = (urlId === deletedId ? null : urlId) || defaultId;
+  const repoWrites = useEddRepoWrites(userId, activeBoardId);
+  const deleteRepoFilter = eddRepoWriteFilter(userId, deleting?.id ?? null);
+  const deleteRepoBusy = useIsMutating(deleteRepoFilter) > 0;
   const boardQuery = useQuery({
     queryKey: eddKeys.board(userId, activeBoardId ?? ""),
     queryFn: ({ signal }) => fetchEddBoard(activeBoardId!, signal),
@@ -109,7 +113,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   }
 
   /** Delete the board the dialog was opened for and show the next one. */
-  async function confirmDelete(id: string) {
+  async function confirmDelete() {
+    if (!deleting || deleting.busy || queryClient.isMutating(deleteRepoFilter)) return;
+    const { id } = deleting;
     setDeleting({ id, busy: true });
     try {
       await deleteEddBoard(id);
@@ -153,6 +159,18 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const board = openId ? boardQuery.data : undefined;
   const unlisted = activeBoardId && !boards.some((item) => item.id === activeBoardId) ? activeBoardId : null;
   const draft = drafts.draftOf(activeBoardId ?? "");
+  const pathsDirty = Object.keys(draft.paths).length > 0;
+  const nodesDirty = Object.keys(draft.nodes).length > 0;
+  const logDirty = logDraftIsDirty(draft);
+  const boardBusy = Object.values(draft.status).some((status) => status.busy)
+    || (board && library.saveOf(board).busy) || deleting?.id === activeBoardId;
+  const boardCanWrite = canWrite && !repoWrites.busy;
+  let repoGuard: string | undefined;
+  if (boardBusy) {
+    repoGuard = "Wait for the current board change to finish.";
+  } else if (pathsDirty || nodesDirty || logDirty) {
+    repoGuard = "Save or discard unsaved board edits before changing repositories.";
+  }
 
   return (
     <div className="grid min-w-0 gap-3">
@@ -163,7 +181,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <label className="flex min-w-0 items-center gap-2">
               <span className={EDD_LABEL}>Board</span>
-              <select aria-label="EDD board" className="input min-w-0 max-w-full text-[13px]" value={activeBoardId ?? ""} disabled={boards.length === 0} onChange={(e) => show(e.target.value, view)}>
+              <select aria-label="EDD board" data-edd-board-picker className="input min-w-0 max-w-full text-[13px]" value={activeBoardId ?? ""} disabled={boards.length === 0} onChange={(e) => show(e.target.value, view)}>
                 {!activeBoardId ? <option value="">No boards yet</option> : null}
                 {unlisted ? <option value={unlisted}>{unlisted}</option> : null}
                 {boards.map((item) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
@@ -175,9 +193,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <button type="button" className="button-secondary" onClick={() => setScaffoldOpen(true)}>Validate &amp; Compose</button>
               <button type="button" className="button-secondary" onClick={() => setBriefStage("design_and_build")}>Brief</button>
-              {board ? <button type="button" className="button-secondary" onClick={() => setSaveOpen(true)}>Save to library</button> : null}
+              {board ? <button type="button" className="button-secondary" disabled={repoWrites.busy} onClick={() => setSaveOpen(true)}>Save to library</button> : null}
               {board ? <EddSavedLink board={board} /> : null}
-              {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
+              {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" disabled={repoWrites.busy} onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
             </div>
           ) : null}
         </div>
@@ -205,23 +223,24 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
       {board ? (
         <div className="grid min-w-0 gap-3">
           {boardQuery.isError ? <Failure text={`Could not refresh board: ${eddErrorMessage(boardQuery.error, "request failed")}`} onRetry={() => void boardQuery.refetch()} /> : null}
+          <EddReposPanel key={board.id} board={board} canWrite={canWrite} guard={repoGuard} writes={repoWrites} />
           {view === "paths" ? (
             <EddPathsView
-              board={{ ...board, ...pathsUpdate(board, draft.paths) }} canWrite={canWrite} dirty={Object.keys(draft.paths).length > 0} status={draft.status.paths}
+              board={{ ...board, ...pathsUpdate(board, draft.paths) }} canWrite={boardCanWrite} dirty={pathsDirty} status={draft.status.paths}
               onEdit={(id, patch) => drafts.edit(board.id, "paths", id, patch)} onSave={() => saveEdits(board.id, "paths")} onDiscard={() => drafts.discard(board.id, "paths")}
             />
           ) : null}
           {view === "seed" ? (
             <EddSeedView
-              board={{ ...board, ...nodesUpdate(board, draft.nodes) }} canWrite={canWrite} dirty={Object.keys(draft.nodes).length > 0} status={draft.status.nodes}
+              board={{ ...board, ...nodesUpdate(board, draft.nodes) }} canWrite={boardCanWrite} dirty={nodesDirty} status={draft.status.nodes}
               onEdit={(id, patch) => drafts.edit(board.id, "nodes", id, patch)} onSave={() => saveEdits(board.id, "nodes")} onDiscard={() => drafts.discard(board.id, "nodes")}
               onOpenBrief={() => setBriefStage("seed_world")} onOpenScaffold={() => setScaffoldOpen(true)}
             />
           ) : null}
           {view === "agent" ? (
             <EddAgentLoopView
-              board={board} canWrite={canWrite} draft={draft.log} status={draft.status.log}
-              onEdit={(patch) => drafts.editLog(board.id, patch)} onSubmit={() => logIteration(board)} onOpenBrief={setBriefStage}
+              board={board} canWrite={boardCanWrite} draft={draft.log} dirty={logDirty} status={draft.status.log}
+              onEdit={(patch) => drafts.editLog(board.id, patch)} onSubmit={() => logIteration(board)} onDiscard={() => drafts.discard(board.id, "log")} onOpenBrief={setBriefStage}
             />
           ) : null}
           {view === "board" ? <EddBoardSummary board={board} /> : null}
@@ -235,15 +254,22 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             <h2 className="text-[15px] font-semibold text-text">Delete board?</h2>
             <p className="text-[12.5px] text-muted">This permanently removes <span className="font-mono text-text">{deleting.id}</span>.</p>
             {deleting.error ? <Failure text={deleting.error} /> : null}
+            {deleteRepoBusy ? <p role="status" className="text-[12px] text-muted">Wait for the repository update to finish.</p> : null}
             <div className="flex justify-end gap-2">
               <button type="button" className="button-secondary" disabled={deleting.busy} onClick={() => setDeleting(null)}>Cancel</button>
-              <button type="button" className="button-secondary text-err" disabled={deleting.busy} onClick={() => void confirmDelete(deleting.id)}>{deleting.busy ? "Deleting…" : "Confirm delete"}</button>
+              <button type="button" className="button-secondary text-err" disabled={deleting.busy || deleteRepoBusy} onClick={() => void confirmDelete()}>{deleting.busy ? "Deleting…" : "Confirm delete"}</button>
             </div>
           </div>
         </div>
       ) : null}
       {scaffoldOpen && openId ? <EddScaffoldModal userId={userId} boardId={openId} onClose={() => setScaffoldOpen(false)} /> : null}
-      {saveOpen && board ? <EddSaveModal board={board} library={library} onClose={() => setSaveOpen(false)} /> : null}
+      {saveOpen && board ? (
+        <EddSaveModal
+          board={board} library={library} repoBusy={repoWrites.busy}
+          onSave={() => { if (!repoWrites.isBusy()) void library.submit(board); }}
+          onClose={() => setSaveOpen(false)}
+        />
+      ) : null}
       {briefStage && openId ? <EddBriefModal userId={userId} boardId={openId} stage={briefStage} onChangeStage={setBriefStage} onClose={() => setBriefStage(null)} /> : null}
     </div>
   );

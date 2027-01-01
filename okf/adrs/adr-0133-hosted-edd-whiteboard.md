@@ -11,6 +11,11 @@ sources:
   - "services/api/src/ge_api/services/refinement_service.py"
   - "services/api/src/ge_api/services/refinement_claim.py"
   - "web/src/app/(app)/tasks/edd/edd-library.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-agent-loop-view.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-repos-panel.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-types.ts"
+  - "web/src/app/(app)/tasks/edd/edd-workspace.tsx"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/architectures/live-events.md"
@@ -20,6 +25,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2104"
   - "https://linear.app/standard-environments/issue/STA-2109"
   - "https://linear.app/standard-environments/issue/STA-2089"
+  - "https://linear.app/standard-environments/issue/STA-2113"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -73,6 +79,17 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    DELETE `repos/{repo_id}` takes the board's repository ID. It starts with an
    ASCII letter or digit and may also contain dots, hyphens and underscores.
    Invalid characters give 404. The service checks length.
+   In Hub, the Repositories panel lists attachments and discovery counts for readers and writers.
+   It displays the stored GitHub branch and folder when available. Writers scan a connected
+   repository at its default or a named branch and confirm removal by attachment. Path, seed and
+   iteration drafts and in-progress board changes block repository writes. An open Delete board
+   confirmation blocks repository writes for its target. A repository write also blocks Confirm
+   delete for that board until it finishes, even if the viewer has switched boards. A repository
+   write suspends the selected board's edit controls and library submission until it answers.
+   Success publishes the returned board and refreshes the detail and list. On a 404 or 409 the write
+   keeps the board locked until both reads settle, even if the viewer switches boards. Refusals appear
+   in the panel while the board remains open.
+   Restoring the iteration form's saved values clears its draft guard.
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
    refinement write. They return 429 if the owner or process is busy and 503

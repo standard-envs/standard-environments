@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 import { Failure } from "@/components/workflow-refinement";
 import type { EddBoard, EddBoardUpdateInput } from "@/data/edd-client";
 
-import { asRecord, eddErrorMessage } from "./edd-types";
+import { asRecord, DEFAULT_PATH_RESULT, eddErrorMessage } from "./edd-types";
 
 /** Edits by record id, holding only changed fields. `null` deletes; a patch with its own `id` adds a record. */
 export type EddEdits = Record<string, Record<string, unknown> | null>;
@@ -25,6 +25,7 @@ type EddPart = "nodes" | "paths" | "log";
 /** One board's unsaved work, with a save status for each part. */
 export interface EddDraft {
   nodes: EddEdits; paths: EddEdits; log: EddLogDraft; status: Record<EddPart, EddSaveStatus>;
+  savedLog?: EddLogDraft;
 }
 
 const EMPTY_DRAFT: EddDraft = {
@@ -35,6 +36,17 @@ const EMPTY_DRAFT: EddDraft = {
   },
   status: { nodes: {}, paths: {}, log: {} },
 };
+
+/** Compare the iteration form's displayed values to its last saved or initial values. */
+export function logDraftIsDirty(draft: EddDraft): boolean {
+  const saved = draft.savedLog ?? EMPTY_DRAFT.log;
+  if (draft.log === saved) return false;
+  const { path_results: outcomes, ...values } = draft.log;
+  const { path_results: savedOutcomes, ...savedValues } = saved;
+  const paths = new Set([...Object.keys(outcomes), ...Object.keys(savedOutcomes)]);
+  return Object.entries(values).some(([field, value]) => value !== savedValues[field as keyof typeof savedValues])
+    || Array.from(paths).some((id) => (outcomes[id] ?? DEFAULT_PATH_RESULT) !== (savedOutcomes[id] ?? DEFAULT_PATH_RESULT));
+}
 
 /** Lay *edits* over the raw records, leaving every record without an edit exactly as it arrived. */
 function applyEdits(raw: unknown, edits: EddEdits): unknown[] {
@@ -93,8 +105,11 @@ export function useEddDrafts() {
     },
 
     /** Drop one part's edits. */
-    discard(boardId: string, part: "nodes" | "paths") {
-      change(boardId, (draft) => ({ [part]: {}, status: { ...draft.status, [part]: {} } }));
+    discard(boardId: string, part: EddPart) {
+      change(boardId, (draft) => ({
+        [part]: part === "log" ? (draft.savedLog ?? EMPTY_DRAFT.log) : {},
+        status: { ...draft.status, [part]: {} },
+      }));
     },
 
     /** Forget a deleted board's draft. */
@@ -108,10 +123,12 @@ export function useEddDrafts() {
       try {
         await send();
         // Clearing the whole part drops nothing newer: every control that edits it is disabled while it is busy.
-        change(boardId, (draft) => ({
-          [part]: part === "log" ? { ...draft.log, summary: "", what_broke: "", fix_plan: "", path_results: {} } : {},
-          status: { ...draft.status, [part]: { saved: true } },
-        }));
+        change(boardId, (draft) => {
+          const status = { ...draft.status, [part]: { saved: true } };
+          if (part !== "log") return { [part]: {}, status };
+          const log = { ...draft.log, summary: "", what_broke: "", fix_plan: "", path_results: {} };
+          return { log, savedLog: log, status };
+        });
       } catch (error) {
         change(boardId, (draft) => ({ status: { ...draft.status, [part]: { error: eddErrorMessage(error, refusal) } } }));
       }
