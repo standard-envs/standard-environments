@@ -9,6 +9,8 @@ import shutil
 import tempfile
 from contextlib import suppress
 from pathlib import Path, PurePosixPath
+from typing import NoReturn
+from urllib.parse import quote
 
 import httpx
 import typer
@@ -80,23 +82,35 @@ def _manifest(
     return manifest
 
 
+def _table(manifest: dict, key: str) -> dict:
+    """One manifest file table, refused unless it is an object."""
+    value = manifest.get(key) or {}
+    if not isinstance(value, dict):
+        raise _push.PushRefused(f"eval artifact manifest {key} is unreadable")
+    return value
+
+
 def _declared(manifest: dict, section: str) -> dict[str, dict]:
     """The manifest's declared files, both tables for a state pack."""
-    files = manifest.get("files") or {}
+    files = _table(manifest, "files")
     if section == "state-packs":
-        files = {**files, **(manifest.get("scenario_files") or {})}
-    if not isinstance(files, dict):
-        raise _push.PushRefused("eval artifact manifest lists no files")
+        files = {**files, **_table(manifest, "scenario_files")}
     return files
 
 
 def _check_member(rel: str, record: dict, written: Path) -> None:
     """Confirm one extracted file's length, hash and declared mode."""
+    if not isinstance(record, dict):
+        raise _push.PushRefused(f"eval artifact manifest entry {rel} is unreadable")
+    digest = hashlib.sha256()
     try:
-        digest = hashlib.sha256(written.read_bytes()).hexdigest()
+        with written.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(_CHUNK), b""):
+                digest.update(chunk)
     except OSError as exc:
         raise _push.PushRefused(f"cannot read extracted file {rel}: {exc}") from exc
-    if digest != record.get("sha256") or written.stat().st_size != record.get("bytes"):
+    size = written.stat().st_size
+    if digest.hexdigest() != record.get("sha256") or size != record.get("bytes"):
         raise _push.PushRefused(f"hash mismatch for {rel}")
     expected = 0o755 if record.get("executable") else 0o644
     if (written.stat().st_mode & 0o777) != expected:
@@ -112,6 +126,8 @@ def _top_matches(content: Path, top: str, manifest: dict, artifact: str) -> None
         parsed = json.loads(top_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise _push.PushRefused(f"archive {top} is unreadable") from exc
+    if not isinstance(parsed, dict):
+        raise _push.PushRefused(f"archive {top} is unreadable")
     if parsed.get("id") != artifact or parsed.get("revision") != manifest["revision"]:
         raise _push.PushRefused(f"archive {top} does not match the manifest")
 
@@ -156,7 +172,7 @@ def _stream(
 ) -> None:
     """Stream the revision's archive into *target*, removing it on any error."""
     path = f"/refinement/eval-artifacts/{section}/{artifact}/archive"
-    url = f"{login.url}{path}?revision={revision}"
+    url = f"{login.url}{path}?revision={quote(str(revision), safe='')}"
     try:
         with client.stream(
             "GET", url, headers={**login.headers, "Accept-Encoding": "identity"}
@@ -231,7 +247,7 @@ def pull_eval(
                     parent.rmdir()
 
 
-def _fail(exc: Exception) -> None:
+def _fail(exc: Exception) -> NoReturn:
     """Print *exc* and exit 2."""
     typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
     raise typer.Exit(code=2)

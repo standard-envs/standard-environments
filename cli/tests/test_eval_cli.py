@@ -276,6 +276,23 @@ def test_revision_mismatch(signed: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert not (signed / "edd-art-1").exists()
 
 
+def test_malformed_manifest_refuses(
+    signed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A manifest whose tables are not objects exits 2, with nothing published."""
+    manifest, archive = _artifact("state-packs", {"scenario/run.sh": b"#!/bin/sh\n"})
+    manifest["files"] = ["not", "a", "map"]
+    base = "/refinement/eval-artifacts/state-packs/art-1"
+    _serve(
+        monkeypatch,
+        {base: (200, json.dumps(manifest).encode()), f"{base}/archive": (200, archive)},
+    )
+    result = CliRunner().invoke(app, ["eval", "pull", "state-packs", "art-1"])
+    assert result.exit_code == 2
+    assert "error:" in result.output
+    assert not (signed / "state-packs-art-1").exists()
+
+
 def test_bad_section_and_id(signed: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A section or id that cannot go in a URL is refused before any request."""
     result = CliRunner().invoke(app, ["eval", "pull", "nope", "art-1"])
