@@ -125,6 +125,7 @@ testpaths = [
     "packages/ge-core/tests",
     "packages/ge-criteria/tests",
     "packages/ge-okf/tests",
+    "packages/resumable-evals/tests",
     "services/api/tests",
     "services/gateway-runtime/tests",
     "services/orchestrator/tests",

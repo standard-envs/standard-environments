@@ -4,10 +4,11 @@
 
 ```sh
 uv run pytest packages/resumable-evals
+uv run pytest packages/resumable-evals -m docker
 uv run ruff check packages/resumable-evals
 ```
 
-The Docker tests (`tests/test_docker.py`) build two small images and skip when Docker isn't available. On a Linux host, set `RESUMABLE_EVALS_TEST_PROXY_BIND` to the Docker bridge gateway so containers can reach the proxies:
+The Docker tests (`tests/test_docker.py`) carry the repository's `docker` marker, so a plain run deselects them; `-m docker` (or `make test-docker`) runs them. They build two small images and skip when Docker isn't available. On a Linux host, set `RESUMABLE_EVALS_TEST_PROXY_BIND` to the Docker bridge gateway so containers can reach the proxies:
 
 ```sh
 export RESUMABLE_EVALS_TEST_PROXY_BIND=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')

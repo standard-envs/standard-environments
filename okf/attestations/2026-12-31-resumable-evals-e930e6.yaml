@@ -89,3 +89,51 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: provision.sh's restore_signer reads its rollback record with a while-read loop instead of mapfile, same fields in the same order. Searched the note for mapfile, rollback and restore_signer: none appear; it names provision.sh only as a source. Did not re-read the note."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/runbooks/coverage-map.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:25.417937Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the Makefile's type-py adds packages/resumable-evals/src, pyproject testpaths adds packages/resumable-evals/tests, and ci_test_plan.py's tools row adds packages/resumable-evals; test_ci_gate.py passes (56). Searched both notes for type-py, mypy, testpaths, the tools shard and docker markers: they describe the recipes and shards generically and say an unmarked test gets a DOCKER_HOST with no daemon, which test_docker.py's new docker marker follows. Did not re-read the notes."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:25.417937Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the Makefile's type-py adds packages/resumable-evals/src, pyproject testpaths adds packages/resumable-evals/tests, and ci_test_plan.py's tools row adds packages/resumable-evals; test_ci_gate.py passes (56). Searched both notes for type-py, mypy, testpaths, the tools shard and docker markers: they describe the recipes and shards generically and say an unmarked test gets a DOCKER_HOST with no daemon, which test_docker.py's new docker marker follows. Did not re-read the notes."

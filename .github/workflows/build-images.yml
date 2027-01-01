@@ -183,7 +183,7 @@ jobs:
           done
           # Zero is a display replica (users read over REST meanwhile): its failure only warns.
           if ! uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse \
-            --build-record "$verified" --json "${hosted_args[@]}" | tee /dev/stderr | tail -n 1 > "$rows/zero.json"; then
+            --build-record "$verified" --json ${hosted_args[@]+"${hosted_args[@]}"} | tee /dev/stderr | tail -n 1 > "$rows/zero.json"; then
             rm -f "$rows/zero.json"
             echo "::warning title=Zero image not built::the next built commit retries"
           fi

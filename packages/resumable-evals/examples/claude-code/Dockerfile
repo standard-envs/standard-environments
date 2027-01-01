@@ -6,14 +6,14 @@
 # libfaketime >= 0.9.11 for FAKETIME_DISABLE_SHM: Claude Code's executable
 # re-execs itself under the same PID, and 0.9.10 (Debian bookworm/trixie)
 # then fails creating its per-PID semaphore and exits.
-FROM node:22-bookworm-slim AS libfaketime
+FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS libfaketime
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential git ca-certificates
 RUN git clone --depth 1 --branch v0.9.14 https://github.com/wolfcw/libfaketime /src \
  && make -C /src/src libfaketime.so.1
 COPY --from=randpin randpin.c /randpin/
 RUN gcc -O2 -Wall -shared -fPIC -o /randpin/librandpin.so /randpin/randpin.c -ldl -lpthread
 
-FROM node:22-bookworm-slim
+FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
 RUN apt-get update && apt-get install -y --no-install-recommends python-is-python3 ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=libfaketime /src/src/libfaketime.so.1 /usr/local/lib/libfaketime.so.1

@@ -42,4 +42,7 @@ include = ["src", "tests", "examples", "docs", "LICENSE", "NOTICE", "README.md",
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# `-m docker` replaces this (the last -m wins), as the root config's does.
+addopts = "-m 'not docker'"
+markers = ["docker: builds and runs real containers; run with -m docker"]
 
