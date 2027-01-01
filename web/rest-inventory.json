@@ -582,6 +582,7 @@
     {"file":"src/data/edd-client.ts","text":"`/refinement/edd/boards/${encodeURIComponent(assertEddBoardId(boardId))}${tail}`"},
     {"file":"src/data/eval-planner-client.ts","text":"`/refinement/eval-planner/catalog/search${query ? `?${query}` : \"\"}`"},
     {"file":"src/data/eval-planner-client.ts","text":"`/refinement/eval-planner/plans/${encodeURIComponent(assertEvalPlanId(planId))}${tail}`"},
+    {"file":"src/data/eval-planner-client.ts","text":"`/refinement/eval-planner/traces?${query}`"},
     {"file":"src/data/harness-client.ts","text":"`${API_BASE_URL}/harnesses${path}`"},
     {"file":"src/data/harness-client.ts","text":"`${API_BASE_URL}/harnesses/versions/${encodeURIComponent(version)}/${action}${path ? `?${new URLSearchParams({ path })}` : \"\"}`"},
     {"file":"src/data/leaderboard-model-groups.ts","text":"\"/settings\""},
