@@ -36,18 +36,24 @@ export function eddUrl(search: string, boardId: string | null, view: EddView): s
 
 /** Live-invalidated keys for board lists and stored board details only. */
 export const eddKeys = {
+  /** Everything a live event re-reads. */
   all: (userId: string) => ["edd", userId] as const,
+  /** The list of boards. */
   boards: (userId: string) => ["edd", userId, "boards"] as const,
+  /** One stored board. */
   board: (userId: string, boardId: string) => ["edd", userId, "board", boardId] as const,
 };
 
 /** Separate static template cache key outside the live-invalidated boards prefix. */
-export const eddTemplateKeys = { all: (userId: string) => ["edd-templates", userId] as const };
+export const eddTemplateKeys = { all: /** The service's templates. */ (userId: string) => ["edd-templates", userId] as const };
 
 /** Separate preview keys outside `eddKeys.all` so live board events never wipe previews. */
 export const eddPreviewKeys = {
+  /** One stage's brief. */
   brief: (userId: string, boardId: string, stage: EddBriefStage) => ["edd-preview", userId, "brief", boardId, stage] as const,
+  /** The validation at one port base. */
   validate: (userId: string, boardId: string, port: number | null) => ["edd-preview", userId, "validate", boardId, port] as const,
+  /** The scaffold preview at one port base. */
   scaffold: (userId: string, boardId: string, port: number | null) => ["edd-preview", userId, "scaffold", boardId, port] as const,
 };
 

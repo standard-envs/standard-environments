@@ -575,6 +575,23 @@ describe("EddWorkspace", () => {
     expect(eddClient.fetchEddBoard).toHaveBeenLastCalledWith("alerts-eval", expect.anything());
   });
 
+  it("logs no outcome for a path that was deleted after it was picked, which the service refuses", async () => {
+    const user = userEvent.setup();
+    const logSpy = vi.spyOn(eddClient, "logEddIteration").mockResolvedValue(sampleBoard());
+    const [first] = sampleBoard().paths as object[];
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ paths: [first, { ...first, id: "path-2", name: "Refund" }] }));
+
+    const { client } = renderWorkspace({ view: "agent" });
+    await user.selectOptions(await screen.findByLabelText("Outcome for Primary checkout"), "fail");
+    await user.selectOptions(screen.getByLabelText("Outcome for Refund"), "pass");
+    await user.type(screen.getByLabelText("Summary"), "Third pass");
+    act(() => { client.setQueryData(eddKeys.board(USER_ID, "payments-eval"), sampleBoard()); });
+    await waitFor(() => expect(screen.queryByLabelText("Outcome for Refund")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Log iteration" }));
+
+    await waitFor(() => expect(logSpy).toHaveBeenCalledWith("payments-eval", expect.objectContaining({ path_results: { "path-1": "fail" } })));
+  });
+
   it("never shows one port base's preview under another", async () => {
     const user = userEvent.setup();
     vi.spyOn(eddClient, "validateEddBoard").mockResolvedValue({ ok: true, verdict: "ready", checks: [] });

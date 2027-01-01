@@ -25,7 +25,7 @@ import { EddPathsView } from "./edd-paths-view";
 import { EddScaffoldModal } from "./edd-scaffold-modal";
 import { EddSeedView } from "./edd-seed-view";
 import {
-  boardEdges, boardNodes, BRIEF_STAGES, copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL,
+  boardEdges, boardNodes, boardPaths, BRIEF_STAGES, copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL,
   EDD_VIEWS, eddErrorMessage, eddKeys, eddPreviewKeys, eddTemplateKeys, eddUrl,
   type EddView, eddViewFrom, humanToken, isEddNotFound,
 } from "./edd-types";
@@ -92,13 +92,14 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
     );
   }
 
-  /** Append the Log Iteration form's entry to the board. */
-  function logIteration(boardId: string) {
-    const { phase, path_results, ...text } = drafts.draftOf(boardId).log;
-    void drafts.save(boardId, "log", async () => storeBoard(await logEddIteration(boardId, {
+  /** Append the Log Iteration form's entry, without outcomes for paths since deleted, which the service refuses. */
+  function logIteration(stored: EddBoard) {
+    const { phase, path_results, ...text } = drafts.draftOf(stored.id).log;
+    const outcomes = boardPaths(stored).filter((path) => path_results[path.id]).map((path) => [path.id, path_results[path.id]!]);
+    void drafts.save(stored.id, "log", async () => storeBoard(await logEddIteration(stored.id, {
       phase, model_used: text.model_used.trim(), summary: text.summary.trim(),
       what_broke: text.what_broke.trim(), fix_plan: text.fix_plan.trim(),
-      path_results: Object.keys(path_results).length > 0 ? path_results : null,
+      path_results: outcomes.length > 0 ? Object.fromEntries(outcomes) : null,
       linked_eval_id: text.linked_eval_id.trim() || null, linked_session_id: text.linked_session_id.trim() || null,
       linked_state_pack_id: text.linked_state_pack_id.trim() || null,
     })), "Could not log iteration.");
@@ -205,7 +206,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           ) : view === "agent" ? (
             <EddAgentLoopView
               board={board} canWrite={canWrite} draft={draft.log} status={draft.status.log}
-              onEdit={(patch) => drafts.editLog(board.id, patch)} onSubmit={() => logIteration(board.id)} onOpenBrief={setBriefStage}
+              onEdit={(patch) => drafts.editLog(board.id, patch)} onSubmit={() => logIteration(board)} onOpenBrief={setBriefStage}
             />
           ) : <EddBoardSummary board={board} />}
         </div>
