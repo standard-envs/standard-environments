@@ -269,11 +269,21 @@ export function ScopeTray({ scope }: { scope: EvalPlannerScope }) {
         onUndo={() => undo({ type: "set", fields: { session: removed ? undefined : null } })} />,
     );
   }
-  for (const node of saved.nodes) {
+  for (const [label, edited, fields] of [
+    ["Goal", edits.goal, { goal: undefined }],
+    ["Situation", edits.preset, { preset: undefined }],
+    ["Custom tracks", edits.capabilities, { capabilities: undefined }],
+    ["Separate migration database", edits.separateDb, { separateDb: undefined }],
+    ["Reset pinned components", edits.resetLocks, { resetLocks: undefined }],
+  ] as const) {
+    if (edited !== undefined) items.push(<Staged key={label} kind="Changed" label={label} undo="Undo" onUndo={() => undo({ type: "set", fields })} />);
+  }
+  const nodes = [...edits.apps.map((app) => ({ id: app.nodeId, label: app.label })), ...saved.nodes];
+  for (const node of nodes) {
     const choice = edits.choices.get(node.id);
     if (choice) {
       items.push(
-        <Staged key={node.id} kind={CHOICE_LABELS.get(choice) ?? choice} label={node.label} undo="Undo"
+        <Staged key={`choice-${node.id}`} kind={CHOICE_LABELS.get(choice) ?? choice} label={node.label} undo="Undo"
           onUndo={() => undo({ type: "choose", nodeId: node.id })} />,
       );
     }

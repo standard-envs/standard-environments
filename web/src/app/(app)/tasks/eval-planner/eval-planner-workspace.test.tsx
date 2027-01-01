@@ -1101,3 +1101,35 @@ it("keeps a refused recompute on screen after the newer version is read", async 
   press("Reload latest");
   await waitFor(() => expect(screen.queryByText("This draft has a newer version. Reload it to review your changes.")).toBeNull());
 });
+
+it("lists and undoes a choice made for an app that is not saved yet", async () => {
+  openScoped("catalog");
+  fireEvent.click(await screen.findByRole("button", { name: "Add to plan Slack" }));
+  press("Plan");
+  fireEvent.change(await screen.findByLabelText("Scope for Slack"), { target: { value: "simplified" } });
+  expect(within(tray()).getByText("2 unapplied")).toBeVisible();
+  expect(within(tray()).getByText("Simplified")).toBeVisible();
+  press("Undo Slack");
+  expect(within(tray()).getByText("1 unapplied")).toBeVisible();
+  expect(screen.getByLabelText("Scope for Slack")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Remove Slack" })).toBeVisible();
+});
+
+it("lists every counted change in the tray outside Plan and takes each one back", async () => {
+  openScoped("plan");
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  await screen.findByRole("option", { name: "Custom tracks" });
+  fireEvent.change(screen.getByLabelText("Situation"), { target: { value: "custom" } });
+  fireEvent.click(screen.getByLabelText("Separate migration database"));
+  fireEvent.click(screen.getByLabelText("Reset pinned components"));
+  press("App Library");
+  for (const [index, name] of ["Goal", "Custom tracks", "Separate migration database", "Reset pinned components"].entries()) {
+    expect(within(tray()).getByText(`${4 - index} unapplied`)).toBeVisible();
+    press(`Undo ${name}`);
+  }
+  expect(within(tray()).queryByText(/unapplied/)).toBeNull();
+  press("Plan");
+  fireEvent.change(await screen.findByLabelText("Situation"), { target: { value: "rex_delivery" } });
+  press("Undo Situation");
+  expect(screen.getByLabelText("Situation")).toHaveValue("");
+});
