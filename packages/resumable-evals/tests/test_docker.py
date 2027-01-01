@@ -44,6 +44,7 @@ def docker_daemon():
     if not docker_ok():
         pytest.skip("Docker not available")
 
+
 # Where the proxies listen. 127.0.0.1 works on macOS (Docker Desktop, colima);
 # on a Linux host, set this to the bridge gateway (e.g. 172.17.0.1).
 PROXY_BIND = os.environ.get("RESUMABLE_EVALS_TEST_PROXY_BIND", "127.0.0.1")
