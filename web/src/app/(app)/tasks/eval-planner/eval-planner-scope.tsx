@@ -46,6 +46,8 @@ export function useEvalPlannerScope({ detail, writes, refetch }: {
   const saved = savedScope(plan);
   const stored = drafts.get(plan.id);
   const edits = stored?.edits ?? noEdits(version);
+  // A waiting retry sends its own request again, so checks on a new one do not apply to it.
+  const replay = stored?.failure?.replay;
   const action = writes.pending.get(plan.id);
 
   /** Announce what the last change did to this draft. */
@@ -101,11 +103,10 @@ export function useEvalPlannerScope({ detail, writes, refetch }: {
   async function apply() {
     if (!writes.claim(plan.id, "scope")) return;
     say("");
-    const replay = stored?.failure?.replay;
     let current = edits;
     let base = edits.version;
     try {
-      const graph = edits.apps.length > 0 ? graphWith(plan, edits.apps) : undefined;
+      const graph = !replay && edits.apps.length > 0 ? graphWith(plan, edits.apps) : undefined;
       if (graph === null) return;
       const update = replay && "update" in replay ? replay.update : graph && { ...newPress(base), graph };
       if (update && !(replay && "scope" in replay)) {
@@ -137,10 +138,10 @@ export function useEvalPlannerScope({ detail, writes, refetch }: {
     }
   }
 
-  /** Carry the changes onto the latest version so the owner can review them there. */
+  /** Carry the changes onto the latest version; the read answers with whichever draft is open when it ends. */
   async function reload() {
     const latest = await refetch();
-    if (latest) change({ type: "rebase", plan: latest.plan, version: latest.version });
+    if (latest?.plan.id === plan.id) change({ type: "rebase", plan: latest.plan, version: latest.version });
   }
 
   /** The drag this page started, while the draft it was started on is still the one shown. */
@@ -155,8 +156,8 @@ export function useEvalPlannerScope({ detail, writes, refetch }: {
     busy: action !== undefined,
     applying: action === "scope",
     changes: countEdits(edits),
-    stale: action === undefined && edits.version !== version,
-    blocked: edits.apps.length > 0 && graphWith(plan, edits.apps) === null,
+    stale: action === undefined && !replay && edits.version !== version,
+    blocked: !replay && edits.apps.length > 0 && graphWith(plan, edits.apps) === null,
     failure: stored?.failure,
     add, apply, reload, discard,
     /** Change the scope by hand, which ends what the tray last announced. */

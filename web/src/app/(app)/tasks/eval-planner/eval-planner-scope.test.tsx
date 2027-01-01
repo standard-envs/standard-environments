@@ -61,6 +61,12 @@ it("drops saved apps and choices for missing components when rebased, and keeps 
   expect(next.scopeDue).toBeUndefined();
 });
 
+it("moves an app's choice to the component someone else saved it as", () => {
+  const edits: ScopeEdits = { ...noEdits(3), apps: [SLACK], choices: new Map([["manual-1", "simplified"]]) };
+  const next = scopeReducer(edits, { type: "rebase", plan: draft([node("other", { override: { match_name: "slack" } })]), version: 4 });
+  expect([...next.choices]).toEqual([["other", "simplified"]]);
+});
+
 it("owes a scope after a rebase finds the component this draft sent", () => {
   const edits = { ...noEdits(3), apps: [SLACK] };
   const plan = draft([node("manual-1", { override: { match_name: "slack" } })]);

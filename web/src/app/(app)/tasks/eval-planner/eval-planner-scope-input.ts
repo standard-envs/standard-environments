@@ -135,12 +135,13 @@ export function scopeReducer(edits: ScopeEdits, action: ScopeAction): ScopeEdits
     case "rebase": {
       const { nodes } = savedScope(action.plan);
       const ids = new Set(nodes.map((node) => node.id));
-      const appIds = new Set(nodes.map((node) => node.appId));
-      const apps = edits.apps.filter((app) => !ids.has(app.nodeId) && !appIds.has(app.catalogId));
+      const savedAs = new Map(nodes.map((node) => [node.appId, node.id]));
+      const apps = edits.apps.filter((app) => !ids.has(app.nodeId) && !savedAs.has(app.catalogId));
+      const moved = new Map(edits.apps.filter((app) => !ids.has(app.nodeId)).map((app) => [app.nodeId, savedAs.get(app.catalogId)]));
       const kept = new Set([...ids, ...apps.map((app) => app.nodeId)]);
       return {
         ...edits, version: action.version, apps,
-        choices: new Map([...edits.choices].filter(([id]) => kept.has(id))),
+        choices: new Map([...edits.choices].map(([id, choice]) => [moved.get(id) ?? id, choice] as const).filter(([id]) => kept.has(id))),
         scopeDue: edits.scopeDue || edits.apps.some((app) => ids.has(app.nodeId)) || undefined,
       };
     }

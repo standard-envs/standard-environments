@@ -1133,3 +1133,42 @@ it("lists every counted change in the tray outside Plan and takes each one back"
   press("Undo Situation");
   expect(screen.getByLabelText("Situation")).toHaveValue("");
 });
+
+it("keeps a draft's edits when another draft is opened while Reload latest is reading", async () => {
+  const { routes } = openScoped();
+  fireEvent.change(await screen.findByLabelText("Draft"), { target: { value: "bank" } });
+  await screen.findByRole("heading", { name: "Refunds" });
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "shop" } });
+  fireEvent.change(await screen.findByLabelText("Scope for pypi"), { target: { value: "simplified" } });
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(4)));
+  refresh();
+  await screen.findByRole("button", { name: "Reload latest" });
+  routes.set("GET " + PLANS + "/shop", () => new Promise(() => undefined));
+  press("Reload latest");
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "bank" } });
+  expect(await screen.findByRole("heading", { name: "Refunds" })).toBeVisible();
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(4)));
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "shop" } });
+  expect(await screen.findByRole("button", { name: "Undo pypi" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Reload latest" })).toBeVisible();
+});
+
+it("offers Retry alone after a lost reply, even when the draft it reads back has moved or cannot take apps", async () => {
+  const { writes, routes } = openScoped("catalog", { ["POST " + UPDATE]: () => {
+    const moved = scoped(4);
+    routes.set("GET " + PLANS + "/shop", () => Response.json({ ...moved, plan: { ...moved.plan, graph: {
+      ...moved.plan.graph, edges: [{ id: "x", source: "api", target: "gone" }],
+    } } }));
+    return new Response("?", { status: 503 });
+  } });
+  fireEvent.click(await screen.findByRole("button", { name: "Add to plan Slack" }));
+  press("Apply scope");
+  await screen.findByRole("button", { name: "Retry" });
+  press("Plan");
+  expect(await screen.findByText("Version 4")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Reload latest" })).toBeNull();
+  expect(within(tray()).queryByText(/no usable ID/)).toBeNull();
+  press("Retry");
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toEqual(writes[0]);
+});
