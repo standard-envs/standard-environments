@@ -34,7 +34,7 @@ The scanner validates and filters the tar stream before returning file text to t
 caller. Scoped scans retain the path prefix required by the GitHub Actions detector.
 Files with detected credentials are left out so returned text comes from the
 pinned commit. The scanner runs without a checkout and leaves no files on disk.
-EDD supplies the configured API key prefix for checks on paths and file contents.
+EDD and Eval Planner supply the configured API key prefix for checks on paths and file contents.
 Standalone callers that omit the prefix use the platform default.
 The scanner uses the shared archive expansion and tree-entry limits. If either limit
 is exceeded, the scan fails. Each successful scan returns `truncated: false`.

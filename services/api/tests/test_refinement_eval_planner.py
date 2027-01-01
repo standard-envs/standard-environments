@@ -1,5 +1,6 @@
 """Owner-only hosted Eval Planner proxy contract."""
 
+import json
 from typing import Any
 
 import httpx
@@ -10,6 +11,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI
 from jsonschema import validate
 from pydantic import SecretStr
+from test_repo_tree_scan import _ARCHIVE, _OWNER, _SHA, _SOURCE_ID, _archive
+from test_repo_tree_scan import github as github  # noqa: F401 -- fixture
+from test_repo_tree_scan import session as session  # noqa: F401 -- fixture
 
 from ge_api import deps
 from ge_api.main import create_app
@@ -811,3 +815,179 @@ def test_openapi_describes_planner_conflicts() -> None:
             "different_form",
         ]
         assert structured["properties"]["version"]["type"] == "integer"
+
+
+PLANS = "/refinement/eval-planner/plans"
+RESCAN = f"{PLANS}/p/rescan"
+ROOT = {"repo_source_id": str(_SOURCE_ID)}
+APP = {**ROOT, "folder": "app", "ref": "topic/ui", "role": "backend"}
+CREATE = {"request_id": REQUEST_ID, "name": "Draft", "sources": [ROOT, APP]}
+REFRESH = {"request_id": REQUEST_ID, "expected_version": 4, "sources": [APP]}
+
+
+@pytest.fixture
+async def connected_planner(planner, github, session):
+    """Use the archive scanner's owner row and GitHub transport."""
+    from unittest.mock import AsyncMock
+
+    session.scalar = AsyncMock(wraps=session.scalar)
+    planner.session = session
+    planner.app.dependency_overrides[deps.get_current_user] = lambda: _OWNER
+    planner.app.state.github_app = github.app
+    planner.app.state.services.settings.identity.api_key_prefix = "acme-sk-"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        yield client
+
+
+@pytest.mark.parametrize("path", [PLANS, RESCAN])
+async def test_scan_forwards_pinned_trees(
+    planner, connected_planner, github, path
+) -> None:
+    """A root and a branch folder share a commit but keep their separate identities."""
+    synthetic = "acme-sk-0123456789ab." + "x" * 32
+    github.routes[_ARCHIVE] = (
+        200,
+        _archive(
+            {
+                "app/main.py": b"pass",
+                "app/.env": b"SECRET=private",
+                "app/config.py": f"key = '{synthetic}'".encode(),
+                f"app/{synthetic}.py": b"pass",
+            }
+        ),
+    )
+    metadata: dict[str, str | int] = (
+        {
+            "name": "Draft",
+            "plan_id": "p",
+            "description": "demo",
+            "base_gym": "shop",
+            "goal": "test",
+            "preset": "smart_default",
+        }
+        if path == PLANS
+        else {"expected_version": 4}
+    )
+    body = {"request_id": REQUEST_ID, "auto_convert": False, **metadata}
+    result = await connected_planner.post(path, json={**body, "sources": [ROOT, APP]})
+    assert result.status_code == 200
+    (call,) = planner.calls
+    assert call.url.path == path.replace("/refinement", "/v1")
+    shared = {
+        "repo_name": "owner/repo",
+        "source_id": str(_SOURCE_ID),
+        "commit_sha": _SHA,
+        "symlinks": [],
+    }
+    assert json.loads(call.content) == {
+        **body,
+        "sources": [
+            {
+                **shared,
+                "logical_path": f"{_SOURCE_ID}/default",
+                "folder": None,
+                "files": {"app/main.py": "pass"},
+            },
+            {
+                **shared,
+                "logical_path": f"{_SOURCE_ID}/branch/topic%2Fui",
+                "folder": "app",
+                "role": "backend",
+                "files": {"main.py": "pass"},
+            },
+        ],
+    }
+    (claim,) = planner.claims
+    assert (claim["sub"], claim["owner"], claim["may_act"], claim["workflows"]) == (
+        "alice",
+        "alice",
+        True,
+        [],
+    )
+    assert (github.archives, github.revoked, planner.notices) == (
+        1,
+        1,
+        ["alice"],
+    )
+
+
+@pytest.mark.parametrize("path,body", [(PLANS, CREATE), (RESCAN, REFRESH)])
+@pytest.mark.parametrize(
+    "sources",
+    [
+        [],
+        [ROOT, {**ROOT, "ref": "main", "folder": ""}],
+        [APP, {**APP, "ref": "other", "role": "other"}],
+        [{**ROOT, "files": {"main.py": "injected"}}],
+        [{**ROOT, "folder": str(i)} for i in range(101)],
+        [{**ROOT, "folder": str(i), "ref": str(i)} for i in range(21)],
+    ],
+    ids=["empty", "root", "same-folder", "file-map", "folders", "refs"],
+)
+async def test_bad_scan_never_opens_source(
+    planner, connected_planner, path, body, sources
+) -> None:
+    """Refuse duplicate, forged and over-budget selections before lookup."""
+    result = await connected_planner.post(path, json={**body, "sources": sources})
+    assert result.status_code == 422
+    planner.session.scalar.assert_not_awaited()
+    assert not planner.calls
+
+
+@pytest.mark.parametrize("path,body", [(PLANS, CREATE), (RESCAN, REFRESH)])
+async def test_only_owner_session_can_scan(
+    planner, connected_planner, github, path, body
+) -> None:
+    """An API key and a different user's browser cannot fetch a private archive."""
+    key = await connected_planner.post(
+        path, json=body, headers={"Authorization": "Bearer acme-sk-example"}
+    )
+    assert key.status_code == 403
+    planner.app.dependency_overrides[deps.get_current_user] = lambda: Principal(
+        user_id="other", role=Role.ADMIN
+    )
+    other = await connected_planner.post(path, json=body)
+    assert other.status_code == 404
+    assert not planner.calls and not github.revoked
+
+
+@pytest.mark.parametrize("code", [402, 409, 422])
+async def test_scan_refusals_hide_code(planner, connected_planner, code) -> None:
+    """Keep the stale version but do not quote private files in a refusal."""
+    planner.response = httpx.Response(
+        code,
+        json={
+            "error": "newer_version",
+            "version": 8,
+            "summary": "Private file contents.",
+        },
+    )
+    result = await connected_planner.post(RESCAN, json=REFRESH)
+    assert result.status_code == code
+    assert "Private file contents" not in result.text
+    if code == 409:
+        detail = result.json()["detail"]
+        assert (detail["error"], detail["version"]) == ("newer_version", 8)
+    assert not planner.notices
+
+
+async def test_blank_draft_needs_no_github(planner) -> None:
+    """Omitted or null sources use blank creation even without GitHub."""
+    body = {"request_id": REQUEST_ID, "name": "Draft"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        blank = await client.post(PLANS, json={**body, "sources": None})
+        scan = await client.post(PLANS, json=CREATE)
+    assert (blank.status_code, scan.status_code) == (200, 503)
+    (call,) = planner.calls
+    assert json.loads(call.content) == body
+
+
+@pytest.mark.parametrize("path", [PLANS, f"{PLANS}/{{plan_id}}/rescan"])
+def test_planner_scan_responses(planner, path) -> None:
+    """Document both scanner and draft failures."""
+    responses = planner.app.openapi()["paths"][path]["post"]["responses"]
+    assert {"402", "404", "409", "422", "429", "502", "503"} <= responses.keys()

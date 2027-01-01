@@ -8,6 +8,7 @@ status: stable
 sources:
   - "services/api/src/ge_api/routers/refinement.py"
   - "services/api/src/ge_api/routers/refinement_edd.py"
+  - "services/api/src/ge_api/routers/refinement_repo_scan.py"
   - "services/api/src/ge_api/services/refinement_service.py"
   - "services/api/src/ge_api/services/refinement_claim.py"
   - "web/src/app/(app)/tasks/edd/edd-library.tsx"
