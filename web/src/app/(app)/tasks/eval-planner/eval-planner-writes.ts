@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -73,12 +73,20 @@ export function receiptFor(plan: string, receipt: EvalPlanDetail): EvalPlanDetai
   return receipt;
 }
 
+/** No valid plan ID is empty. Blank and scanned drafts share this create lock. */
+export const CREATE = "";
+
 export type DraftWrites = ReturnType<typeof useDraftWrites>;
 
 /** Hold one write or reload per draft and put its receipt where the owner's reads look. */
 export function useDraftWrites(userId: string) {
   const client = useQueryClient();
   const keys = plannerKeys(userId);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const held = useRef(new Map<string, string>());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(new Map());
 
@@ -97,25 +105,27 @@ export function useDraftWrites(userId: string) {
   }
 
   /** Show a receipt unless the draft was removed, refused or already read at a newer version. */
-  function install(receipt: EvalPlanDetail) {
+  function install(receipt: EvalPlanDetail, creating = false) {
+    if (!active.current) return;
+    void client.invalidateQueries({ queryKey: keys.list });
     const key = keys.draft(receipt.plan.id);
     // Read before the cancel below, which leaves the query idle at once.
     const state = client.getQueryState(key);
     if (accessFailure(state?.error)) return;
     void client.cancelQueries({ queryKey: key, exact: true });
     client.setQueryData<EvalPlanDetail | null>(key, (current) =>
-      current && current.version <= receipt.version ? receipt : current,
+      (creating && current === undefined) || (current && current.version <= receipt.version) ? receipt : current,
     );
     // The read cancelled here may have been for a version newer than this receipt.
     if (state && state.fetchStatus !== "idle") void client.invalidateQueries({ queryKey: key, exact: true });
-    void client.invalidateQueries({ queryKey: keys.list });
   }
 
   /** Read the draft once after a failed write, which may have committed or lost access. */
   function refresh(plan: string) {
-    void client.invalidateQueries({ queryKey: keys.draft(plan), exact: true });
+    if (!active.current) return;
+    if (plan !== CREATE) void client.invalidateQueries({ queryKey: keys.draft(plan), exact: true });
     void client.invalidateQueries({ queryKey: keys.list });
   }
 
-  return { pending, claim, release, install, refresh };
+  return { pending, claim, release, install, refresh, active };
 }

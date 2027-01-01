@@ -63,6 +63,7 @@ function open(search = "", answers: Record<string, () => Response | Promise<Resp
     else reads.push(path);
     const answer = routes.get(`${method} ${path}`);
     if (answer) return answer();
+    if (path === "/api/ge/repo-sources") return Response.json([]);
     if (path === "/status") return Response.json({ configured: true });
     if (path === PLANS) return Response.json({ format: 1, plans: [SHOP, OTHER] });
     if (path === PLANS + "/shop") return Response.json(detail());
@@ -247,6 +248,16 @@ it("hides a refused selected draft in previews after a live refresh", async () =
   expect(await screen.findByText("Session denied.")).toBeVisible();
   expect(screen.queryByText("Preview contents")).toBeNull();
   expect(writes.filter(({ path }) => path.endsWith("/brief"))).toHaveLength(1);
+});
+
+it("offers repositories alongside blank creation without a draft", async () => {
+  open("", { "GET /eval-planner/plans": () => Response.json({ format: 1, plans: [] }) });
+  expect(await screen.findByText("No drafts yet.")).toBeVisible();
+  press("New draft");
+  expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();
+  const repos = within(screen.getByRole("region", { name: "Repositories" }));
+  expect(await repos.findByRole("link", { name: "Settings → Repositories" })).toHaveAttribute("href", "/settings?section=repositories");
+  expect(repos.getByRole("button", { name: "Create draft from repos" })).toBeDisabled();
 });
 
 it("opens the catalog without drafts and creates a named plan in place", async () => {

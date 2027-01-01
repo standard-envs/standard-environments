@@ -30,9 +30,10 @@ import { EvalPlannerConversion } from "./eval-planner-conversion";
 import { EvalPlannerPreviews } from "./eval-planner-previews";
 import { ScopeEditor, ScopeSource, ScopeTray, useEvalPlannerScope, WriteFailure } from "./eval-planner-scope";
 import { isApp } from "./eval-planner-scope-input";
+import { EvalPlannerRepos, useRepoForms } from "./eval-planner-repos";
 import { EvalPlannerSeeds } from "./eval-planner-seeds";
 import { EvalPlannerTraces, type TraceSession } from "./eval-planner-traces";
-import { failureMessage as message, newPress, outdated, plannerKeys, receiptFor, uncertain, useDraftWrites } from "./eval-planner-writes";
+import { CREATE, failureMessage as message, newPress, outdated, plannerKeys, receiptFor, uncertain, useDraftWrites } from "./eval-planner-writes";
 
 const views = [
   ["catalog", "App Library"], ["plan", "Plan"], ["traces", "Traces"],
@@ -141,7 +142,7 @@ function Workspace({ userId }: { userId: string }) {
   const convert = useMutation({
     mutationFn: async ({ plan, body }: { plan: string; body: ConvertEvalPlanInput }) => receiptFor(plan, await convertEvalPlan(plan, body)),
     retry: false,
-    onSuccess: writes.install,
+    onSuccess: (receipt) => writes.install(receipt),
     onError: (error, { plan, body }) => {
       setRecompute(plan, { error, body });
       writes.refresh(plan);
@@ -154,6 +155,10 @@ function Workspace({ userId }: { userId: string }) {
   const recomputed = detail && met !== undefined && detail.version <= met ? failed : undefined;
 
   const [creating, setCreating] = useState(false);
+  const newDraft = creating || (view === "plan" && id === null);
+  const repoForm = useRepoForms(newDraft ? CREATE : id ?? CREATE);
+  const [name, setName] = useState("");
+  const [denied, setDenied] = useState(false);
   const pendingCreates = useRef(new Map<string, CreateEvalPlanInput>());
   const [saves, setSaves] = useState(() => new Map<string, SaveState>());
 
@@ -223,8 +228,8 @@ function Workspace({ userId }: { userId: string }) {
   /** Open the newly created draft without waiting for the list notification. */
   function created(result: EvalPlanDetail, origin: string) {
     setCreating(false);
-    client.setQueryData(draftKey(result.plan.id), result);
-    void client.invalidateQueries({ queryKey: listKey });
+    setName("");
+    writes.install(result, true);
     if (window.location.search === origin) show(result.plan.id, "plan");
   }
 
@@ -250,6 +255,18 @@ function Workspace({ userId }: { userId: string }) {
     });
   }
 
+  /** Recheck the owner list or the selected draft before reviewing a changed request. */
+  async function reloadRepos() {
+    if (newDraft) return (await list.refetch()).isSuccess;
+    const latest = await draft.refetch();
+    return latest.isSuccess && latest.data;
+  }
+
+  if (denied) return <Failure text="Sign in to access your drafts and repositories." onRetry={async () => {
+    const [plans, plan] = await Promise.all([list.refetch(), selected && draft.refetch()]);
+    if (plans.isSuccess && (!plan || plan.isSuccess)) setDenied(false);
+  }} />;
+
   return (
     <>
       <div className="surface-card grid min-w-0 gap-3 p-4">
@@ -274,12 +291,20 @@ function Workspace({ userId }: { userId: string }) {
                 {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name || plan.id}</option>)}
               </select>
             )}
-            {!creating && <Button variant="secondary" onClick={() => setCreating(true)}>New draft</Button>}
+            {!newDraft && <Button variant="secondary" onClick={() => setCreating(true)}>New draft</Button>}
           </div>
         </div>
         {list.isError && <Failure text={message(list.error)} onRetry={() => void list.refetch()} />}
-        {creating && <NewDraft request={requestDraft} onCreate={created} onClose={() => setCreating(false)} />}
+        {newDraft && <NewDraft name={name} setName={setName} writes={writes} request={requestDraft} onCreate={created}
+          onClose={() => {
+            setCreating(false);
+            if (view === "plan" && id === null) show(null, "catalog");
+          }} />}
       </div>
+      {newDraft && !accessFailure(list.error) && (
+        <EvalPlannerRepos key={CREATE} userId={userId} name={name} form={repoForm} writes={writes}
+          onCreate={created} onReload={reloadRepos} onDenied={() => setDenied(true)} />
+      )}
       {scope && view !== "seeds" && view !== "previews" && <ScopeTray scope={scope} />}
       {!planView && id === null && listReady && <p className="text-sm text-muted">Choose a draft or create one to add to its scope.</p>}
       {view === "catalog" && (
@@ -331,6 +356,10 @@ function Workspace({ userId }: { userId: string }) {
             return true;
           }}
         />
+      )}
+      {view === "plan" && detail && !newDraft && (
+        <EvalPlannerRepos key={`repos:${detail.plan.id}`} userId={userId} name={detail.plan.name} detail={detail} form={repoForm}
+          writes={writes} onCreate={created} onReload={reloadRepos} onDenied={() => setDenied(true)} />
       )}
       {view === "plan" && scope && <ScopeEditor userId={userId} scope={scope} />}
     </>
@@ -384,18 +413,19 @@ function TraceSelection({ userId, workflowId, sessionAction }: {
 }
 
 /** Create a blank draft from the owner's name for it. */
-function NewDraft({ request, onCreate, onClose }: {
+function NewDraft({ name, setName, writes, request, onCreate, onClose }: {
+  name: string; setName: (value: string) => void; writes: ReturnType<typeof useDraftWrites>;
   request: (name: string) => Promise<EvalPlanDetail>;
   onCreate: (value: EvalPlanDetail, origin: string) => void;
   onClose: () => void;
 }) {
-  const [name, setName] = useState("");
-  const create = useMutation({ mutationFn: request, retry: false });
+  const busy = writes.pending.has(CREATE);
+  const create = useMutation({ mutationFn: request, retry: false, onSettled: () => writes.release(CREATE) });
 
   /** Submit the trimmed name the owner entered. */
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (create.isPending || !name.trim()) return;
+    if (!name.trim() || !writes.claim(CREATE, "blank")) return;
     const origin = window.location.search;
     create.mutate(name.trim(), {
       onSuccess: (result) => onCreate(result, origin),
@@ -405,9 +435,9 @@ function NewDraft({ request, onCreate, onClose }: {
   return (
     <form className="flex max-w-4xl flex-wrap items-center gap-2" onSubmit={submit}>
       <input aria-label="Draft name" className="input min-w-0 flex-1 text-sm" placeholder="Draft name"
-        value={name} disabled={create.isPending} onChange={(event) => setName(event.target.value)} />
-      <Button variant="primary" disabled={create.isPending || !name.trim()}>Create draft</Button>
-      <Button type="button" variant="ghost" disabled={create.isPending} onClick={onClose}>Cancel</Button>
+        value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />
+      <Button variant="primary" disabled={busy || !name.trim()}>Create draft</Button>
+      <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
       {create.isError && <Failure text={message(create.error)} />}
     </form>
   );
