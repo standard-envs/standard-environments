@@ -331,6 +331,11 @@ The CLI and Tasks guides cover sanitized State Pack uploads (STA-2092).
 The next paragraphs cover session-only plan and build saves, request IDs, pack selection and
 confirmation of the exact revision to delete (STA-2084).
 The EDD save paragraph covers the optional artifact ID, scaffold and port base (STA-2104).
+STA-2100 documents **Save to library** on the owner task page, **Open saved artifact**
+after success, and **Delete** or **Keep** for a matching manifest with a valid revision.
+It covers retry after an unconfirmed write, including closing and reopening the
+delete dialog while its manifest stays open. It explains **Reload manifest** on
+a changed revision and the list and counts refreshing as the deleted selection closes.
 The Make variation paragraph (`tasks-evals-variation-p`, STA-1897) covers source links,
 owner access, saved settings, fresh role choices and separate drafts.
 Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) is bound as target `tasks-refinements` in `docs_seed/tasks.json` and listed in `NEW_TASKS_KEYS` (STA-1947), and documents the visible list and per-card plan counts,

@@ -1,14 +1,17 @@
 "use client";
 
-import { skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useId, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EvalArtifactPackOverview } from "@/app/(app)/tasks/eval-artifact-pack-overview";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   ARTIFACT_SECTIONS,
+  deleteEvalArtifact,
+  type DeleteEvalArtifactRequest,
   type EvalArtifactCounts,
   type EvalArtifactFileEntry,
   type EvalArtifactFilters,
@@ -24,6 +27,8 @@ import {
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn, formatBytes, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
+
+import { artifactWriteFailure } from "./eval-artifact-write";
 
 const SECTION_LABELS: Readonly<Record<EvalArtifactSection, string>> = {
   "eval-plans": "Eval plans",
@@ -56,22 +61,28 @@ function artifactFiltersOf(section: EvalArtifactSection | undefined, q: string):
   };
 }
 
-/** Browse, filter, preview, and copy revision-pinned pulls for saved Eval library artifacts. */
+/** Browse, preview, pull or delete saved Eval library artifacts. */
 export function EvalArtifacts({
   userId,
   section,
   selected,
   onSectionChange,
   onSelect,
+  onDeleted,
 }: {
   userId: string;
   section: EvalArtifactSection | undefined;
   selected: SelectedArtifact | undefined;
   onSectionChange: (next: EvalArtifactSection | undefined) => void;
   onSelect: (next: SelectedArtifact | undefined) => void;
+  onDeleted: (artifact: SelectedArtifact) => void;
 }) {
   const [searchInput, setSearchInput] = useState("");
   const [q, setQ] = useState("");
+  const [deleteNotice, setDeleteNotice] = useState<{ section: EvalArtifactSection | undefined; q: string }>();
+  if (deleteNotice && (selected || deleteNotice.section !== section || deleteNotice.q !== q)) {
+    setDeleteNotice(undefined);
+  }
   const filters = artifactFiltersOf(section, q);
   const filtered = Object.keys(filters).length > 0;
   const list = useInfiniteQuery({
@@ -183,12 +194,17 @@ export function EvalArtifacts({
         </div>
         <SectionPills section={section} counts={counts} onChange={onSectionChange} />
       </div>
+      {deleteNotice ? <p role="status" className="text-xs text-ok">Artifact deleted.</p> : null}
       {selected ? (
         <ArtifactDetail
           key={`${selected.section}/${selected.id}`}
           userId={userId}
           selected={selected}
           onClose={() => onSelect(undefined)}
+          onDeleted={/** Report success at list level so it remains visible after closing the detail. */ () => {
+            setDeleteNotice({ section, q });
+            onDeleted(selected);
+          }}
         />
       ) : null}
       {listBody}
@@ -278,15 +294,17 @@ function ArtifactRow({
   );
 }
 
-/** Fetch and render one saved artifact manifest, file tables, inline preview, and CLI pull copy. */
+/** Fetch and render the selected artifact's validated manifest. */
 function ArtifactDetail({
   userId,
   selected,
   onClose,
+  onDeleted,
 }: {
   userId: string;
   selected: SelectedArtifact;
   onClose: () => void;
+  onDeleted: () => void;
 }) {
   const manifest = useQuery({
     queryKey: refinementKeys.evalArtifact(userId, selected.section, selected.id),
@@ -337,6 +355,7 @@ function ArtifactDetail({
       refreshFailed={manifest.isError}
       onReload={reload}
       onClose={onClose}
+      onDeleted={onDeleted}
     />
   );
 }
@@ -349,6 +368,7 @@ function ManifestBody({
   refreshFailed,
   onReload,
   onClose,
+  onDeleted,
 }: {
   userId: string;
   manifest: EvalArtifactManifest;
@@ -356,6 +376,7 @@ function ManifestBody({
   refreshFailed: boolean;
   onReload: () => Promise<string | undefined>;
   onClose: () => void;
+  onDeleted: () => void;
 }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -390,9 +411,12 @@ function ManifestBody({
             <p className="min-w-0 break-words text-[12.5px] text-muted">{manifest.description}</p>
           ) : null}
         </div>
-        <button type="button" className="button-secondary shrink-0" onClick={onClose}>
-          Close
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <DeleteArtifactAction userId={userId} manifest={manifest} onReload={onReload} onDeleted={onDeleted} />
+          <button type="button" className="button-secondary shrink-0" onClick={onClose}>
+            Close
+          </button>
+        </div>
       </div>
       {refreshFailed ? (
         <Failure text="Could not refresh this artifact." onRetry={() => void onReload()} />
@@ -451,6 +475,123 @@ function ManifestBody({
         />
       </div>
     </section>
+  );
+}
+
+/** Pin the confirmed manifest and retry an uncertain delete with its original request. */
+function DeleteArtifactAction({
+  userId,
+  manifest,
+  onReload,
+  onDeleted,
+}: {
+  userId: string;
+  manifest: EvalArtifactManifest;
+  onReload: () => Promise<string | undefined>;
+  onDeleted: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const submitting = useRef(false);
+  const title = useId();
+  const description = useId();
+  const [confirmation, setConfirmation] = useState<DeleteEvalArtifactRequest>();
+  const [reloading, setReloading] = useState(false);
+  const [reloadFailed, setReloadFailed] = useState(false);
+  const { section, id, revision } = manifest;
+  const remove = useMutation({
+    mutationFn: /** Delete the revision the owner confirmed. */ (body: DeleteEvalArtifactRequest) =>
+      deleteEvalArtifact(section, id, body),
+    onSuccess: /** Refresh owner lists even if the selected detail closed while the request was in flight. */ () => {
+      queryClient.removeQueries({ queryKey: refinementKeys.evalArtifact(userId, section, id), exact: true });
+      // The unfiltered key's empty filter object partially matches every list for this owner.
+      void queryClient.invalidateQueries({ queryKey: refinementKeys.evalArtifacts(userId) });
+    },
+    onSettled: /** Release the submission guard when the request finishes. */ () => { submitting.current = false; },
+  });
+  const failure = remove.error ? artifactWriteFailure(remove.error) : undefined;
+  const busy = remove.isPending || reloading;
+
+  /** Confirm the displayed revision or resume recovery for a prior attempt. */
+  function open() {
+    setReloadFailed(false);
+    if (failure?.recovery) {
+      setConfirmation(remove.variables);
+    } else {
+      remove.reset();
+      setConfirmation({ request_id: crypto.randomUUID(), confirm: true, expected_version: revision });
+    }
+    dialog.current?.showModal();
+  }
+
+  /** Close the dialog and clear its active confirmation. */
+  function keep() {
+    if (submitting.current) return;
+    dialog.current?.close();
+    setConfirmation(undefined);
+  }
+
+  /** Require a fresh confirmation after a successful manifest read. */
+  async function reload() {
+    setReloading(true);
+    setReloadFailed(false);
+    const latest = await onReload();
+    setReloading(false);
+    if (latest) {
+      remove.reset();
+      keep();
+    } else {
+      setReloadFailed(true);
+    }
+  }
+
+  /** Submit or retry the exact revision and request UUID shown in the dialog. */
+  function confirm() {
+    if (!confirmation || submitting.current) return;
+    submitting.current = true;
+    remove.mutate(confirmation, {
+      onSuccess: /** Close the current detail only while its mutation observer is mounted. */ () => {
+        dialog.current?.close();
+        onDeleted();
+      },
+    });
+  }
+
+  return (
+    <>
+      <Button type="button" variant="danger-soft" onClick={/** Open the confirmation for this artifact. */ () => open()}>Delete</Button>
+      <dialog
+        ref={dialog}
+        aria-labelledby={title}
+        aria-describedby={description}
+        className="m-auto w-[26rem] max-w-[calc(100%_-_2rem)] rounded-2xl border border-border bg-panel p-5 text-text shadow-xl backdrop:bg-scrim"
+        onCancel={/** Keep the confirmation in place until its current operation completes. */ (event) => {
+          event.preventDefault();
+          if (!busy) keep();
+        }}
+      >
+        <h2 id={title} className="text-sm font-semibold">Delete saved artifact?</h2>
+        <p id={description} className="my-3 break-all text-xs text-muted">
+          <code>{section}/{id}</code>{" · Revision "}
+          <code title={confirmation?.expected_version}>{confirmation?.expected_version.slice(0, 12)}…</code>
+        </p>
+        {failure ? <Failure text={failure.message} /> : null}
+        {reloadFailed ? <Failure text="Could not refresh this artifact." /> : null}
+        <div className="mt-3 flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="ghost" disabled={busy} onClick={keep}>Keep</Button>
+          {failure?.recovery === "reload" ? (
+            <button type="button" className="button-secondary" disabled={busy} onClick={() => void reload()}>
+              {reloading ? "Reloading…" : "Reload manifest"}
+            </button>
+          ) : null}
+          {!failure || failure.recovery === "retry" ? (
+            <Button type="button" variant="danger" disabled={busy} onClick={confirm}>
+              {remove.isPending ? "Deleting…" : failure ? "Retry delete" : "Delete"}
+            </Button>
+          ) : null}
+        </div>
+      </dialog>
+    </>
   );
 }
 

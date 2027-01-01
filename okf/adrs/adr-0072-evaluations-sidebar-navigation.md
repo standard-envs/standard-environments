@@ -13,6 +13,8 @@ sources:
   - "web/src/app/(app)/tasks/tasks-surface.tsx"
   - "web/src/app/(app)/tasks/tasks-nav-shell.tsx"
   - "web/src/app/(app)/tasks/eval-library.tsx"
+  - "web/src/app/(app)/tasks/eval-artifacts.tsx"
+  - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.tsx"
   - "web/src/app/(app)/tasks/edd/edd-workspace.tsx"
   - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
   - "web/src/app/(app)/tasks/tasks-surface-extensions.tsx"
@@ -37,6 +39,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1109"
   - "https://linear.app/standard-environments/issue/STA-1110"
   - "https://linear.app/standard-environments/issue/STA-1911"
+  - "https://linear.app/standard-environments/issue/STA-2100"
 ---
 
 # ADR-0072: Hub sidebar navigation and category views on /tasks
@@ -60,6 +63,7 @@ in the browser. Existing drafts still open in the editor used by Edit and Fork t
    - **Tasks** (`?section=tasks`) — shows the authored-task count badge and consolidates **Tasks** (default), **Drafts** (`?tab=drafts`), **Forks** (`?tab=forks`), and conditional **My organization** tasks (`?tab=organization`) into a `role="tablist"` sub-tab bar inside the pane.
    - **Evals** (`?section=evals`) — no count badge; lists the caller's evals where refinement is set up and is blank elsewhere (STA-1394, [ADR-0086](adr-0086-refinement-service.md)). The `tasks-evals` docs target points here.
    - **Eval library** (`?section=eval-library`) — no count badge; defaults to **Tasks**, listing the caller's own eval tasks newest first in viewer-local date groups with search, project, status, publication and file filters, cursor `Show more`, and links to each eval page's task anchor where refinement is set up, and adds a URL-synced **Saved artifacts** view (`?view=artifacts`, optional `artifactSection` and `artifact`) for owner artifact browsing, preview and pinned `se eval pull` copy (STA-2073); elsewhere it shows the shared refinement-off/refusal status message (STA-1872). The `tasks-eval-library` docs target points here.
+     Signed-in owners can choose **Save to library** on an Eval library task and follow **Open saved artifact** to its saved build. The **Saved artifacts** manifest offers **Delete** for a matching, valid revision. It clears that artifact's selection after confirmation and a successful response. Session authorization and revision checks follow [ADR-0132](adr-0132-eval-library-artifacts.md).
    - **EDD** (`?section=edd`) — no count badge; hosts the caller's Eval-Driven Development boards (`Paths & Probes`, `Seed First`, `Agent Loop & Briefs`, and read-only `Board` summary) plus Brief and Validate & Compose preview dialogs where refinement is set up; elsewhere it shows the shared refinement-off/refusal status message (STA-2083, [ADR-0133](adr-0133-hosted-edd-whiteboard.md)). `?board=` and `?view=` name what it shows; a board that is answered 404, also after it had loaded, reads "Board not found." with no Retry and hides Delete board, Brief and Validate & Compose, and so does an id no board can have, before any answer, so a crafted link cannot reach the copied `se eval pull edd` command. Unsaved work is kept per board in the mounted workspace (`edd-drafts.tsx`), and a save lays only the edited fields over a fresh read of the board. The `tasks-edd` docs target points here.
    - **Workflows** (`?section=workflows`) — shows **Agent traces** (`AgentTraces`) without a count badge for every signed-in user. The API checks folder access independently of plugin settings ([STA-1136](https://linear.app/standard-environments/issue/STA-1136)).
    - **Refinements** (`?section=refinements`) — shown to every signed-in user with no count badge. The `tasks-refinements` docs target points here (STA-1947), and `Refinements` wraps its content in a focusable `data-docs-target="tasks-refinements"` container. `?section=refinement-sessions` redirects here; the admins' `Collect sessions` switch and collected runs moved to Settings → Plugins → Workflow refinement ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)).

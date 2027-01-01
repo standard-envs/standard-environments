@@ -77,6 +77,7 @@ it("reserves soft danger for confirmation openers and reversible repository unli
     "app/(app)/settings/databases.tsx: go",
     "app/(app)/settings/failed-runs.tsx: setConfirming",
     "app/(app)/settings/gateway-call-records.tsx: request.reset, setConfirmGeneration",
+    "app/(app)/tasks/eval-artifacts.tsx: open",
     "components/workflow-database.tsx: go",
     "components/workflow-repository.tsx: submit",
   ]);
