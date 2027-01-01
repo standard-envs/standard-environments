@@ -130,7 +130,7 @@ export function CommandPalette() {
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-start justify-items-center bg-scrim pt-[16vh] backdrop-blur-[3px]"
+      className="fixed inset-0 z-50 grid place-items-start justify-items-center bg-scrim pt-[16vh]"
       onClick={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}

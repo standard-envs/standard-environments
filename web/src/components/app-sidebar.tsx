@@ -69,7 +69,7 @@ function navLinkClass(active: boolean): string {
   return cn(
     "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors",
     active
-      ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_22%,transparent)]"
+      ? "bg-accent-dim text-accent"
       : "text-muted hover:bg-elev hover:text-text",
   );
 }
@@ -275,7 +275,7 @@ export function AppSidebar({ inert = false }: { inert?: boolean }) {
 
   return (
     <>
-      <header inert={inert ? true : undefined} className="flex h-12 w-full min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/85 px-3 md:hidden">
+      <header inert={inert ? true : undefined} className="flex h-12 w-full min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel px-3 md:hidden">
         <div className="flex min-w-0 items-center gap-2">
           <Drawer isOpen={drawerOpen} onOpenChange={setDrawerOpen}>
             <Drawer.Trigger data-mobile-nav-trigger aria-label="Open navigation" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-elev hover:text-text">
@@ -298,7 +298,7 @@ export function AppSidebar({ inert = false }: { inert?: boolean }) {
           <Search size={15} aria-hidden="true" />
         </Button>
       </header>
-      <aside aria-label="Sidebar" inert={inert ? true : undefined} className="hidden h-full min-h-0 min-w-0 flex-col overflow-clip border-r border-border bg-panel/75 md:flex">
+      <aside aria-label="Sidebar" inert={inert ? true : undefined} className="hidden h-full min-h-0 min-w-0 flex-col overflow-clip border-r border-border bg-bg md:flex">
         <SidebarContents backHref={backHref} />
       </aside>
     </>
