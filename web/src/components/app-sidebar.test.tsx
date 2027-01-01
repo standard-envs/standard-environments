@@ -280,6 +280,7 @@ describe("AppSidebar navigation", () => {
           id: "organizations",
           label: "Organizations",
           href: "/settings?section=organizations",
+          icon: <span data-testid="org-icon" aria-hidden="true" />,
           detail: <strong data-testid="org-detail">Acme</strong>,
         },
       ],
@@ -304,6 +305,7 @@ describe("AppSidebar navigation", () => {
       expect(headerWrap).not.toBeNull();
       expect(headerWrap).toBeEmptyDOMElement();
       expect(headerWrap?.nextElementSibling).toHaveClass("peer-empty:hidden");
+      expect(within(dialog).getByTestId("org-icon")).toBeInTheDocument();
       const detail = within(dialog).getByTestId("org-detail");
       expect(detail).toHaveTextContent("Acme");
       expect(detail.parentElement).toHaveClass("empty:hidden");

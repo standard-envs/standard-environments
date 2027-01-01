@@ -27,6 +27,7 @@ export interface UserMenuExtensionItem {
   readonly label: string;
   readonly href: string;
   readonly audience?: SettingsAudience;
+  readonly icon?: ReactNode;
   readonly detail?: ReactNode;
 }
 
@@ -120,7 +121,7 @@ export function UserProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
           </Link>
           {visibleExtraItems.map(/** Render each optional deployment menu link after Settings. */ (item) => (
             <Link key={item.id} href={item.href} onClick={closeAll} className={MENU_ITEM_CLASS}>
-              <span className="truncate">{item.label}</span>
+              <span className="flex min-w-0 items-center gap-2.5">{item.icon}<span className="truncate">{item.label}</span></span>
               {item.detail ? <span className="truncate text-[11px] text-faint empty:hidden">{item.detail}</span> : null}
             </Link>
           ))}
