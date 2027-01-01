@@ -167,7 +167,9 @@ export async function createEddBoard(input: CreateEddBoardInput): Promise<EddBoa
   );
 }
 
-/** The board after the service stores these fields over its own. */
+// The body is a whole board. The service rebuilds one from what it receives and fills the
+// rest with defaults, so a partial body would wipe the stored graph, paths and iterations.
+/** The board after the service stores this whole board over its own. */
 export async function updateEddBoard(boardId: string, board: EddBoard): Promise<EddBoard> {
   const body = eddBoardSchema.parse(board);
   return eddBoardSchema.parse(
