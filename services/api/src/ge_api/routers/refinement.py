@@ -1936,7 +1936,8 @@ async def _artifact_press(
     )
 
 
-# STA-2092 (2027-01-01): the service budgets 16 MiB compressed per concurrent upload.
+# STA-2092 (2027-01-01): the service rejected a 16,783,290-byte gzip
+# with 413 in a local test. Reject it before forwarding the excess.
 _PACK_BYTES = 16 * 1024**2
 _PACK_TOO_LARGE = "Compressed State Packs cannot exceed 16 MiB"
 

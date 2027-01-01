@@ -342,7 +342,8 @@ def eval_pull(
 push = typer.Typer(help="Upload a saved eval artifact.", no_args_is_help=True)
 app.add_typer(push, name="push")
 
-# STA-2092 (2027-01-01) mirrors the service's per-upload gzip and expanded budgets.
+# STA-2092 (2027-01-01): local service checks returned 413 for a
+# 16,783,290-byte gzip and a 33,566,720-byte tar including padding.
 _PACK_COMPRESSED = 16 * 1024**2
 _PACK_EXPANDED = 32 * 1024**2
 _PACK_TABLES = {"files": "initial_state", "scenario_files": "scenario"}

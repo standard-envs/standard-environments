@@ -405,8 +405,9 @@ export function presentedApiKey(request: Request): string | null {
  *  analyses, archives, docs videos, sandbox setups, and carry-in files). */
 const UNLIMITED_POST_UPLOAD_ROUTES = [/^bundles$/, /^bundles\/start-sheet$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/, /^sandboxes\/[^/]+\/carry-in$/];
 
-// STA-2092 (2027-01-01) mirrors the service's compressed State Pack budget.
 const STATE_PACK_UPLOAD = /^refinement\/eval-artifacts\/state-packs\/[^/]+\/save$/;
+// STA-2092 (2027-01-01): the key bridge rejected 1 MiB + 1 byte. In a local test
+// the service accepted 2,098,732 gzip bytes and rejected 16,783,290 with 413.
 const MAX_STATE_PACK_BYTES = 16 * 1024 ** 2;
 
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, State Packs, live workflow
