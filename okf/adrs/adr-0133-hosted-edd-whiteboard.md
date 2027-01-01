@@ -6,6 +6,7 @@ tags: [adr, refinement]
 timestamp: "2027-01-01"
 status: stable
 sources:
+  - "services/api/src/ge_api/routers/refinement.py"
   - "services/api/src/ge_api/routers/refinement_edd.py"
   - "services/api/src/ge_api/services/refinement_service.py"
   - "services/api/src/ge_api/services/refinement_claim.py"
@@ -14,6 +15,7 @@ related:
   - "okf/architectures/live-events.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-2071"
+  - "https://linear.app/standard-environments/issue/STA-2104"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -49,8 +51,10 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
 5. **A missing board.** The service's own `not_found` for a board is answered 404.
    A 404 that does not say `not_found` stays 503, the app's answer when the
    service has no such address.
-6. **Not here yet.** Saving a board into the eval library waits for the artifact
-   store. The live sandbox monitor is not part of this proxy.
+6. **Saved copies.** Use the [Eval library write routes](adr-0132-eval-library-artifacts.md)
+   to save a board with or without its scaffold. The save uses the same board ID
+   format and port range as the scaffold preview and requires the owner's browser session.
+   The live sandbox monitor is outside this proxy.
 
 ## Consequences
 

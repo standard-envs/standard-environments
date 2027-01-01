@@ -277,12 +277,14 @@ def test_artifact_clients_can_receive_refusal_sentences() -> None:
 REQUEST = {"request_id": "92869790-1d58-4e0b-aa69-8b696977a42c"}
 TASK = "cd14d2fa-f954-5a59-9c54-2d8aba279e27"
 PLAN = f"{ROOT}/eval-plans/plan_1/save"
+EDD = f"{ROOT}/edd/board_1-a/save"
 BUILD = f"{ROOT}/eval-builds/{TASK}/save"
 DELETE = f"{PACK}/delete"
 DRAFT = {**REQUEST, "expected_version": 0}
 REMOVE = {**REQUEST, "confirm": True, "expected_version": REV}
 WRITES: list[tuple[str, dict[str, Any]]] = [
     (PLAN, DRAFT),
+    (EDD, REQUEST),
     (BUILD, REQUEST),
     (DELETE, REMOVE),
 ]
@@ -293,6 +295,25 @@ TOLD = ["call", f"notify refinement_evals:{OWNER.user_id}", "commit"]
     ("path", "body", "receipt"),
     [
         (PLAN, DRAFT, {"section": "eval-plans", "id": "plan_1", "revision": REV}),
+        (EDD, REQUEST, {"section": "edd", "id": "board_1-a", "revision": REV}),
+        (
+            EDD,
+            {
+                **REQUEST,
+                "artifact_id": "copy.v2",
+                "include_scaffold": False,
+                "port_base": None,
+            },
+            {"section": "edd", "id": "copy.v2", "revision": REV},
+        ),
+        *(
+            (
+                EDD,
+                {**REQUEST, "artifact_id": None, "port_base": port},
+                {"section": "edd", "id": "board_1-a", "revision": REV},
+            )
+            for port in (1024, 64500)
+        ),
         (BUILD, REQUEST, {"section": "eval-builds", "id": TASK, "revision": REV}),
         (
             DELETE,
@@ -388,6 +409,9 @@ async def test_invalid_writes_stay_local(presses: Presses) -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        for board_id in ("bad.name", "Upper", "-lead", "a%23tag"):
+            path = EDD.replace("board_1-a", board_id)
+            assert (await client.post(path, json=REQUEST)).status_code == 404
         for path, body in [
             (PLAN.replace("plan_1", "bad.name"), DRAFT),
             (PLAN.replace("plan_1", "a%23tag"), DRAFT),
@@ -400,6 +424,12 @@ async def test_invalid_writes_stay_local(presses: Presses) -> None:
             (PLAN, {**DRAFT, "world": "unknown"}),
             (PLAN, {**DRAFT, "include_scaffold": "false"}),
             (PLAN, {**DRAFT, "state_pack": "one", "state_pack_id": "two"}),
+            (EDD, {**REQUEST, "include_scaffold": "false"}),
+            (EDD, {**REQUEST, "artifact_id": 42}),
+            *(
+                (EDD, {**REQUEST, "port_base": port})
+                for port in (1023, 64501, 1024.5, "1024")
+            ),
             (DELETE, {**REMOVE, "revision": REV}),
             (DELETE, {**REMOVE, "expected_version": REV.upper()}),
             (DELETE, {**REMOVE, "expected_version": "a"}),
@@ -492,6 +522,7 @@ def test_write_clients_accept_conflicts_and_both_validation_forms() -> None:
     paths = app.openapi()["paths"]
     for suffix in (
         "eval-plans/{plan_id}/save",
+        "edd/{board_id}/save",
         "eval-builds/{task_id}/save",
         "{section}/{id}/delete",
     ):

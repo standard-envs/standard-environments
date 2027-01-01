@@ -31,6 +31,7 @@ import {
   refineRun,
   refinementKeys,
   resolvedTrackerOf,
+  saveEddArtifact,
   saveEvalBuildArtifact,
   saveEvalPlanArtifact,
   savePlanComment,
@@ -2428,6 +2429,60 @@ it("rejects invalid eval artifact paths, aliases, coercion and extra fields befo
   expect(calls).toHaveLength(0);
 });
 
+it("saves an EDD board with the selected scaffold options and returns the saved copy", async () => {
+  const { signal } = new AbortController();
+  const request = { request_id: ARTIFACT_REQUEST_ID };
+  const receipt = { section: "edd", id: "copy.v2", revision: ARTIFACT_REV, extra_flag: true };
+  const calls = captureArtifactFetch(200, receipt);
+  for (const body of [
+    request,
+    { ...request, artifact_id: "copy.v2", include_scaffold: false, port_base: null },
+    { ...request, artifact_id: null, port_base: 1024 },
+    { ...request, port_base: 64500 },
+  ]) {
+    await expect(saveEddArtifact("board_1-a", body, signal)).resolves.toEqual(receipt);
+    const call = calls.at(-1);
+    expect(call).toMatchObject({
+      url: "/api/ge/refinement/eval-artifacts/edd/board_1-a/save",
+      method: "POST",
+      contentType: "application/json",
+    });
+    expect(call?.signal).toBe(signal);
+    expect(JSON.parse(call?.rawBody ?? "{}")).toEqual(body);
+  }
+});
+
+it("rejects invalid EDD save addresses and fields before calling the API", async () => {
+  const calls = captureArtifactFetch();
+  const request = { request_id: ARTIFACT_REQUEST_ID };
+  for (const id of ["bad.name", "Upper", "-lead", "a#tag", "a/b"]) {
+    await expect(saveEddArtifact(id, request)).rejects.toThrow(/board id/);
+  }
+  await expect(saveEddArtifact(null as never, request)).rejects.toThrow();
+  for (const body of [
+    { request_id: "bad" },
+    { ...request, owner: "other" },
+    { ...request, artifact_id: 42 },
+    { ...request, include_scaffold: "false" },
+    ...[1023, 64501, 1024.5, "1024"].map((port_base) => ({ ...request, port_base })),
+  ]) {
+    await expect(saveEddArtifact("board_1-a", body as never)).rejects.toThrow();
+  }
+  expect(calls).toHaveLength(0);
+});
+
+it("rejects a different section or an incomplete EDD save receipt", async () => {
+  for (const receipt of [
+    { section: "eval-plans", id: "copy", revision: ARTIFACT_REV },
+    { section: "edd", id: "copy" },
+    { section: "edd", revision: ARTIFACT_REV },
+  ]) {
+    captureArtifactFetch(200, receipt);
+    await expect(saveEddArtifact("board_1-a", { request_id: ARTIFACT_REQUEST_ID }))
+      .rejects.toMatchObject({ status: 200, message: expect.stringContaining("request_id") });
+  }
+});
+
 it("reports an unreadable plan save receipt with its HTTP status", async () => {
   captureArtifactFetch(200, { section: "eval-builds", id: "plan_1", revision: ARTIFACT_REV });
   await expect(
@@ -2540,6 +2595,8 @@ it("throws EvalArtifactConflictError for structured 409 newer_version and Datase
     expect(err).toBeInstanceOf(DatasetRequestError);
     expect(err).not.toBeInstanceOf(EvalArtifactConflictError);
     expect(err).toMatchObject({ status: 409, message: code });
+    await expect(saveEddArtifact("board_1-a", { request_id: ARTIFACT_REQUEST_ID }))
+      .rejects.toMatchObject({ status: 409, message: code });
   }
 
   for (const [status, detail, expected] of [
@@ -2556,5 +2613,7 @@ it("throws EvalArtifactConflictError for structured 409 newer_version and Datase
     expect(err).toBeInstanceOf(DatasetRequestError);
     expect(err).not.toBeInstanceOf(EvalArtifactConflictError);
     expect(err).toMatchObject({ status, message: expected });
+    await expect(saveEddArtifact("board_1-a", { request_id: ARTIFACT_REQUEST_ID }))
+      .rejects.toMatchObject({ status, message: expected });
   }
 });

@@ -21,6 +21,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2084"
   - "https://linear.app/standard-environments/issue/STA-2090"
   - "https://linear.app/standard-environments/issue/STA-2092"
+  - "https://linear.app/standard-environments/issue/STA-2104"
 ---
 
 # ADR-0132: Read and manage Eval library artifacts through the owner's account
@@ -49,10 +50,11 @@ A state-pack manifest adds the pack's opening fields: `gym`, `project`,
 artifacts view shows those fields for a state pack and labels the copy
 **Browse & pull only**. That label is not permission to run the pack.
 
-Require the owner's browser session to save plans and builds or delete any copy.
+Require the owner's browser session to save plans, EDD boards and builds or delete any copy.
 Send a request UUID with each change so the owner can retry after a lost reply.
 Pin a plan save to the draft version and a deletion to the manifest revision.
-A build save selects the task by UUID.
+A build save selects the task by UUID. An [EDD save](adr-0133-hosted-edd-whiteboard.md)
+selects the board by ID and includes the scaffold by default.
 
 Accept a browser session or a personal key with push access for State Pack uploads.
 A key mapped to a workflow cannot write to the owner's library. Stream the

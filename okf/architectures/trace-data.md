@@ -1000,6 +1000,10 @@ body to retry a lost response. Extra fields and duplicate aliases give 422.
   are `artifact_id`, `include_scaffold` (default true), `gym_id`, `world`
   (`captured` or `invented`) and `state_pack_id` (alias `state_pack`).
   Omit the pack to use the draft's link or send null to save without it.
+- `/edd/{board_id}/save` takes an [EDD board ID](../adrs/adr-0133-hosted-edd-whiteboard.md)
+  and returns 404 for an invalid ID. Optional fields are `artifact_id` (string or null),
+  `include_scaffold` (boolean, default true) and `port_base` (integer from 1024 to
+  64500 or null). The web client expects section `edd`, `id` and `revision` in the receipt.
 - `/eval-builds/{task_id}/save` takes a task UUID and just the request ID.
 - `/{section}/{id}/delete` takes `confirm` set to JSON true and the manifest's
   64 lowercase hexadecimal digits as `expected_version` (alias `revision`).

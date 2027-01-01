@@ -112,6 +112,8 @@ manifest and file preview from `web/src/data/refinement-client.ts`, making those
 STA-2084 adds three `write` POSTs there for plan saves, build saves and confirmed deletion.
 STA-2093 calls those three POSTs from `web/src/data/refinement-client.ts` (`saveEvalPlanArtifact`, `saveEvalBuildArtifact`, `deleteEvalArtifact`).
 STA-2092 adds one `write` POST there to upload a State Pack.
+STA-2104 adds `POST /refinement/eval-artifacts/edd/{board_id}/save` as a `write`
+called by `saveEddArtifact` in `web/src/data/refinement-client.ts`.
 
 STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as a `refinement` page read from `web/src/data/refinement-client.ts` (`page-read`).
 
