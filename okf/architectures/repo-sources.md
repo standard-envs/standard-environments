@@ -189,10 +189,10 @@ detected credentials, and non-UTF-8 or NUL-containing files. The dotenv names el
 for scanning are `.env.example`, `.env.sample`, and `.env.template`.
 
 The result carries the source ID, GitHub repository name, commit SHA, folder, file map,
-warnings and a truncation flag. It uses the detector limits of 2,500 files and 256,000
-bytes per file. The flag is set when either limit omits a matching file. Warnings give
-counts for size and count omissions, non-regular entries, invalid text and detected
-credentials.
+warnings and a truncation flag. A successful scan sets `truncated` to `false`. The
+shared archive expansion and tree-entry limits reject an oversized archive. Warnings
+count matching non-regular entries, invalid text and detected credentials. Path
+exclusions and detector selection apply before counting omitted entries.
 
 ## Tokens and the manifest
 

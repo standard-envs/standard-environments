@@ -32,3 +32,5 @@ fork network, as described in [ADR-0121](adr-0121-committed-eval-reads.md).
 The scanner validates and filters the tar stream before returning file text to the
 caller. Files with detected credentials are left out so returned text comes from the
 pinned commit. The scanner runs without a checkout and leaves no files on disk.
+The scanner uses the shared archive expansion and tree-entry limits. If either limit
+is exceeded, the scan fails. Each successful scan returns `truncated: false`.

@@ -35,9 +35,7 @@ from ge_core.bundle import MAX_TREE_ENTRIES
 from ge_core.github_app import GithubApp, GithubFileMissing, OneCallApp
 from ge_core.ports.identity import Principal
 
-# Match the existing trace-to-skill eval_planner/detectors.py limits and inputs.
-MAX_SCAN_FILES = 2500
-MAX_FILE_BYTES = 256_000
+# Match the input patterns in trace-to-skill eval_planner/detectors.py.
 _CODE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".go", ".sh"}
 _MANIFEST_NAMES = {
     "se.toml",
@@ -86,7 +84,7 @@ _PLATFORM_KEY = platform_key(DEFAULT_KEY_PREFIX)
 
 @dataclass(frozen=True, slots=True)
 class ExtractedRepoTree:
-    """Text relative to the scan folder, with omission warnings and size status."""
+    """Text relative to the scan folder, with omission warnings."""
 
     files: dict[str, str] = field(repr=False)
     warnings: tuple[str, ...]
@@ -265,17 +263,11 @@ def extract_repo_tree(
                 or len(parts) <= len(scope)
             ):
                 continue
-            if member.type not in _REGULAR_TYPES:
-                omitted["nonregular"] += 1
-                continue
             path = PurePosixPath(*parts[len(scope) :])
             if _excluded(parts) or not _detector_input(path):
                 continue
-            if member.size > MAX_FILE_BYTES:
-                omitted["size"] += 1
-                continue
-            if len(files) >= MAX_SCAN_FILES:
-                omitted["count"] += 1
+            if member.type not in _REGULAR_TYPES:
+                omitted["nonregular"] += 1
                 continue
             if (text := _read_text(tar, member)) is None:
                 omitted["encoding"] += 1
@@ -289,8 +281,6 @@ def extract_repo_tree(
         raise ValueError("Repository archive must have one directory root")
     descriptions = {
         "nonregular": "non-regular archive entries",
-        "size": f"matching files over {MAX_FILE_BYTES} bytes",
-        "count": f"matching files beyond the {MAX_SCAN_FILES}-file limit",
         "encoding": "matching files that are not UTF-8 text",
         "credentials": "matching files with detected credentials",
     }
@@ -299,7 +289,7 @@ def extract_repo_tree(
         for kind, description in descriptions.items()
         if omitted[kind]
     )
-    return ExtractedRepoTree(files, warnings, bool(omitted["size"] or omitted["count"]))
+    return ExtractedRepoTree(files, warnings, False)
 
 
 async def scan_repo_tree(

@@ -190,16 +190,21 @@ def test_accepts_an_explicit_directory_after_its_children() -> None:
         )
 
 
-def test_skips_nonregular_archive_entries() -> None:
-    """Keep normal files and report links and special files left out of the map."""
+@pytest.mark.parametrize("unselected_path", ["node_modules/pkg/entry.js", "README.txt"])
+def test_skips_nonregular_archive_entries(unselected_path: str) -> None:
+    """Report links and special files that would otherwise be detector inputs."""
     symlink = tarfile.TarInfo(f"{_ROOT}/copy.py")
     symlink.type, symlink.linkname = tarfile.SYMTYPE, "main.py"
     hardlink = tarfile.TarInfo(f"{_ROOT}/hardcopy.py")
     hardlink.type, hardlink.linkname = tarfile.LNKTYPE, f"{_ROOT}/main.py"
-    special = tarfile.TarInfo(f"{_ROOT}/pipe")
+    special = tarfile.TarInfo(f"{_ROOT}/pipe.py")
     special.type = tarfile.FIFOTYPE
+    unselected = tarfile.TarInfo(f"{_ROOT}/{unselected_path}")
+    unselected.type, unselected.linkname = tarfile.SYMTYPE, "main.py"
     tree = scan.extract_repo_tree(
-        _archive({"main.py": b"pass\n"}, entries=(symlink, hardlink, special))
+        _archive(
+            {"main.py": b"pass\n"}, entries=(symlink, hardlink, special, unselected)
+        )
     )
     assert tree.files == {"main.py": "pass\n"}
     assert tree.warnings == ("Skipped non-regular archive entries (3).",)
@@ -229,22 +234,25 @@ def test_omits_nontext_and_detected_credentials() -> None:
     assert not tree.truncated
 
 
-def test_reports_count_and_size_truncation(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep an eligible file at the byte limit and report both kinds of truncation."""
-    monkeypatch.setattr(scan, "MAX_SCAN_FILES", 1)
-    monkeypatch.setattr(scan, "MAX_FILE_BYTES", 5)
-    data = {"big.py": b"123456", "at_limit.py": b"pass\n", "later.py": b"pass\n"}
-    tree = scan.extract_repo_tree(_archive(data))
-    assert tree.files == {"at_limit.py": "pass\n"}
-    assert tree.truncated
-    assert tree.warnings == (
-        "Skipped matching files over 5 bytes (1).",
-        "Skipped matching files beyond the 1-file limit (1).",
+def test_keeps_a_large_matching_file() -> None:
+    """Pass complete eligible text to detectors within the archive budget."""
+    text = "# generated code\n" * 16_000
+    tree = scan.extract_repo_tree(_archive({"generated.py": text.encode()}))
+    assert tree.files == {"generated.py": text}
+    assert tree.warnings == ()
+    assert not tree.truncated
+
+
+def test_keeps_manifest_after_many_code_files() -> None:
+    """Preserve eligible files regardless of their order in the archive."""
+    files = {f"src/module_{index}.py": "pass\n" for index in range(2500)}
+    files["docker-compose.yaml"] = "services: {}\n"
+    tree = scan.extract_repo_tree(
+        _archive({path: value.encode() for path, value in files.items()})
     )
-    with pytest.raises(ValueError, match="paths collide"):
-        scan.extract_repo_tree(
-            _archive(data, entries=(tarfile.TarInfo(f"{_ROOT}/later.py"),))
-        )
+    assert tree.files == files
+    assert tree.warnings == ()
+    assert not tree.truncated
 
 
 @pytest.fixture
