@@ -6,7 +6,7 @@ import type { EvalPlan } from "@/data/eval-planner-client";
 
 import { EvalPlannerConversion } from "./eval-planner-conversion";
 
-/** Build one conversion item matching T2S `converter.py` `_match_node()` output. */
+/** Start with an emulator match and override fields for each component. */
 function conversionItem(over: Record<string, unknown> = {}) {
   return {
     node_id: "github-api",
@@ -35,7 +35,7 @@ function conversionItem(over: Record<string, unknown> = {}) {
   };
 }
 
-/** Build a representative `EvalPlan` matching T2S `planner_records.py` `detail()`. */
+/** Wrap the conversion in the plan fields the view reads. */
 function samplePlan(conversion: unknown): EvalPlan {
   return {
     id: "billing-eval",
@@ -44,7 +44,7 @@ function samplePlan(conversion: unknown): EvalPlan {
   };
 }
 
-/** Build a grounded `conversion` object matching T2S `converter.py` `convert_plan()`. */
+/** Combine matched components, gaps and an excluded component in one conversion. */
 function sampleConversion(over: Record<string, unknown> = {}) {
   return {
     generated_at: "2027-01-01T08:00:00Z",
@@ -232,6 +232,30 @@ it("renders summary tiles, resolution tiers, excluded items, and all grounded it
   expect(fetchSpy).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["missing", {}],
+  ["contradictory", { collector_count: 0, fidelity_counts: { simplified: 99 } }],
+] as const)("counts in-scope collectors with %s server totals", (_, totals) => {
+  const plan = samplePlan({
+    ...totals,
+    items: [
+      { node_id: "orders", kind: "state_collector", fidelity: "", resolution: "extend_existing_fake" },
+      { node_id: "products", kind: "state_collector", fidelity: "simplified", resolution: "extend_existing_fake" },
+      { kind: "state_collector" },
+    ],
+    excluded_items: [{ node_id: "billing", kind: "state_collector" }],
+  });
+  render(<EvalPlannerConversion plan={plan} />);
+
+  const summary = within(screen.getByRole("region", { name: "Conversion summary" }));
+  expect(summary.getByText("In scope").parentElement).toHaveTextContent(/2 collectors$/);
+  expect(summary.getByText("1 extended · 1 simplified · 2 collectors")).toBeVisible();
+  expect(summary.getByText("Extend fake 2")).toBeVisible();
+  expect(summary.getByText("Excluded").parentElement).toHaveTextContent(/^Excluded1$/);
+  expect(screen.getByRole("button", { name: "All 2" })).toBeVisible();
+  expect(screen.getByText("extended")).toBeVisible();
+});
+
 it("filters with native aria-pressed group honoring needs_agent_action without tablist", async () => {
   const user = userEvent.setup();
   render(<EvalPlannerConversion plan={samplePlan(sampleConversion())} />);
@@ -311,6 +335,9 @@ it("handles missing, unknown, prototype-named, and malformed conversion fields s
   expect(within(summary).getByText("Excluded").parentElement).toHaveTextContent("Excluded1");
   expect(within(summary).queryByText(/toString 99/)).not.toBeInTheDocument();
   expect(within(summary).queryByText(/constructor 42/)).not.toBeInTheDocument();
+  expect(within(summary).getByText("constructor 1")).toBeVisible();
+  expect(within(summary).getByText(/1 toString/)).toBeVisible();
+  expect(within(summary).getByText(/1 extended/)).toBeVisible();
   expect(within(summary).getByText("custom_tier 1")).toBeVisible();
 
   const list = screen.getByRole("list", { name: "Conversion components" });

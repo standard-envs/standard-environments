@@ -52,14 +52,9 @@ const FILTERS: readonly (readonly [FilterKey, string])[] = [
   ["all", "All"], ["gaps", "Unresolved gaps"], ["matched", "Matched"],
 ];
 
-/** Narrow unknown values to plain non-array objects. */
+/** Accept non-null objects other than arrays. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-/** Reject keys colliding with Object.prototype properties. */
-function isPrototypeKey(key: string): boolean {
-  return Object.hasOwn(Object.prototype, key);
 }
 
 /** Return a trimmed string or empty string. */
@@ -72,11 +67,6 @@ function asStringList(value: unknown): string[] {
   return Array.isArray(value) ? value.map(asText).filter(Boolean) : [];
 }
 
-/** Keep nonnegative integer counts. */
-function asCount(value: unknown): number | null {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
-}
-
 /** Parse an unknown array through a row parser, dropping invalid rows. */
 function parseList<T>(raw: unknown, parse: (row: unknown) => T | null): { items: T[]; dropped: number } {
   if (!Array.isArray(raw)) return { items: [], dropped: 0 };
@@ -87,7 +77,7 @@ function parseList<T>(raw: unknown, parse: (row: unknown) => T | null): { items:
   return { items, dropped: raw.length - items.length };
 }
 
-/** Match converter.py: honor boolean `needs_agent_action`, else inspect gaps/missing_methods. */
+/** Use the converter's action flag when boolean, otherwise check gaps and missing methods. */
 function isGap(item: ConversionItem): boolean {
   if (item.needs_agent_action !== null) return item.needs_agent_action;
   return item.gaps.length > 0 || item.missing_methods.length > 0;
@@ -96,16 +86,6 @@ function isGap(item: ConversionItem): boolean {
 /** Map a resolution key to its display label and Chip tone. */
 function resolutionChip(key: string): readonly [string, Tone] {
   return RESOLUTION_META.get(key) ?? [key || "Unknown", "neutral"];
-}
-
-/** Format non-zero fidelity counts for the In scope tile. */
-function fidelityLine(counts: ReadonlyMap<string, number>): string {
-  return ["extended", "simplified", "off"]
-    .flatMap((k) => {
-      const n = counts.get(k);
-      return n ? [`${n} ${k}`] : [];
-    })
-    .join(" · ");
 }
 
 /** Return pill button classes matching EvalPlannerCatalog. */
@@ -118,7 +98,7 @@ function pillClass(active: boolean): string {
   );
 }
 
-/** Parse one attached human note object, returning null when empty or malformed. */
+/** Keep attached notes with a label or text. */
 function parseHumanNote(row: unknown): HumanNote | null {
   if (!isRecord(row)) return null;
   const label = asText(row.label);
@@ -130,7 +110,7 @@ function parseHumanNote(row: unknown): HumanNote | null {
   };
 }
 
-/** Parse one ranked catalog candidate, returning null without id or name. */
+/** Keep ranked candidates with an ID or name. */
 function parseCandidate(row: unknown): Candidate | null {
   if (!isRecord(row)) return null;
   const id = asText(row.id);
@@ -139,7 +119,7 @@ function parseCandidate(row: unknown): Candidate | null {
   return { id, name, tier: asText(row.tier), path: asText(row.path) };
 }
 
-/** Parse one conversion item matching T2S `converter.py` `_match_node()`. */
+/** Read a component from `_match_node()` and default blank fidelity to extended. */
 function parseItem(row: unknown): ConversionItem | null {
   if (!isRecord(row)) return null;
   const nodeId = asText(row.node_id);
@@ -149,7 +129,7 @@ function parseItem(row: unknown): ConversionItem | null {
     node_id: nodeId || label,
     label: label || nodeId,
     kind: asText(row.kind), provider: asText(row.provider),
-    fidelity: asText(row.fidelity), resolution: asText(row.resolution),
+    fidelity: asText(row.fidelity) || "extended", resolution: asText(row.resolution),
     match_source: asText(row.match_source), match_name: asText(row.match_name), match_path: asText(row.match_path),
     method: asText(row.method), intercept_mode: asText(row.intercept_mode), hardcoded_host: asText(row.hardcoded_host),
     missing_methods: asStringList(row.missing_methods), gaps: asStringList(row.gaps),
@@ -174,33 +154,25 @@ function parseExcluded(row: unknown): ExcludedItem | null {
   };
 }
 
-/** Parse `plan.conversion` defensively and derive every count from valid rows. */
+/** Count accepted components for the summary and skipped top-level rows for the alert. */
 function parseConversion(raw: unknown) {
   if (!isRecord(raw)) return null;
   const parsedItems = parseList(raw.items, parseItem);
   const parsedExcluded = parseList(raw.excluded_items, parseExcluded);
   const counts = new Map<string, number>();
   const fidelityCounts = new Map<string, number>();
-  for (const item of parsedItems.items) {
-    if (item.resolution && !isPrototypeKey(item.resolution)) {
-      counts.set(item.resolution, (counts.get(item.resolution) ?? 0) + 1);
-    }
-    if (item.fidelity && !isPrototypeKey(item.fidelity)) {
-      fidelityCounts.set(item.fidelity, (fidelityCounts.get(item.fidelity) ?? 0) + 1);
-    }
+  let collectors = 0;
+  for (const { resolution, fidelity, kind } of parsedItems.items) {
+    counts.set(resolution, (counts.get(resolution) ?? 0) + 1);
+    fidelityCounts.set(fidelity, (fidelityCounts.get(fidelity) ?? 0) + 1);
+    if (kind === "state_collector") collectors++;
   }
-  const hasCollectorField = asCount(raw.collector_count) !== null;
-  const collectorCount = hasCollectorField
-    ? parsedItems.items.filter((item) => item.kind === "state_collector").length
-    : null;
+  const detail = Array.from(fidelityCounts, ([key, count]) => `${count} ${key}`);
+  if (collectors) detail.push(`${collectors} ${collectors === 1 ? "collector" : "collectors"}`);
   return {
     generated_at: asText(raw.generated_at),
     counts,
-    fidelity_counts: fidelityCounts,
-    collector_count: collectorCount,
-    gap_count: parsedItems.items.filter(isGap).length,
-    in_scope_count: parsedItems.items.length,
-    excluded_count: parsedExcluded.items.length,
+    inScopeDetail: detail.join(" · "),
     items: parsedItems.items,
     excluded_items: parsedExcluded.items,
     dropped_count: parsedItems.dropped + parsedExcluded.dropped,
@@ -250,18 +222,8 @@ export function EvalPlannerConversion({
 
   const gapItems = conversion.items.filter(isGap);
   const matchedItems = conversion.items.filter((item) => !isGap(item));
-  const filterCounts = new Map<FilterKey, number>([
-    ["all", conversion.items.length], ["gaps", gapItems.length], ["matched", matchedItems.length],
-  ]);
-  let visibleItems: readonly ConversionItem[] = conversion.items;
-  if (filter === "gaps") visibleItems = gapItems;
-  else if (filter === "matched") visibleItems = matchedItems;
-  const tierEntries = [...conversion.counts.entries()].filter(([, count]) => count > 0);
-  const fidelityText = fidelityLine(conversion.fidelity_counts);
-  const collectorText = conversion.collector_count
-    ? `${conversion.collector_count} ${conversion.collector_count === 1 ? "collector" : "collectors"}`
-    : "";
-  const inScopeDetail = [fidelityText, collectorText].filter(Boolean).join(" · ");
+  const rows = { all: conversion.items, gaps: gapItems, matched: matchedItems };
+  const visibleItems = rows[filter];
   const emptyText = conversion.items.length === 0 && filter === "all"
     ? "No in-scope components."
     : "No components match this filter.";
@@ -274,15 +236,15 @@ export function EvalPlannerConversion({
       ) : null}
       <section aria-label="Conversion summary">
         <TileGrid>
-          <SummaryTile label="In scope" value={conversion.in_scope_count} detail={inScopeDetail} />
-          <SummaryTile label="Unresolved gaps" value={conversion.gap_count} tone={conversion.gap_count > 0 ? "text-err" : "text-ok"} />
+          <SummaryTile label="In scope" value={conversion.items.length} detail={conversion.inScopeDetail} />
+          <SummaryTile label="Unresolved gaps" value={gapItems.length} tone={gapItems.length > 0 ? "text-err" : "text-ok"} />
           <SummaryTile label="Matched" value={matchedItems.length} tone="text-ok" />
-          <SummaryTile label="Excluded" value={conversion.excluded_count} tone="text-muted" />
-          {tierEntries.length > 0 ? (
+          <SummaryTile label="Excluded" value={conversion.excluded_items.length} tone="text-muted" />
+          {conversion.counts.size > 0 ? (
             <Tile className="gap-2 p-4">
               <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-faint">Resolution tiers</span>
               <div className="flex flex-wrap gap-1.5">
-                {tierEntries.map(([key, count]) => {
+                {[...conversion.counts].map(([key, count]) => {
                   const [label, tone] = resolutionChip(key);
                   return <Chip key={key} tone={tone} className="font-mono tabular-nums">{`${label} ${count}`}</Chip>;
                 })}
@@ -296,8 +258,8 @@ export function EvalPlannerConversion({
           const active = filter === key;
           return (
             <button key={key} type="button" aria-pressed={active} className={pillClass(active)} onClick={() => setFilter(key)}>
-              <span className="font-medium">{label}</span>
-              <span className="font-mono text-[10.5px] tabular-nums text-faint">{filterCounts.get(key) ?? 0}</span>
+              <span className="font-medium">{label}</span>{" "}
+              <span className="font-mono text-[10.5px] tabular-nums text-faint">{rows[key].length}</span>
             </button>
           );
         })}
@@ -347,7 +309,7 @@ function SummaryTile({ label, value, tone = "text-text", detail = "" }: {
 /** Render one in-scope conversion item row inside the divided component list. */
 function ConversionRow({ item }: { item: ConversionItem }) {
   const [resLabel, resTone] = resolutionChip(item.resolution);
-  const fidEntry = item.fidelity ? (FIDELITY_META.get(item.fidelity) ?? ([item.fidelity, "neutral"] as const)) : null;
+  const [fidLabel, fidTone] = FIDELITY_META.get(item.fidelity) ?? [item.fidelity, "neutral"];
   const method = item.method && item.method !== "none" ? item.method : "";
   const intercept = item.intercept_mode && item.intercept_mode !== "none" ? item.intercept_mode : "";
   const hasMeta = Boolean(
@@ -365,7 +327,7 @@ function ConversionRow({ item }: { item: ConversionItem }) {
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Chip tone={resTone}>{resLabel}</Chip>
-          {fidEntry ? <Chip tone={fidEntry[1]}>{fidEntry[0]}</Chip> : null}
+          <Chip tone={fidTone}>{fidLabel}</Chip>
           {isGap(item) ? <Chip tone="err">Action needed</Chip> : null}
         </div>
       </div>
@@ -425,7 +387,7 @@ function ConversionRow({ item }: { item: ConversionItem }) {
   );
 }
 
-/** Render a titled block of grounded notice lines when non-empty. */
+/** Show the notice title and lines together when there are entries. */
 function NoticeList({ title, items, className }: { title: string; items: readonly string[]; className: string }) {
   if (items.length === 0) return null;
   return (
