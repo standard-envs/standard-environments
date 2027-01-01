@@ -77,17 +77,6 @@ function asCount(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
-/** Parse a count record into a safe Map, ignoring prototype keys. */
-function asCountMap(value: unknown): Map<string, number> {
-  const map = new Map<string, number>();
-  if (!isRecord(value)) return map;
-  for (const [key, raw] of Object.entries(value)) {
-    const count = asCount(raw);
-    if (!isPrototypeKey(key) && count !== null) map.set(key, count);
-  }
-  return map;
-}
-
 /** Parse an unknown array through a row parser, dropping invalid rows. */
 function parseList<T>(raw: unknown, parse: (row: unknown) => T | null): { items: T[]; dropped: number } {
   if (!Array.isArray(raw)) return { items: [], dropped: 0 };
@@ -155,9 +144,10 @@ function parseItem(row: unknown): ConversionItem | null {
   if (!isRecord(row)) return null;
   const nodeId = asText(row.node_id);
   const label = asText(row.label);
+  if (!nodeId && !label) return null;
   return {
-    node_id: nodeId || label || "unknown-node",
-    label: label || nodeId || "Unknown component",
+    node_id: nodeId || label,
+    label: label || nodeId,
     kind: asText(row.kind), provider: asText(row.provider),
     fidelity: asText(row.fidelity), resolution: asText(row.resolution),
     match_source: asText(row.match_source), match_name: asText(row.match_name), match_path: asText(row.match_path),
@@ -177,33 +167,40 @@ function parseExcluded(row: unknown): ExcludedItem | null {
   if (!isRecord(row)) return null;
   const nodeId = asText(row.node_id);
   const label = asText(row.label);
+  if (!nodeId && !label) return null;
   return {
-    node_id: nodeId || label || "unknown-node", label: label || nodeId || "Unknown component",
+    node_id: nodeId || label, label: label || nodeId,
     kind: asText(row.kind), scope_track: asText(row.scope_track), scope_reason: asText(row.scope_reason),
   };
 }
 
-/** Parse `plan.conversion` defensively and derive missing counts from valid rows. */
+/** Parse `plan.conversion` defensively and derive every count from valid rows. */
 function parseConversion(raw: unknown) {
   if (!isRecord(raw)) return null;
   const parsedItems = parseList(raw.items, parseItem);
   const parsedExcluded = parseList(raw.excluded_items, parseExcluded);
-  const counts = asCountMap(raw.counts);
-  if (counts.size === 0) {
-    for (const item of parsedItems.items) {
-      if (item.resolution && !isPrototypeKey(item.resolution)) {
-        counts.set(item.resolution, (counts.get(item.resolution) ?? 0) + 1);
-      }
+  const counts = new Map<string, number>();
+  const fidelityCounts = new Map<string, number>();
+  for (const item of parsedItems.items) {
+    if (item.resolution && !isPrototypeKey(item.resolution)) {
+      counts.set(item.resolution, (counts.get(item.resolution) ?? 0) + 1);
+    }
+    if (item.fidelity && !isPrototypeKey(item.fidelity)) {
+      fidelityCounts.set(item.fidelity, (fidelityCounts.get(item.fidelity) ?? 0) + 1);
     }
   }
+  const hasCollectorField = asCount(raw.collector_count) !== null;
+  const collectorCount = hasCollectorField
+    ? parsedItems.items.filter((item) => item.kind === "state_collector").length
+    : null;
   return {
     generated_at: asText(raw.generated_at),
     counts,
-    fidelity_counts: asCountMap(raw.fidelity_counts),
-    collector_count: asCount(raw.collector_count),
-    gap_count: asCount(raw.gap_count) ?? parsedItems.items.filter(isGap).length,
-    in_scope_count: asCount(raw.in_scope_count) ?? parsedItems.items.length,
-    excluded_count: asCount(raw.excluded_count) ?? parsedExcluded.items.length,
+    fidelity_counts: fidelityCounts,
+    collector_count: collectorCount,
+    gap_count: parsedItems.items.filter(isGap).length,
+    in_scope_count: parsedItems.items.length,
+    excluded_count: parsedExcluded.items.length,
     items: parsedItems.items,
     excluded_items: parsedExcluded.items,
     dropped_count: parsedItems.dropped + parsedExcluded.dropped,

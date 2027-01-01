@@ -274,6 +274,9 @@ it("filters with native aria-pressed group honoring needs_agent_action without t
 it("handles missing, unknown, prototype-named, and malformed conversion fields safely", async () => {
   const user = userEvent.setup();
   const plan = samplePlan({
+    in_scope_count: 99,
+    gap_count: 50,
+    excluded_count: 10,
     counts: {
       toString: 99,
       constructor: 42,
@@ -282,6 +285,7 @@ it("handles missing, unknown, prototype-named, and malformed conversion fields s
     items: [
       null,
       "bad-row",
+      {},
       {
         node_id: "proto-item",
         resolution: "constructor",
@@ -298,13 +302,18 @@ it("handles missing, unknown, prototype-named, and malformed conversion fields s
         resolution: "custom_tier",
       },
     ],
-    excluded_items: [null, { node_id: "ex-1" }],
+    excluded_items: [null, {}, { node_id: "ex-1" }],
   });
 
   render(<EvalPlannerConversion plan={plan} />);
 
-  expect(screen.getByText("3 conversion entries could not be displayed.")).toBeVisible();
+  expect(screen.getByText("5 conversion entries could not be displayed.")).toBeVisible();
+  expect(screen.queryByText("Unknown component")).not.toBeInTheDocument();
   const summary = screen.getByRole("region", { name: "Conversion summary" });
+  expect(within(summary).getByText("In scope").parentElement).toHaveTextContent("In scope2");
+  expect(within(summary).getByText("Unresolved gaps").parentElement).toHaveTextContent("Unresolved gaps1");
+  expect(within(summary).getByText("Matched").parentElement).toHaveTextContent("Matched1");
+  expect(within(summary).getByText("Excluded").parentElement).toHaveTextContent("Excluded1");
   expect(within(summary).queryByText(/toString 99/)).not.toBeInTheDocument();
   expect(within(summary).queryByText(/constructor 42/)).not.toBeInTheDocument();
   expect(within(summary).getByText("custom_tier 1")).toBeVisible();
