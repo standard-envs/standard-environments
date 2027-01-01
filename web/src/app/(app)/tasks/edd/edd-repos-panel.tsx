@@ -190,12 +190,15 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
   const missingConnection = !incompleteShelf && generationRepos.length !== repos.length;
   const disabled = writes.busy || Boolean(guard);
   const sourceAvailable = connected.has(sourceId);
+  // Open with a complete selection so a later lookup can be compared with what the writer reviewed.
   const generateDisabled = disabled || !repos.length || incompleteShelf || missingConnection;
   const generating = confirming?.action === "generate";
   const sourceError = sources.isError ? eddErrorMessage(sources.error, "Could not load GitHub repositories.") : undefined;
   let review: GenerationReview = "current";
-  if (!sources.data) {
-    review = sourceError ? "failed" : "waiting";
+  if (sourceError) {
+    review = "failed";
+  } else if (!sources.data) {
+    review = "waiting";
   } else if (generating && JSON.stringify(confirming.repos) !== JSON.stringify(generationRepos)) {
     review = "changed";
   }

@@ -302,6 +302,35 @@ describe("EddWorkspace", () => {
     expect(confirm).toBeEnabled();
   });
 
+  it("pauses generation when refreshing cached GitHub connections fails", async () => {
+    const available = useRepoSources.getMockImplementation()!();
+    const retry = vi.fn();
+    const generate = vi.spyOn(eddClient, "generateEddBoard").mockResolvedValue(sampleBoard());
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    const { rerender } = renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Generate board from repos" }));
+    const confirm = dialog.getByRole("button", { name: "Confirm generation" });
+
+    useRepoSources.mockReturnValue({ ...available, isError: true, error: new Error("Connection lookup failed"), refetch: retry });
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    expect(dialog.getByText("example/payments")).toBeVisible();
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(generate).not.toHaveBeenCalled();
+    expect(dialog.getByRole("alert")).toHaveTextContent("Connection lookup failed");
+    fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+
+    useRepoSources.mockReturnValue(available);
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(generate).toHaveBeenCalledExactlyOnceWith("payments-eval", {
+      repos: [{ repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" }],
+    }));
+  });
+
   it.each([
     ["Generate board from repos", "Generate board from repos", "Confirm generation"],
     ["Remove repo example/payments, topic/ui", "Remove repository", "Confirm removal"],
