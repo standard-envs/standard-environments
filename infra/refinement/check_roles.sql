@@ -170,7 +170,7 @@ BEGIN
       'schema %1$s belongs to %1$s',
       'schema %1$s: CREATE to %1$s, by %1$s',
       'schema %1$s: USAGE to %1$s, by %1$s']) f WHERE made
-    -- What a person's jobs work as: the rows role and its grants, excluding the service-only evidence tables.
+    -- What a person's jobs work as: the rows role and its grants, excluding service-only tables.
     UNION ALL SELECT format(f, name) FROM person, unnest(ARRAY[
       'role %1$s_rows may: inherit',
       't2s_maker is in %1$s_rows: admin, by the first superuser',
@@ -187,7 +187,8 @@ BEGIN
       '%1$s %2$s: MAINTAIN to %3$s_rows',
       '%3$s_rows has a right on %1$s %2$s']) f
      WHERE jobs AND class = 'pg_class'::regclass AND sub = 0 AND relkind IN ('r', 'p', 'v', 'm', 'f')
-       AND NOT (c.relnamespace = to_regnamespace(person) AND c.relname IN ('owner_setting_evidence', 'owner_request_evidence')
+       AND NOT (c.relnamespace = to_regnamespace(person)
+                AND c.relname IN ('owner_setting_evidence', 'owner_request_evidence', 'owner_artifact_intents')
                 AND c.relkind = 'r' AND NOT c.relispartition
                 AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits WHERE inhrelid = c.oid OR inhparent = c.oid))
     -- A closed login may do nothing: format() writes a NULL as an empty text.

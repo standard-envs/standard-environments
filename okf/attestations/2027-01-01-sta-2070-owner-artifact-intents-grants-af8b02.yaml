@@ -1,0 +1,21 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-2070-owner-artifact-intents-grants"
+  at: "2027-01-01T02:23:39.677819Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section (lines 322\u2013360) against the predicates in check_roles.sql:189\u2013193 and grant_refinement.sql:78\u201394 and the writer contract in infra/refinement/README.md:135\u2013170. The rest of the note was not read."
+  details: "Both role scripts exclude standalone owner_artifact_intents in the owner schema under the existing service-only table conditions."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-2070-owner-artifact-intents-grants"
+  at: "2027-01-01T02:24:51.399220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact follows the control-plane note. Searched for refinement, the three service-only table names and both SQL script names. Read lines 179\u2013187 on refinement connection capacity. The rest of the note was not read."
+  details: "The table privilege change does not alter connection capacity."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-2070-owner-artifact-intents-grants"
+  at: "2027-01-01T02:24:53.255227Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact follows the control-plane note. Searched for refinement, the three service-only table names and both SQL script names. Read lines 188\u2013199 on refinement job usage. The rest of the note was not read."
+  details: "The table privilege change does not alter job metering."
