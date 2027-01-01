@@ -375,3 +375,55 @@ it("keeps the catalog open with one Retry when a status refresh fails", async ()
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(screen.getByText("cart")).toBeVisible();
 });
+
+it("drops a missing draft on save even if the next read fails", { timeout: 2000 }, async () => {
+  const failed = Promise.withResolvers<void>();
+  const { routes, client } = open("&plan=shop", {
+    ["POST " + SAVE]: () => Response.json({ detail: "Eval artifact not found" }, { status: 404 }),
+  });
+  expect(await screen.findByText("Retry billing")).toBeVisible();
+  routes.set("GET /eval-planner/plans/shop", () => {
+    failed.resolve();
+    return Response.json({}, { status: 503 });
+  });
+  routes.set("GET /eval-planner/plans", () => Response.json({ format: 1, plans: [OTHER] }));
+  press("Save to library");
+  expect(await screen.findByText("Draft not found.", {}, { timeout: 500 })).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("option", { name: "Checkout" })).toBeNull());
+  refresh();
+  await failed.promise;
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByRole("alert")).toHaveTextContent("Draft not found.");
+  expect(screen.queryByText("Retry billing")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Retry|Save to library|Delete draft/ })).toBeNull();
+  routes.delete("GET /eval-planner/plans/shop");
+  routes.delete("GET /eval-planner/plans");
+  refresh();
+  expect(await screen.findByText("Retry billing")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("ignores a stale read that arrives after a delete 404", { timeout: 2000 }, async () => {
+  const reply = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const { routes, client } = open("&plan=shop", {
+    "POST /eval-planner/plans/shop/delete": () => Response.json({ detail: "Plan not found" }, { status: 404 }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Delete draft" }));
+  routes.set("GET /eval-planner/plans/shop", () => {
+    started.resolve();
+    return reply.promise;
+  });
+  refresh();
+  await started.promise;
+  press("Confirm delete");
+  expect(await screen.findByText("Draft not found.")).toBeVisible();
+  await act(async () => reply.resolve(Response.json(detail())));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.queryByText("Retry billing")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Draft not found.");
+  routes.delete("GET /eval-planner/plans/shop");
+  refresh();
+  expect(await screen.findByText("Retry billing")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});

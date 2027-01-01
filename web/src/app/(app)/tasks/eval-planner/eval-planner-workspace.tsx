@@ -109,13 +109,22 @@ function Workspace({ userId }: { userId: string }) {
   const [creating, setCreating] = useState(false);
   const [saves, setSaves] = useState(() => new Map<string, SaveState>());
 
-  /** Release the previous request after a receipt or explicit reload. */
+  /** Forget the previous save for this draft. */
   function clearSave(plan: string) {
     setSaves((old) => {
       const next = new Map(old);
       next.delete(plan);
       return next;
     });
+  }
+
+  /** Stop an older read from restoring a draft the write found missing or deleted. */
+  function discardDraft(plan: string) {
+    clearSave(plan);
+    const key = draftKey(plan);
+    void client.cancelQueries({ queryKey: key, exact: true });
+    client.setQueryData(key, null);
+    void client.invalidateQueries({ queryKey: listKey });
   }
 
   const save = useMutation({
@@ -133,7 +142,8 @@ function Workspace({ userId }: { userId: string }) {
     },
     onError: (error, { plan, body }) => {
       if (error instanceof DatasetRequestError && error.status === 404) {
-        void client.invalidateQueries({ queryKey: draftKey(plan) });
+        discardDraft(plan);
+        return;
       }
       setSaves((old) => new Map(old).set(plan, { error, retry: uncertain(error) ? body : undefined }));
     },
@@ -163,14 +173,12 @@ function Workspace({ userId }: { userId: string }) {
     remove.mutate({ plan, body }, {
       onError: (error) => {
         if (error instanceof DatasetRequestError && error.status === 404) {
-          client.setQueryData(draftKey(plan), null);
-          void client.invalidateQueries({ queryKey: listKey });
+          discardDraft(plan);
+          remove.reset();
         }
       },
       onSuccess: () => {
-        clearSave(plan);
-        client.setQueryData(draftKey(plan), null);
-        void client.invalidateQueries({ queryKey: listKey });
+        discardDraft(plan);
         if (new URLSearchParams(window.location.search).get("plan") === plan) show(null, "catalog");
       },
     });

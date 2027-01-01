@@ -50,7 +50,7 @@ live event stream; the app adds no polling.
 Open `/tasks?section=eval-planner` for the App Library. A `plan` parameter
 selects the Plan view unless `view=catalog` or `view=plan` specifies the view.
 The workspace checks ID syntax before reading a draft. A malformed ID or a
-404 on a draft read, including a refresh, shows “Draft not found.” in Plan
+404 on a draft read, refresh, save or delete shows “Draft not found.” in Plan
 without retry, save or delete controls for that draft.
 
 Signed-in owners can create drafts, save a version to the
