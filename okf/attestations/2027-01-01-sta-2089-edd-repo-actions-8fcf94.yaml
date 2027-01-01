@@ -106,3 +106,33 @@
   kind: reread
   status: pass
   method: "Reread both ADRs. Checked branch grouping and request order in refinement_edd, per-folder filtering, shared budgets and cleanup in repo_tree_scan, and the credential scanner handling of partial dotenv lines. Compared tree fields with the companion validators at 57fb632e."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
