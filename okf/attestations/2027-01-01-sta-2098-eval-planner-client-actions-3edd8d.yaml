@@ -1,0 +1,7 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/sta-2098"
+  at: "2027-01-01T07:15:30.178978Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-2095 and STA-2098 paragraphs at lines 117-126 against web/rest-inventory.json rows for the fourteen eval-planner paths and the generator output. Did not re-read the rest of the note."
+  details: "STA-2098 calls the seven STA-2095 routes, so traces and the three previews are page-read."
