@@ -648,3 +648,22 @@ def test_the_random_diagnostics_are_read_only_from_a_regular_file(
     (tmp_path / "random" / "errors").unlink()
     (tmp_path / "random" / "errors").write_text("pid 7 (x): open counter: EACCES\n")
     assert ep._random_fallbacks(rt) == ["pid 7 (x): open counter: EACCES"]
+
+
+def test_given_both_credentials_neither_is_left_for_the_harness(tmp_path, monkeypatch):
+    """The API key is used; the OAuth token is removed too, so the harness, which
+    inherits this process's environment, sees neither."""
+    from resumable_evals import orchestrator
+
+    monkeypatch.setenv("KEY_VAR", "sk-test")
+    monkeypatch.setenv("TOKEN_VAR", "oauth-test")
+    seen = {}
+    monkeypatch.setattr(
+        orchestrator.Episode,
+        "run",
+        lambda self: seen.setdefault("env", dict(os.environ)) and {"status": "ok"},
+    )
+    argv = ["--episode", str(tmp_path / "ep"), "--image", "img"]
+    creds = ["--api-key-env", "KEY_VAR", "--oauth-token-env", "TOKEN_VAR"]
+    orchestrator.main([*argv, *creds, "--", "harness"])
+    assert "KEY_VAR" not in seen["env"] and "TOKEN_VAR" not in seen["env"]

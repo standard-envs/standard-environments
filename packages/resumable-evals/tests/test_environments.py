@@ -128,3 +128,23 @@ def test_a_relative_working_directory_gives_paths_the_harness_can_open(
     argv, host_env, cwd = rt.command(["cat", path], {})
     done = subprocess.run(argv, env=host_env, cwd=cwd, capture_output=True, text=True)
     assert done.stdout == "{}" and Path(rt.workdir).is_absolute()
+
+
+def test_a_failed_start_leaves_no_container_behind(monkeypatch):
+    """If docker cp fails after docker create, the container and its volumes are
+    removed rather than left for the next start."""
+    calls = []
+
+    def docker(*args, check=True, input=None):
+        """Create works; cp fails."""
+        calls.append(args[0])
+        if args[0] == "cp":
+            raise RuntimeError("docker cp failed: no space left on device")
+        return ""
+
+    monkeypatch.setattr(environments, "_docker", docker)
+    env = environments.DockerEnvironment("img", "test-cp-fails", volumes={"d": "/d"})
+    with pytest.raises(RuntimeError, match="no space"):
+        env.start({})
+    after = calls[calls.index("cp") + 1 :]
+    assert after[:1] == ["rm"] and "volume" in after, calls

@@ -114,7 +114,7 @@ Both exit 1 at the timeout. A missing directory on the path is waited for too: t
 
 ## Status
 
-Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 133 tests; 26 of them run in Docker:
+Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 136 tests; 26 of them run in Docker:
 
 - A container killed mid-episode is rebuilt from its image, and the episode finishes with nothing done twice. `date` inside the container read the pinned step time in both runs.
 - A container running Postgres is killed mid-episode. On the fresh database, the re-executed inserts return the same ids and `created_at`, each exactly its step's pinned time. With the randomness shim, `gen_random_uuid()` replays too. Without the shim, the rebuild diverges on it.
@@ -187,7 +187,7 @@ The model proxy holds the credential and forwards model calls to the provider, s
 ## Development
 
 ```sh
-uv run pytest packages/resumable-evals              # 107 tests, no Docker
+uv run pytest packages/resumable-evals              # 110 tests, no Docker
 uv run pytest packages/resumable-evals -m docker    # the 26 Docker tests
 uv run ruff check packages/resumable-evals
 ```

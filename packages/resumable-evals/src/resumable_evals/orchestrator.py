@@ -910,6 +910,8 @@ def main(argv: list[str] | None = None) -> int:
     # inherits the credential
     if args.api_key_env:
         headers = api_key_headers(os.environ.pop(args.api_key_env))
+        if args.oauth_token_env:  # unused, yet not left for the harness to inherit
+            os.environ.pop(args.oauth_token_env, None)
     elif args.oauth_token_env:
         headers = oauth_headers(os.environ.pop(args.oauth_token_env))
     episode = Episode(

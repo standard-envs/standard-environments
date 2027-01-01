@@ -8,7 +8,9 @@
 # then fails creating its per-PID semaphore and exits.
 FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS libfaketime
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential git ca-certificates
-RUN git clone --depth 1 --branch v0.9.14 https://github.com/wolfcw/libfaketime /src \
+# v0.9.14, by commit: a tag can be moved
+RUN git init -q /src && git -C /src fetch -q --depth 1 https://github.com/wolfcw/libfaketime \
+    c88b79b4e9cc1c94294037b4677b69185861c2a1 && git -C /src checkout -q FETCH_HEAD \
  && make -C /src/src libfaketime.so.1
 COPY --from=randpin randpin.c /randpin/
 RUN gcc -O2 -Wall -shared -fPIC -o /randpin/librandpin.so /randpin/randpin.c -ldl -lpthread

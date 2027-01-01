@@ -223,23 +223,27 @@ class DockerEnvironment:
         # and the randomness shim's counter directory, writable by every user
         # (Postgres runs as its own).
         staged = {"clock": self._staged_clock} if self._staged_clock is not None else {}
-        _docker(
-            "cp",
-            "-",
-            f"{self.name}:{os.path.dirname(os.path.dirname(CONTAINER_CLOCK))}/",
-            input=_tar(
-                os.path.basename(os.path.dirname(CONTAINER_CLOCK)),
-                staged,
-                {os.path.basename(CONTAINER_RANDOM): 0o777},
-            ),
-        )
-        _docker("start", self.name)  # returns once the container's process runs
-        self._running = True
-        if not self.alive():  # it exited already
-            raise RuntimeError(
-                f"container {self.name} did not start: "
-                f"{_docker('logs', self.name, check=False)}"
+        try:
+            _docker(
+                "cp",
+                "-",
+                f"{self.name}:{os.path.dirname(os.path.dirname(CONTAINER_CLOCK))}/",
+                input=_tar(
+                    os.path.basename(os.path.dirname(CONTAINER_CLOCK)),
+                    staged,
+                    {os.path.basename(CONTAINER_RANDOM): 0o777},
+                ),
             )
+            _docker("start", self.name)  # returns once the container's process runs
+            self._running = True
+            if not self.alive():  # it exited already
+                raise RuntimeError(
+                    f"container {self.name} did not start: "
+                    f"{_docker('logs', self.name, check=False)}"
+                )
+        except BaseException:  # leave no container or volumes behind a failed start
+            self.stop()
+            raise
 
         def command(argv: list[str], env: dict[str, str]) -> Command:
             """``docker exec`` of ``argv`` in the working directory with ``env``."""
