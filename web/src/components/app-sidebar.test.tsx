@@ -8,6 +8,7 @@ import {
 } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import TraceGroupPage from "@/app/(app)/tasks/traces/[groupId]/page";
 import { AnalyticsConsentProvider } from "@/components/analytics-consent";
+import type { UserMenuHeaderSlotProps } from "@/components/user-profile-menu";
 import { DocsProvider } from "@/lib/docs-context";
 import * as identityStore from "@/lib/identity-store";
 import { activeWorkflowsSection } from "@/lib/nav";
@@ -268,6 +269,40 @@ describe("AppSidebar navigation", () => {
       expect(within(dialog).getByRole("link", { name: "Organizations" })).toHaveAttribute("href", "/settings?section=organizations");
     } finally {
       vi.doUnmock("@/app/(app)/tasks/tasks-extensions");
+      vi.doUnmock("@/components/shell-footer-extensions");
+      vi.resetModules();
+    }
+  });
+
+  it.each(["mobile", "desktop"])("dismisses the %s account menu and enclosing drawer on same-page header navigation", async (layout) => {
+    vi.resetModules();
+    /** Activate a deployment action without changing the current URL. */
+    function BalanceHeader({ onNavigate }: UserMenuHeaderSlotProps) {
+      return <button type="button" onClick={onNavigate}>Balance</button>;
+    }
+    vi.doMock("@/components/shell-footer-extensions", () => ({
+      EXTRA_USER_MENU_HEADER_SLOTS: [BalanceHeader],
+      EXTRA_USER_MENU_ITEMS: [],
+    }));
+    try {
+      const { AppSidebar: MockedSidebar } = await import("./app-sidebar");
+      const { DocsProvider: MockedDocs } = await import("@/lib/docs-context");
+      navState.pathname = "/settings";
+      navState.search = "section=usage";
+      const user = userEvent.setup();
+      render(<MockedDocs><MockedSidebar /></MockedDocs>);
+
+      const mobile = layout === "mobile";
+      if (mobile) await user.click(screen.getByRole("button", { name: "Open navigation" }));
+      const sidebar = mobile
+        ? screen.getByRole("dialog", { name: "Navigation" })
+        : screen.getByRole("complementary", { name: "Sidebar" });
+      await user.click(sidebar.querySelector<HTMLButtonElement>("[data-user-menu-trigger]")!);
+      const menu = screen.getByRole("dialog", { name: "Account menu" });
+      await user.click(within(menu).getByRole("button", { name: "Balance" }));
+      expect(menu).not.toBeInTheDocument();
+      if (mobile) expect(sidebar).not.toBeInTheDocument();
+    } finally {
       vi.doUnmock("@/components/shell-footer-extensions");
       vi.resetModules();
     }
