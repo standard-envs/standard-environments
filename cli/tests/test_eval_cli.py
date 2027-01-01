@@ -276,6 +276,23 @@ def test_revision_mismatch(signed: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert not (signed / "edd-art-1").exists()
 
 
+def test_path_in_both_tables_refuses(
+    signed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A path named in both state-pack tables is refused."""
+    manifest, archive = _artifact("state-packs", {"scenario/run.sh": b"#!/bin/sh\n"})
+    manifest["files"]["scenario/run.sh"] = manifest["scenario_files"]["scenario/run.sh"]
+    base = "/refinement/eval-artifacts/state-packs/art-1"
+    _serve(
+        monkeypatch,
+        {base: (200, json.dumps(manifest).encode()), f"{base}/archive": (200, archive)},
+    )
+    result = CliRunner().invoke(app, ["eval", "pull", "state-packs", "art-1"])
+    assert result.exit_code == 2
+    assert "both file tables" in result.output
+    assert not (signed / "state-packs-art-1").exists()
+
+
 def test_malformed_manifest_refuses(
     signed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

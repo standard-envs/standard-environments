@@ -94,7 +94,13 @@ def _declared(manifest: dict, section: str) -> dict[str, dict]:
     """The manifest's declared files, both tables for a state pack."""
     files = _table(manifest, "files")
     if section == "state-packs":
-        files = {**files, **_table(manifest, "scenario_files")}
+        scenario = _table(manifest, "scenario_files")
+        shared = set(files) & set(scenario)
+        if shared:
+            raise _push.PushRefused(
+                f"manifest lists {sorted(shared)[0]} in both file tables"
+            )
+        files = {**files, **scenario}
     return files
 
 
