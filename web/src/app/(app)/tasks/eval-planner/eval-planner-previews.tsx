@@ -78,15 +78,16 @@ function ContractTiles({ contract }: { contract: Record<string, unknown> }) {
 function FilesView({ preview }: { preview: EvalPlanPreview }) {
   const files = new Map(Object.entries(preview.files).filter(([name]) => Object.hasOwn(preview.files, name)));
   const names = [...files.keys()].sort();
-  const [chosen, setChosen] = useState(names[0] ?? "");
-  // A refresh can drop the chosen name; fall back to the first file that exists now.
-  const shown = names.includes(chosen) ? chosen : names[0] ?? "";
-  const text = files.get(shown) ?? "";
+  const first = names[0] ?? "";
+  const [chosen, setChosen] = useState(first);
+  // A refresh can drop the chosen file, so the choice itself moves to the first file and stays there.
+  if (chosen !== first && !names.includes(chosen)) setChosen(first);
+  const text = files.get(chosen) ?? "";
   return (
     <div>
       <div role="group" aria-label="Files">
         {names.map((name) => (
-          <Choice key={name} pressed={name === shown} label={`${name} ${byteCount(files.get(name) ?? "")} B`} onPick={() => setChosen(name)} />
+          <Choice key={name} pressed={name === chosen} label={`${name} ${byteCount(files.get(name) ?? "")} B`} onPick={() => setChosen(name)} />
         ))}
       </div>
       <pre className="text-text">{text}</pre>

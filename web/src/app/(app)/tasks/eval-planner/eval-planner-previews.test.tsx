@@ -75,6 +75,9 @@ describe("EvalPlannerPreviews", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("cee")).toBeInTheDocument();
     expect(screen.queryByText("bee")).not.toBeInTheDocument();
+    scaffold.mockResolvedValueOnce({ format: 1 as const, files: { ...FILES.files, "c.txt": "cee" }, contract: {} });
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: "b.txt 3 B" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it.each([
