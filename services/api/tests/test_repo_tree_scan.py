@@ -127,6 +127,27 @@ def test_scopes_paths_without_exposing_excluded_folders() -> None:
         assert scan.extract_repo_tree(io.BytesIO(data), folder=folder).files == files
 
 
+@pytest.mark.parametrize("project", ["", "apps/web/"])
+@pytest.mark.parametrize("folder", [".github", ".github/workflows"])
+def test_scoped_workflows_keep_the_detector_path(project: str, folder: str) -> None:
+    """Keep Actions paths without including siblings outside the selected folder."""
+    workflow = ".github/workflows/release.yml"
+    data = _archive(
+        {
+            project + workflow: b"on: workflow_dispatch\n",
+            project + ".github/setup.py": b"# setup",
+            project + ".github/workflows/nested/ignored.yaml": b"on: push",
+            project + ".github/workflows/.env": b"private",
+            project + "other.py": b"# sibling",
+            "apps/api/" + workflow: b"on: push",
+        }
+    )
+    expected = {workflow: "on: workflow_dispatch\n"}
+    if folder == ".github":
+        expected[".github/setup.py"] = "# setup"
+    assert scan.extract_repo_tree(data, folder=project + folder).files == expected
+
+
 @pytest.mark.parametrize(
     "name", ["../demo.py", "/demo.py", "C:/demo.py", r"dir\demo.py"]
 )

@@ -77,7 +77,8 @@ _NOISE_DIRS = {
     "jobs",
     "examples",
 }
-_HIDDEN_DIRS = {".github", ".claude-plugin", ".devcontainer"}
+_WORKFLOWS = PurePosixPath(".github/workflows")
+_HIDDEN_DIRS = {_WORKFLOWS.parent.name, ".claude-plugin", ".devcontainer"}
 _ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
 _LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum"}
 _COMPOSE = re.compile(r"(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml", re.IGNORECASE)
@@ -87,7 +88,7 @@ _PLATFORM_KEY = platform_key(DEFAULT_KEY_PREFIX)
 
 @dataclass(frozen=True, slots=True)
 class ExtractedRepoTree:
-    """Text relative to the scan folder, with omission warnings."""
+    """Text keyed by detector paths, with omission warnings."""
 
     files: dict[str, str] = field(repr=False)
     warnings: tuple[str, ...]
@@ -177,6 +178,14 @@ def _excluded(parts: list[str]) -> bool:
     )
 
 
+def _detector_root(scope: list[str]) -> int:
+    """Strip the selected folder except for the prefix GitHub Actions requires."""
+    for prefix in (_WORKFLOWS.parts, _WORKFLOWS.parent.parts):
+        if tuple(scope[-len(prefix) :]) == prefix:
+            return len(scope) - len(prefix)
+    return len(scope)
+
+
 def _detector_input(path: PurePosixPath) -> bool:
     """Select Compose, workflows, manifests and code below the scan folder."""
     name, suffix = path.name.lower(), path.suffix.lower()
@@ -188,10 +197,7 @@ def _detector_input(path: PurePosixPath) -> bool:
         or name == "dockerfile"
         or name.startswith("dockerfile.")
         or name.endswith(".dockerfile")
-        or (
-            path.parent.as_posix() == ".github/workflows"
-            and suffix in {".yaml", ".yml"}
-        )
+        or (path.parent == _WORKFLOWS and suffix in {".yaml", ".yml"})
     ):
         return True
     if folders & _NOISE_DIRS:
@@ -245,6 +251,7 @@ def extract_repo_tree(
 ) -> ExtractedRepoTree:
     """Validate a GitHub tarball and keep eligible text below the optional folder."""
     scope = _path_parts(folder) if folder else []
+    start = _detector_root(scope)
     root: str | None = None
     paths: dict[str, _ArchivePath] = {}
     files: dict[str, str] = {}
@@ -266,7 +273,7 @@ def extract_repo_tree(
                 or len(parts) <= len(scope)
             ):
                 continue
-            path = PurePosixPath(*parts[len(scope) :])
+            path = PurePosixPath(*parts[start:])
             if _excluded(parts) or not _detector_input(path):
                 continue
             if member.type not in _REGULAR_TYPES:

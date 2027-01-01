@@ -28,3 +28,9 @@
   kind: reread
   status: pass
   method: "Reread both ADRs against the shared scanner and archive reader, ownership and GitHub access checks, EDD limits and write flow. Compared aggregate and per-tree limits with the refinement service."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T06:42:44.459181Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0131 and the repository scan section of repo-sources against the archive scope filter, detector paths and GitHub Actions detector for root and nested projects."

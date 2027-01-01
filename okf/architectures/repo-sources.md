@@ -179,7 +179,10 @@ tarball by the resolved SHA and requests revocation of the per-use installation 
 when the scan exits. [ADR-0131](../adrs/adr-0131-authorized-repository-tree-scans.md)
 
 The scanner streams the archive in memory and returns UTF-8 text keyed by paths relative
-to the requested folder, or to the repository root when no folder is set. It refuses unsafe
+to the requested folder, or to the repository root when no folder is set. When the
+selection ends in `.github` or `.github/workflows`, keys retain that suffix so the
+Actions detector sees `.github/workflows/release.yml` even within a subproject.
+The scanner still excludes files outside the selection. It refuses unsafe
 member paths, multiple roots, duplicate paths, paths that collide after Unicode NFC
 normalization and case folding, and conflicts between files and directories. It skips
 links and other non-regular entries. It selects Compose, Dockerfiles, GitHub Actions
