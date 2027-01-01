@@ -89,3 +89,17 @@
   status: pass
   method: "Read the ADR repository paragraph, docs-authoring EDD summary and Workspace guide against eddRepoWriteFilter, the workspace delete target and both submit guards, and the repository panel. Other sections were outside this reread."
   details: "Open delete confirmation blocks repository writes for its own board, and a pending write for that target blocks Confirm delete even after selecting another board."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T19:37:21.157305Z"
+  kind: reread
+  status: pass
+  method: "Read the revised ADR repository paragraph, EDD guide summary and Workspace instructions against the narrowed repository panel, workspace write guards and shared source lookup. Other sections were outside this reread."
+  details: "Hub lists attachments and lets writers scan connected repositories or confirm attachment removal. The guide covers lookup Retry, draft and board-write guards, and conflict recovery. Generation remains documented in the existing API contract and is tracked separately for Hub under STA-2116."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T19:37:21.157305Z"
+  kind: reread
+  status: pass
+  method: "Read the revised ADR repository paragraph, EDD guide summary and Workspace instructions against the narrowed repository panel, workspace write guards and shared source lookup. Other sections were outside this reread."
+  details: "Hub lists attachments and lets writers scan connected repositories or confirm attachment removal. The guide covers lookup Retry, draft and board-write guards, and conflict recovery. Generation remains documented in the existing API contract and is tracked separately for Hub under STA-2116."

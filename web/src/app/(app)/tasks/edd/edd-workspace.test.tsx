@@ -161,21 +161,15 @@ afterEach(() => {
 });
 
 describe("EddWorkspace", () => {
-  it("scans a GitHub branch and regenerates from the stored selection", async () => {
+  it("scans a GitHub branch and displays the stored attachment", async () => {
     const attached = sampleBoard({ repos: [ATTACHED_REPO] });
     const scan = vi.spyOn(eddClient, "scanEddRepo").mockImplementation(async () => {
       vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(attached);
       return attached;
     });
-    const generated = sampleBoard({ repos: [ATTACHED_REPO], paths: [{ id: "regenerated", name: "Regenerated checkout" }] });
-    const generate = vi.spyOn(eddClient, "generateEddBoard").mockImplementation(async () => {
-      vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(generated);
-      return generated;
-    });
 
     renderWorkspace();
     const panel = within(await screen.findByRole("region", { name: "Repositories" }));
-    expect(panel.getByRole("button", { name: "Generate board from repos" })).toBeDisabled();
     fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
     fireEvent.change(panel.getByLabelText("Branch"), { target: { value: " topic/ui " } });
     fireEvent.click(panel.getByRole("button", { name: "Scan GitHub repo" }));
@@ -183,14 +177,9 @@ describe("EddWorkspace", () => {
     expect(await panel.findByText("1 discovered item")).toBeVisible();
     expect(panel.getByText("topic/ui")).toBeVisible();
     expect(scan).toHaveBeenCalledWith("payments-eval", { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" });
-    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Generate board from repos" })).getByRole("button", { name: "Confirm generation" }));
-
-    expect(await screen.findByDisplayValue("Regenerated checkout")).toBeVisible();
-    expect(generate).toHaveBeenCalledWith("payments-eval", { repos: [{ repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" }] });
   });
 
-  it("removes an unreplayable attachment before generating from every GitHub selection", async () => {
+  it("confirms removal of a legacy attachment and refreshes the board and list", async () => {
     const legacy = { id: "portable-fixture", name: "Portable fixture", role: "template", path: "fixture", discovered: [] };
     const defaultScope = {
       ...ATTACHED_REPO, id: "example-payments-2", path: REPO_SOURCE_ID + "/default/services/pay%20ments", discovered: [],
@@ -202,14 +191,11 @@ describe("EddWorkspace", () => {
       read.mockResolvedValue(updated);
       return updated;
     });
-    const generate = vi.spyOn(eddClient, "generateEddBoard").mockResolvedValue(updated);
     const { client } = renderWorkspace();
     const panel = within(await screen.findByRole("region", { name: "Repositories" }));
 
     expect(panel.getByText("Default branch")).toBeVisible();
     expect(panel.getByText("services/pay ments")).toBeVisible();
-    expect(panel.getByText("Generation requires a GitHub scan selection for each attached repository.")).toBeVisible();
-    expect(panel.getByRole("button", { name: "Generate board from repos" })).toBeDisabled();
     const removeButton = panel.getByRole("button", { name: "Remove repo Portable fixture" });
     fireEvent.click(removeButton);
     fireEvent.click(within(screen.getByRole("dialog", { name: "Remove repository" })).getByRole("button", { name: "Cancel" }));
@@ -222,137 +208,58 @@ describe("EddWorkspace", () => {
     expect(client.getQueryData(eddKeys.board(USER_ID, "payments-eval"))).toEqual(updated);
     expect(read).toHaveBeenCalledTimes(2);
     expect(list).toHaveBeenCalledTimes(2);
-    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Generate board from repos" })).getByRole("button", { name: "Confirm generation" }));
-    await waitFor(() => expect(generate).toHaveBeenCalledWith("payments-eval", { repos: [
-      { repo_source_id: REPO_SOURCE_ID, folder: "services/pay ments" },
-      { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" },
-    ] }));
   });
 
-  it("confirms the connected repository and exact branch and folder before generation", async () => {
-    const stored = { ...ATTACHED_REPO, name: "example/old-name", path: ATTACHED_REPO.path + "/old%20scope" };
-    const root = { ...ATTACHED_REPO, id: "payments-root", path: REPO_SOURCE_ID + "/default" };
-    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [stored, root] }));
-    const generate = vi.spyOn(eddClient, "generateEddBoard").mockResolvedValue(sampleBoard());
-    const { client } = renderWorkspace();
-    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
-    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
-
-    const confirm = within(screen.getByRole("dialog", { name: "Generate board from repos" }));
-    expect(confirm.getAllByText("example/payments")).toHaveLength(2);
-    expect(confirm.getByText("topic/ui")).toBeVisible();
-    expect(confirm.getByText("old scope")).toBeVisible();
-    expect(confirm.getByText("Default branch")).toBeVisible();
-    expect(confirm.getByText("Repository root")).toBeVisible();
-    act(() => client.setQueryData(eddKeys.board(USER_ID, "payments-eval"), sampleBoard({
-      repos: [{ ...stored, path: ATTACHED_REPO.path + "/new%20scope" }, root],
-    })));
-    expect(await confirm.findByText("The GitHub selections changed. Cancel and review them again.")).toBeVisible();
-    expect(confirm.getByRole("button", { name: "Confirm generation" })).toBeDisabled();
-    expect(generate).not.toHaveBeenCalled();
-
-    fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
-    const revised = within(screen.getByRole("dialog", { name: "Generate board from repos" }));
-    expect(revised.getByText("new scope")).toBeVisible();
-    fireEvent.click(revised.getByRole("button", { name: "Confirm generation" }));
-    await waitFor(() => expect(generate).toHaveBeenCalledExactlyOnceWith("payments-eval", { repos: [
-      { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui", folder: "new scope" },
-      { repo_source_id: REPO_SOURCE_ID },
-    ] }));
-  });
-
-  it("leaves a disconnected attachment removable while generation is unavailable", async () => {
+  it("leaves a disconnected attachment removable", async () => {
     useRepoSources.mockReturnValue({ data: [] });
     vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
     renderWorkspace();
     const panel = within(await screen.findByRole("region", { name: "Repositories" }));
 
-    expect(panel.getByRole("button", { name: "Generate board from repos" })).toBeDisabled();
+    expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeDisabled();
     expect(panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" })).toBeEnabled();
   });
 
-  it("keeps a confirmation while connected sources are temporarily unavailable", async () => {
+  it("offers Retry in the panel when the GitHub source lookup fails", async () => {
     const available = useRepoSources.getMockImplementation()!();
-    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    const retry = vi.fn();
+    useRepoSources.mockReturnValue({ isPending: true });
     const { rerender } = renderWorkspace();
     const panel = within(await screen.findByRole("region", { name: "Repositories" }));
-    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
-    const dialog = within(screen.getByRole("dialog", { name: "Generate board from repos" }));
-    const confirm = dialog.getByRole("button", { name: "Confirm generation" });
+    expect(panel.getByText("Loading GitHub repositories…")).toBeVisible();
+    expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeDisabled();
 
-    useRepoSources.mockReturnValue({ isPending: true });
-    rerender(<EddWorkspace userId={USER_ID} canWrite />);
-    expect(confirm).toBeDisabled();
-    expect(dialog.queryByText(/The GitHub selections changed/)).not.toBeInTheDocument();
-    expect(dialog.getByText("Checking GitHub connections…")).toBeVisible();
-
-    const retry = vi.fn();
     useRepoSources.mockReturnValue({ isError: true, error: new Error("Connection lookup failed"), refetch: retry });
     rerender(<EddWorkspace userId={USER_ID} canWrite />);
-    expect(confirm).toBeDisabled();
-    expect(dialog.queryByText(/The GitHub selections changed/)).not.toBeInTheDocument();
-    expect(dialog.getByRole("alert")).toHaveTextContent("Connection lookup failed");
-    fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+    expect(panel.getByRole("alert")).toHaveTextContent("Connection lookup failed");
+    fireEvent.click(panel.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
 
     useRepoSources.mockReturnValue(available);
     rerender(<EddWorkspace userId={USER_ID} canWrite />);
-    expect(confirm).toBeEnabled();
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeEnabled();
   });
 
-  it("pauses generation when refreshing cached GitHub connections fails", async () => {
-    const available = useRepoSources.getMockImplementation()!();
-    const retry = vi.fn();
-    const generate = vi.spyOn(eddClient, "generateEddBoard").mockResolvedValue(sampleBoard());
-    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
-    const { rerender } = renderWorkspace();
-    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
-    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
-    const dialog = within(screen.getByRole("dialog", { name: "Generate board from repos" }));
-    const confirm = dialog.getByRole("button", { name: "Confirm generation" });
-
-    useRepoSources.mockReturnValue({ ...available, isError: true, error: new Error("Connection lookup failed"), refetch: retry });
-    rerender(<EddWorkspace userId={USER_ID} canWrite />);
-    expect(dialog.getByText("example/payments")).toBeVisible();
-    expect(confirm).toBeDisabled();
-    fireEvent.click(confirm);
-    expect(generate).not.toHaveBeenCalled();
-    expect(dialog.getByRole("alert")).toHaveTextContent("Connection lookup failed");
-    fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
-    expect(retry).toHaveBeenCalledOnce();
-
-    useRepoSources.mockReturnValue(available);
-    rerender(<EddWorkspace userId={USER_ID} canWrite />);
-    fireEvent.click(confirm);
-    await waitFor(() => expect(generate).toHaveBeenCalledExactlyOnceWith("payments-eval", {
-      repos: [{ repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" }],
-    }));
-  });
-
-  it.each([
-    ["Generate board from repos", "Generate board from repos", "Confirm generation"],
-    ["Remove repo example/payments, topic/ui", "Remove repository", "Confirm removal"],
-  ])("keeps keyboard focus inside the confirmation opened by %s", async (openerName, dialogName, confirmName) => {
+  it("keeps keyboard focus inside the removal confirmation", async () => {
     const user = userEvent.setup();
     vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
     renderWorkspace();
     const panel = within(await screen.findByRole("region", { name: "Repositories" }));
-    const opener = panel.getByRole("button", { name: openerName });
+    const opener = panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" });
     opener.focus();
     await user.keyboard("{Enter}");
 
-    const dialog = within(screen.getByRole("dialog", { name: dialogName }));
+    const dialog = within(screen.getByRole("dialog", { name: "Remove repository" }));
     const cancel = dialog.getByRole("button", { name: "Cancel" });
-    const confirm = dialog.getByRole("button", { name: confirmName });
+    const confirm = dialog.getByRole("button", { name: "Confirm removal" });
     expect(cancel).toHaveFocus();
     await user.tab({ shift: true });
     expect(confirm).toHaveFocus();
     await user.tab();
     expect(cancel).toHaveFocus();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Remove repository" })).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
   });
 
@@ -385,11 +292,11 @@ describe("EddWorkspace", () => {
       .mockResolvedValueOnce(first)
       .mockImplementation((id) => id === first.id ? refresh.promise : Promise.resolve(second));
     vi.mocked(eddClient.fetchEddBoards).mockResolvedValue({ boards: [first, second] });
-    vi.spyOn(eddClient, "generateEddBoard").mockReturnValue(refusal.promise);
+    vi.spyOn(eddClient, "removeEddRepo").mockReturnValue(refusal.promise);
     const { client } = renderWorkspace({ client: createQueryClient() });
     const panel = within(await screen.findByRole("region", { name: "Repositories" }));
-    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Generate board from repos" })).getByRole("button", { name: "Confirm generation" }));
+    fireEvent.click(panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Remove repository" })).getByRole("button", { name: "Confirm removal" }));
     await panel.findByText("Updating repositories…");
 
     const picker = screen.getByLabelText("EDD board");
@@ -408,7 +315,7 @@ describe("EddWorkspace", () => {
 
     fireEvent.change(picker, { target: { value: first.id } });
     expect(await screen.findByLabelText("Path name")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Generate board from repos" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove repo example/payments, topic/ui" })).toBeDisabled();
     await act(async () => refresh.resolve(sampleBoard({ paths: [{ id: "new-path", name: "Path from another session" }] })));
     expect(await screen.findByDisplayValue("Path from another session")).toBeEnabled();
     expect(await screen.findByRole("alert")).toHaveTextContent("Board changed.");
@@ -442,7 +349,6 @@ describe("EddWorkspace", () => {
     renderWorkspace();
     const path = await screen.findByLabelText("Path name");
     const panel = within(screen.getByRole("region", { name: "Repositories" }));
-    const generate = panel.getByRole("button", { name: "Generate board from repos" });
     const remove = panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" });
     const scan = panel.getByRole("button", { name: "Scan GitHub repo" });
     fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
@@ -451,52 +357,51 @@ describe("EddWorkspace", () => {
     fireEvent.change(path, { target: { value: "Unsaved path" } });
     fireEvent.click(screen.getByRole("button", { name: "Seed First" }));
     expect(panel.getByText("Save or discard unsaved board edits before changing repositories.")).toBeVisible();
-    expect(generate).toBeDisabled();
     expect(remove).toBeDisabled();
     expect(scan).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Fake Data Specification"), { target: { value: "Seed draft" } });
     fireEvent.click(screen.getByRole("button", { name: "Paths & Probes" }));
     expect(screen.getByLabelText("Path name")).toHaveValue("Unsaved path");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-    expect(generate).toBeDisabled();
+    expect(remove).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Seed First" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-    expect(generate).toBeEnabled();
+    expect(remove).toBeEnabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Agent Loop & Briefs" }));
     const model = screen.getByLabelText("Model / Harness");
     fireEvent.change(model, { target: { value: "Reusable harness" } });
-    expect(generate).toBeDisabled();
+    expect(remove).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Summary"), { target: { value: "First iteration" } });
     fireEvent.click(screen.getByRole("button", { name: "Log iteration" }));
-    await waitFor(() => expect(generate).toBeEnabled());
+    await waitFor(() => expect(remove).toBeEnabled());
     expect(log).toHaveBeenCalledTimes(1);
     expect(model).toHaveValue("Reusable harness");
     fireEvent.change(model, { target: { value: "Draft harness" } });
-    expect(generate).toBeDisabled();
+    expect(remove).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Discard iteration draft" }));
     expect(model).toHaveValue("Reusable harness");
-    expect(generate).toBeEnabled();
+    expect(remove).toBeEnabled();
   });
 
-  it.each(["Model / Harness", "Outcome for Primary checkout"])("allows generation after restoring %s to its saved value", async (field) => {
+  it.each(["Model / Harness", "Outcome for Primary checkout"])("allows repository removal after restoring %s to its saved value", async (field) => {
     const board = sampleBoard({ repos: [ATTACHED_REPO] });
     vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(board);
     vi.spyOn(eddClient, "logEddIteration").mockResolvedValue(board);
     renderWorkspace({ view: "agent" });
     const model = await screen.findByLabelText("Model / Harness");
-    const generate = screen.getByRole("button", { name: "Generate board from repos" });
+    const remove = screen.getByRole("button", { name: "Remove repo example/payments, topic/ui" });
     fireEvent.change(model, { target: { value: "Submitted harness" } });
     fireEvent.change(screen.getByLabelText("Summary"), { target: { value: "First iteration" } });
     fireEvent.click(screen.getByRole("button", { name: "Log iteration" }));
-    await waitFor(() => expect(generate).toBeEnabled());
+    await waitFor(() => expect(remove).toBeEnabled());
 
     const input = screen.getByLabelText(field) as HTMLInputElement | HTMLSelectElement;
     const saved = input.value;
     fireEvent.change(input, { target: { value: field === "Model / Harness" ? "Temporary harness" : "pass" } });
-    expect(generate).toBeDisabled();
+    expect(remove).toBeDisabled();
     fireEvent.change(input, { target: { value: saved } });
-    expect(generate).toBeEnabled();
+    expect(remove).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Discard iteration draft" })).not.toBeInTheDocument();
   });
 

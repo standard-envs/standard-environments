@@ -79,22 +79,16 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    DELETE `repos/{repo_id}` takes the board's repository ID. It starts with an
    ASCII letter or digit and may also contain dots, hyphens and underscores.
    Invalid characters give 404. The service checks length.
-   In Hub, the Repositories panel lists saved attachments for readers and writers.
-   Writers scan their GitHub connections through the shared repository source query.
-   Generation reuses the source ID, branch and folder in each attachment's stored logical path.
-   Generation requires a replayable scan selection and a connected GitHub source for every
-   attachment. The confirmation shows each connected repository's name, branch and folder.
-   If those selections change, the writer must review them again before confirming.
-   While the connection list is unavailable, the dialog keeps the reviewed selections visible.
-   A lookup failure offers Retry and blocks confirmation even when cached connections are available.
-   Writers confirm removal separately. Local path, seed and iteration edits and
-   in-progress board changes block repository writes. An open Delete board confirmation blocks
-   repository writes for its target board. A repository write also blocks Confirm delete for that
-   board until it finishes, even if the viewer has switched boards. A repository write suspends
-   the selected board's edit controls and library submission until it answers. Success publishes the returned
-   board and refreshes the detail and list. On a 404 or 409 the write keeps the board locked until both
-   reads settle, even if the viewer switches boards. Refusals appear in the panel
-   while the board remains open.
+   In Hub, the Repositories panel lists attachments and discovery counts for readers and writers.
+   It displays the stored GitHub branch and folder when available. Writers scan a connected
+   repository at its default or a named branch and confirm removal by attachment. Path, seed and
+   iteration drafts and in-progress board changes block repository writes. An open Delete board
+   confirmation blocks repository writes for its target. A repository write also blocks Confirm
+   delete for that board until it finishes, even if the viewer has switched boards. A repository
+   write suspends the selected board's edit controls and library submission until it answers.
+   Success publishes the returned board and refreshes the detail and list. On a 404 or 409 the write
+   keeps the board locked until both reads settle, even if the viewer switches boards. Refusals appear
+   in the panel while the board remains open.
    Restoring the iteration form's saved values clears its draft guard.
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
