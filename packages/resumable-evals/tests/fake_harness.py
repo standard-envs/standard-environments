@@ -53,9 +53,10 @@ class Mcp:
             if msg.get("id") == self.n:
                 return msg
 
-    def call(self, name):
-        """Call tool ``name``; return its text and whether it failed."""
-        msg = self.request("tools/call", {"name": name, "arguments": {}})
+    def call(self, name, arguments=None):
+        """Call tool ``name`` with the model's input; return its text and whether it
+        failed."""
+        msg = self.request("tools/call", {"name": name, "arguments": arguments or {}})
         if "error" in msg:
             return msg["error"]["message"], True
         return msg["result"]["content"][0]["text"], False
@@ -93,7 +94,7 @@ while True:
             continue
         error = False
         if block["name"] in ("incr", "order", "cancel"):  # the MCP server's tools
-            text, error = mcp.call(block["name"])
+            text, error = mcp.call(block["name"], block.get("input"))
         elif block["name"] == "clock":
             if "LD_PRELOAD" in os.environ:
                 text = subprocess.run(

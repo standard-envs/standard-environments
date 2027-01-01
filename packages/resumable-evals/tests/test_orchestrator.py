@@ -433,3 +433,46 @@ def test_commands_keep_braces_other_than_their_placeholders(tmp_path, base, upst
         ]
     }
     assert ep._probe(rt, {})["awk"]["output"] == f"first\n{rt.workdir}\n"
+
+
+def test_running_a_finished_episode_again_keeps_its_result(tmp_path, base, upstream):
+    """With no attempt left, a second run returns the saved result unchanged."""
+    ep = episode(tmp_path, base, upstream, max_attempts=1)
+    assert ep.run()["status"] == "completed"
+    again = ep.run()
+    assert again["status"] == "completed" and len(again["attempts"]) == 1
+    assert json.loads(ep.meta_path.read_text())["status"] == "completed"
+
+
+def test_a_zero_attempt_timeout_ends_the_attempt_at_once(tmp_path, base, upstream):
+    """0 is a limit that has run out, not no limit."""
+    ep = episode(tmp_path, base, upstream, attempt_timeout=0, max_attempts=1)
+    meta = ep.run()
+    assert meta["status"] == "failed"
+    assert "attempt timeout" in meta["attempts"][0]["reason"]
+
+
+def test_an_env_value_cannot_route_the_harness_around_the_model_proxy(
+    tmp_path, base, upstream
+):
+    """``--env ANTHROPIC_BASE_URL`` loses to the proxy's URL, so calls are still
+    recorded."""
+    ep = episode(tmp_path, base, upstream, env={"ANTHROPIC_BASE_URL": "http://nowhere"})
+    assert ep.run()["status"] == "completed"
+    assert Recording(ep.dir / "model.jsonl").of_kind("model")
+
+
+def test_only_a_rerun_after_a_divergence_counts_as_one():
+    """A divergence that stopped the episode is not a rerun."""
+    tag = Episode._tag
+    stopped = {"attempts": [{"outcome": "diverged", "resumed_from_step": None}]}
+    tag(None, stopped)
+    reran = {
+        "attempts": [
+            {"outcome": "diverged", "resumed_from_step": None},
+            {"outcome": "completed", "resumed_from_step": None},
+        ]
+    }
+    tag(None, reran)
+    assert stopped["reran_after_divergence"] is False
+    assert reran["reran_after_divergence"] is True

@@ -267,6 +267,9 @@ uint32_t arc4random_uniform(uint32_t bound) {
     return v % bound;
 }
 
+/* Review, shown invalid: six longs are read for every call, as glibc's own generic
+ * syscall() does (sysdeps/unix/sysv/linux/syscall.c); the kernel reads only the
+ * arguments its call takes, each at its own width, so unsupplied ones are never used. */
 long syscall(long number, ...) {
     va_list ap;
     va_start(ap, number);
@@ -320,29 +323,36 @@ typedef int (*openat_fn)(int, const char *, int, ...);
 typedef FILE *(*fopen_fn)(const char *, const char *);
 #define REAL(name, type) static type real_##name; if (!real_##name) real_##name = (type)dlsym(RTLD_NEXT, #name)
 
+/* open's mode is passed only with these flags; reading it otherwise reads no argument. */
+#ifdef O_TMPFILE
+#define NEEDS_MODE(flags) (((flags) & O_CREAT) || ((flags) & O_TMPFILE) == O_TMPFILE)
+#else
+#define NEEDS_MODE(flags) ((flags) & O_CREAT)
+#endif
+
 int open(const char *path, int flags, ...) {
-    va_list ap; va_start(ap, flags); mode_t mode = va_arg(ap, mode_t); va_end(ap);
+    mode_t mode = 0; if (NEEDS_MODE(flags)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
     if (is_random_dev(path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
     REAL(open, open_fn);
     return real_open(path, flags, mode);
 }
 
 int open64(const char *path, int flags, ...) {
-    va_list ap; va_start(ap, flags); mode_t mode = va_arg(ap, mode_t); va_end(ap);
+    mode_t mode = 0; if (NEEDS_MODE(flags)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
     if (is_random_dev(path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
     REAL(open64, open_fn);
     return real_open64(path, flags, mode);
 }
 
 int openat(int dirfd, const char *path, int flags, ...) {
-    va_list ap; va_start(ap, flags); mode_t mode = va_arg(ap, mode_t); va_end(ap);
+    mode_t mode = 0; if (NEEDS_MODE(flags)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
     if (is_random_dev(path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
     REAL(openat, openat_fn);
     return real_openat(dirfd, path, flags, mode);
 }
 
 int openat64(int dirfd, const char *path, int flags, ...) {
-    va_list ap; va_start(ap, flags); mode_t mode = va_arg(ap, mode_t); va_end(ap);
+    mode_t mode = 0; if (NEEDS_MODE(flags)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
     if (is_random_dev(path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
     REAL(openat64, openat_fn);
     return real_openat64(dirfd, path, flags, mode);

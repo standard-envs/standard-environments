@@ -35,18 +35,19 @@ for line in sys.stdin:
             "serverInfo": {"name": "fake", "version": "0"},
         }
     elif method == "tools/list":
-        schema = {"type": "object", "properties": {}}
+        by = {"by": {"type": "integer", "description": "How much to add (1)."}}
+        text = {"text": {"type": "string", "description": "The text to return."}}
         result = {
             "tools": [
                 {
                     "name": "incr",
                     "description": "Increment the counter and return its new value.",
-                    "inputSchema": schema,
+                    "inputSchema": {"type": "object", "properties": by},
                 },
                 {
                     "name": "echo",
                     "description": "Return the given text.",
-                    "inputSchema": schema,
+                    "inputSchema": {"type": "object", "properties": text},
                 },
             ]
         }

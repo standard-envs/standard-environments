@@ -137,3 +137,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: the Makefile's type-py adds packages/resumable-evals/src, pyproject testpaths adds packages/resumable-evals/tests, and ci_test_plan.py's tools row adds packages/resumable-evals; test_ci_gate.py passes (56). Searched both notes for type-py, mypy, testpaths, the tools shard and docker markers: they describe the recipes and shards generically and say an unmarked test gets a DOCKER_HOST with no daemon, which test_docker.py's new docker marker follows. Did not re-read the notes."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T20:53:04.683588Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: read the Tests and waiter paragraphs against tests/ (93 unmarked, 18 docker-marked) and waiter.wait_file (IN_IGNORED clears the watched path so the next pass re-adds it). The rest of the note was not re-read this round."
+  details: "Test counts 88/17 become 93/18; the waiter paragraph says a dropped watch is added again."

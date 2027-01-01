@@ -112,6 +112,11 @@ class DirEnvironment:
 
     def __post_init__(self) -> None:
         """Place the clock, randomness and run files beside the working directory."""
+        # Absolute, as the harness runs in the working directory and reads these paths.
+        self.base, self.workdir = (
+            Path(self.base).absolute(),
+            Path(self.workdir).absolute(),
+        )
         self.clock = Clock(self.workdir.with_name(self.workdir.name + ".clock"))
         self.random_dir = str(self.workdir.with_name(self.workdir.name + ".random"))
         self._files = self.workdir.with_name(self.workdir.name + ".run")

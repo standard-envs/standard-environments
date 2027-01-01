@@ -19,6 +19,7 @@ import time
 # inotify(7) event bits: the file was created, written, renamed in or its writer closed
 # it.
 IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE = 0x2, 0x8, 0x80, 0x100
+IN_IGNORED = 0x8000  # the kernel dropped a watch (its directory was removed)
 
 
 def wait_pids(deadline: float, groups: list[tuple[int, list[int]]]) -> bool:
@@ -81,13 +82,21 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
             return False
+        header = struct.calcsize("iIII")
         while True:  # drain the batch of events
             try:
                 # a read size, not a limit: the loop reads until the batch is drained
-                if len(os.read(fd, 65536)) < struct.calcsize("iIII"):
-                    break
+                batch = os.read(fd, 65536)
             except BlockingIOError:
                 break
+            if len(batch) < header:
+                break
+            at = 0
+            while at + header <= len(batch):
+                _, event, _, name_len = struct.unpack_from("iIII", batch, at)
+                if event & IN_IGNORED:  # re-add it, even if a new one has the same path
+                    watched = ""
+                at += header + name_len
 
 
 def main(argv: list[str]) -> int:

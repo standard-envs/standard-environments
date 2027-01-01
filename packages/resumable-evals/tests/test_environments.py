@@ -1,6 +1,8 @@
 import io
+import subprocess
 import tarfile
 import time
+from pathlib import Path
 
 import pytest
 
@@ -111,3 +113,18 @@ def test_writes_into_a_running_container_run_as_root(monkeypatch):
     rt.put("w.py", "print()")
     assert len(execs) == 2
     assert all(a[:4] == ("exec", "-i", "-u", "0") for a in execs)
+
+
+def test_a_relative_working_directory_gives_paths_the_harness_can_open(
+    tmp_path, monkeypatch
+):
+    """Paths put in the environment are absolute, since the harness runs inside the
+    working directory and opens them from there."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "base").mkdir()
+    env = environments.DirEnvironment(Path("base"), Path("work"))
+    rt = env.start({})
+    path = rt.put("mcp.json", "{}")
+    argv, host_env, cwd = rt.command(["cat", path], {})
+    done = subprocess.run(argv, env=host_env, cwd=cwd, capture_output=True, text=True)
+    assert done.stdout == "{}" and Path(rt.workdir).is_absolute()

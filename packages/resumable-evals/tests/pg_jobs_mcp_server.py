@@ -103,14 +103,17 @@ for line in sys.stdin:
     elif method == "tools/call":
         n = sql("SELECT id FROM orders ORDER BY id DESC LIMIT 1")
         # One conditional write, so the worker cannot ship it between a read and this.
-        if sql(
+        if not n:
+            text = "no order to cancel"
+        elif sql(
             f"UPDATE orders SET status = 'cancelled' WHERE id = {n} AND status = "
             "'pending' RETURNING id"
         ):
             report_pending()
             text = f"order {n} cancelled"
         else:
-            text = f"order {n} already shipped"
+            status = sql(f"SELECT status FROM orders WHERE id = {n}")
+            text = f"order {n} already {status}"
         result = {"content": [{"type": "text", "text": text}]}
     else:
         result = {}

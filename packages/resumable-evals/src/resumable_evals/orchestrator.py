@@ -280,12 +280,14 @@ class Episode:
             "workdir": rt.workdir,
             "mcp_config": self._put_mcp_config(rt, listeners),
         }
+        # The proxy's URL goes last: an --env value for it would route around the
+        # recording.
         env = (
             boot_env
+            | self.env
             | {
                 "ANTHROPIC_BASE_URL": f"http://{rt.model_host}:{httpd.server_address[1]}"
             }
-            | self.env
         )
         argv, host_env, cwd = rt.command([_expand(a, subst) for a in self.harness], env)
         record: dict[str, Any] = {
@@ -324,7 +326,9 @@ class Episode:
             proxy.on_record = fault
 
         deadline = (
-            time.monotonic() + self.attempt_timeout if self.attempt_timeout else None
+            time.monotonic() + self.attempt_timeout
+            if self.attempt_timeout is not None
+            else None
         )
         timed_out = False
         while (
@@ -337,7 +341,7 @@ class Episode:
                 reason = reason or "diverged"
                 break
             waits = []
-            if self.timeout and proxy.is_live:
+            if self.timeout is not None and proxy.is_live:
                 if (left := self.timeout - proxy.live_time()) <= 0:
                     timed_out = reason is None
                     reason = (
@@ -608,10 +612,12 @@ class Episode:
     # -- episode.json -----------------------------------------------------
 
     def _load(self) -> dict[str, Any]:
-        """``episode.json`` as saved, or a new one."""
+        """``episode.json`` as saved, or a new one; a saved result stands when no
+        attempt is left to change it."""
         if self.meta_path.exists():
             meta = json.loads(self.meta_path.read_text())
-            meta["status"] = "running"
+            if len(meta["attempts"]) < self.max_attempts:
+                meta["status"] = "running"
             return meta
         return {"status": "running", "started": time.time(), "attempts": []}
 
@@ -631,8 +637,9 @@ class Episode:
             for a in current
             if a["resumed_from_step"] is not None
         ]
+        # Only when an attempt actually ran after a divergence.
         meta["reran_after_divergence"] = any(
-            a["outcome"] == "diverged" for a in attempts
+            a["outcome"] == "diverged" for a in attempts[:-1]
         )
 
     def _save(self, meta: dict[str, Any]) -> None:

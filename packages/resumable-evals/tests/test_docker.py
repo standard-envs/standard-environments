@@ -748,3 +748,14 @@ def test_getentropy_fails_rather_than_return_unfilled_bytes(image, tmp_path):
         check=True,
     ).stdout
     assert out == "-1 1\n"
+
+
+def test_a_watched_directory_removed_and_made_again_is_watched_again(waiter_box):
+    """A directory replaced by rename is never missing, yet the kernel drops its watch;
+    the waiter re-adds it, so a file written in the new one still ends the wait."""
+    swap = "import os; os.mkdir('/tmp/n'); os.rename('/tmp/n', '/tmp/r')"
+    script = (
+        f'mkdir -p /tmp/r && (sleep 0.3; python -c "{swap}"; sleep 0.3; '
+        "echo ready > /tmp/r/f) & exec python /w.py file 3 /tmp/r/f ready"
+    )
+    assert in_box(waiter_box, script) == 0
