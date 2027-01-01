@@ -25,6 +25,7 @@ related:
   - "okf/runbooks/workos-auth-foundation.md"
   - "okf/adrs/adr-0085-app-write-token.md"
   - "okf/adrs/adr-0121-committed-eval-reads.md"
+  - "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
 depends_on: []
 covers:
   - "packages/ge-core/src/ge_core/github_app.py"
@@ -51,6 +52,8 @@ covers:
   - "services/api/migrations/versions/20261104_se_toml_manifest_paths.py"
   - "services/api/src/ge_api/services/repo_sources.py"
   - "services/api/src/ge_api/services/eval_tree.py"
+  - "services/api/src/ge_api/services/repo_tree_scan.py"
+  - "services/api/tests/test_repo_tree_scan.py"
   - "services/api/src/ge_api/routers/github_repo_webhook.py"
   - "services/api/src/ge_api/services/github_webhooks.py"
   - "web/src/app/api/github/repo-sources/route.ts"
@@ -164,6 +167,32 @@ On the web side (STA-1899), `fetchCommittedEvalTree` and `fetchCommittedEvalFile
 keys the tree by signed-in user and publication target, while `repoSourcesKeys.evalFile` pins
 each file read by signed-in user, target, immutable `revision`, and file path, with
 **Reload current files** re-fetching `/repo-sources/eval-tree` without `revision` on 409 drift.
+
+### Repository scans for EDD and Eval Planner
+
+The shared scanner added in STA-2056 loads a connection owned by the caller, including
+when the caller is an admin. It releases the database connection before asking GitHub
+whether the owner still has read access. It resolves the requested branch, or the
+repository's current default branch, to a full commit SHA. An expected SHA that differs
+from the branch tip stops the scan before the archive request. The scanner fetches one
+tarball by the resolved SHA and requests revocation of the per-use installation token
+when the scan exits. [ADR-0131](../adrs/adr-0131-authorized-repository-tree-scans.md)
+
+The scanner streams the archive in memory and returns UTF-8 text keyed by paths relative
+to the requested folder, or to the repository root when no folder is set. It refuses unsafe
+member paths, multiple roots, duplicate paths, paths that collide after Unicode NFC
+normalization and case folding, and conflicts between files and directories. It skips
+links and other non-regular entries. It selects Compose, Dockerfiles, GitHub Actions
+workflows, manifests and source files for the detectors. It omits dependency and Git
+metadata directories, lockfiles, database files, credential filenames, files with
+detected credentials, and non-UTF-8 or NUL-containing files. The dotenv names eligible
+for scanning are `.env.example`, `.env.sample`, and `.env.template`.
+
+The result carries the source ID, GitHub repository name, commit SHA, folder, file map,
+warnings and a truncation flag. A successful scan sets `truncated` to `false`. The
+shared archive expansion and tree-entry limits reject an oversized archive. Warnings
+count matching non-regular entries, invalid text and detected credentials. Path
+exclusions and detector selection apply before counting omitted entries.
 
 ## Tokens and the manifest
 
