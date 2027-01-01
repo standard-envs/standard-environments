@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 
 import { EddAgentLoopView } from "./edd-agent-loop-view";
 import { nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
+import { EddSavedLink, EddSaveModal, useEddLibrary } from "./edd-library";
 import { EddPaperMarkdown } from "./edd-paper-markdown";
 import { EddPathsView } from "./edd-paths-view";
 import { EddScaffoldModal } from "./edd-scaffold-modal";
@@ -47,11 +48,13 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const params = useSearchParams();
   const view = eddViewFrom(params.get("view"));
   const drafts = useEddDrafts();
+  const library = useEddLibrary(userId);
   const [defaultId, setDefaultId] = useState<string | null>(null);
   const [deletedId, setDeletedId] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [deleting, setDeleting] = useState<{ id: string; busy?: boolean; error?: string } | null>(null);
   const [scaffoldOpen, setScaffoldOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
   const [briefStage, setBriefStage] = useState<EddBriefStage | null>(null);
 
   const boardsQuery = useQuery({ queryKey: eddKeys.boards(userId), queryFn: ({ signal }) => fetchEddBoards(signal), retry: false });
@@ -142,9 +145,10 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   if (!boardsQuery.data) return <p role="status" className="font-mono text-[11px] text-faint">Loading EDD boards…</p>;
   // An id no board can have may be a crafted link, so nothing acts on it even before the read answers.
   const missing = isEddNotFound(boardQuery.error) || Boolean(activeBoardId && !isEddBoardId(activeBoardId));
-  // A preview open on a board that went missing must not open again on the next one.
+  // A dialog open on a board that went missing must not open again on the next one.
   if (missing && scaffoldOpen) setScaffoldOpen(false);
   if (missing && briefStage) setBriefStage(null);
+  if (missing && saveOpen) setSaveOpen(false);
   const openId = missing ? null : activeBoardId;
   const board = openId ? boardQuery.data : undefined;
   const unlisted = activeBoardId && !boards.some((item) => item.id === activeBoardId) ? activeBoardId : null;
@@ -171,6 +175,8 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <button type="button" className="button-secondary" onClick={() => setScaffoldOpen(true)}>Validate &amp; Compose</button>
               <button type="button" className="button-secondary" onClick={() => setBriefStage("design_and_build")}>Brief</button>
+              {board ? <button type="button" className="button-secondary" onClick={() => setSaveOpen(true)}>Save to library</button> : null}
+              {board ? <EddSavedLink board={board} /> : null}
               {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
             </div>
           ) : null}
@@ -237,6 +243,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
         </div>
       ) : null}
       {scaffoldOpen && openId ? <EddScaffoldModal userId={userId} boardId={openId} onClose={() => setScaffoldOpen(false)} /> : null}
+      {saveOpen && board ? <EddSaveModal board={board} library={library} onClose={() => setSaveOpen(false)} /> : null}
       {briefStage && openId ? <EddBriefModal userId={userId} boardId={openId} stage={briefStage} onChangeStage={setBriefStage} onClose={() => setBriefStage(null)} /> : null}
     </div>
   );

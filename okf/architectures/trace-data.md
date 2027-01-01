@@ -92,6 +92,7 @@ sources:
   - resource: "web/src/app/(app)/tasks/evals-list.tsx"
   - resource: "web/src/app/(app)/tasks/eval-artifacts.tsx"
   - resource: "web/src/app/(app)/tasks/eval-artifact-write.ts"
+  - resource: "web/src/app/(app)/tasks/edd/edd-library.tsx"
   - resource: "web/src/app/(app)/tasks/evals/[evalId]/eval-files.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/page.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.tsx"
@@ -1071,6 +1072,12 @@ On every lane, the owner's task page offers **Save to library** once the task lo
 Other write refusals leave the task details open. On success the page invalidates the
 owner's saved artifact queries and **Open saved artifact** opens the manifest with
 `view=artifacts`, `artifactSection=eval-builds` and the returned ID as `artifact` (STA-2100).
+On every lane, a loaded EDD board offers the same **Save to library** in a dialog with the
+scaffold and port base options (STA-2109). **Retry save** repeats the kept body after the same
+unconfirmed outcomes, until an option or the board's `updated_at` changes. Other refusals keep
+the options, and a 404 also re-reads the board. On success the page puts the receipt on the
+cached board and invalidates that board and the owner's saved artifact queries.
+**Open saved artifact** uses `artifactSection=edd` and the ID in the board's `eval_artifact`.
 When a confirmed publication receipt names an `evals/<name>` folder and repository ID (or
 legacy repository name), `EvalLibraryFilesSection` (`eval-library-compare.tsx`, STA-1899)
 adds lazy **Original**, **Current (Git)** and **Compare** views over `fetchCommittedEvalTree`

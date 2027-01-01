@@ -1,6 +1,7 @@
 import { UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import type { EddBoard, EddBriefStage, EddScaffoldPreviewResponse, EddValidationResult } from "@/data/edd-client";
+import { ARTIFACT_ID_PATTERN } from "@/data/refinement-client";
 
 /** Shared compact chrome classes for EDD form controls. */
 export const EDD_LABEL = "font-mono text-[10.5px] uppercase tracking-[0.06em] text-faint";
@@ -172,6 +173,25 @@ export function boardIterations(board: EddBoard): EddIterationRecord[] {
   if (!Array.isArray(board.iterations)) return [];
   return board.iterations.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item))
     .map((item, i) => ({ ...item, id: asString(item.id, `iter-${i}`) }));
+}
+
+/** The library copy the service recorded on a board, or undefined when it names none that can be opened. */
+export function boardArtifact(board: EddBoard): { id: string; revision: string } | undefined {
+  const saved = asRecord(board.eval_artifact);
+  const id = asString(saved?.id);
+  const revision = asString(saved?.revision);
+  return saved?.section === "edd" && ARTIFACT_ID_PATTERN.test(id) && revision ? { id, revision } : undefined;
+}
+
+/** Parse an optional port base input (1024..64500), matching `edd-client.ts`. */
+export function parsePortBase(raw: string): { value?: number; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 64500) {
+    return { error: "Port base must be an integer between 1024 and 64500." };
+  }
+  return { value: parsed };
 }
 
 /** Extract checks and numeric summary counts from a validation response. */
