@@ -78,7 +78,7 @@ An image that starts its own services (the example image starts none) adds optio
 
 The harness and the MCP servers run in the container. The proxies run on the host, and so do the recordings: nothing of the episode directory is mounted into the container, so the agent can't read its transcript or an earlier attempt's, nor change what a rebuild is checked against. The harness's MCP config launches a small relay (copied into the container) that connects to each server's MCP proxy; the proxy starts the real server in the container with `docker exec`. The model proxy adds the credential, so the agent only ever sees the placeholder.
 
-`~/runs/ep1/episode.json` gets the status, every attempt, and `resumed` / `resumed_from_steps` for filtering. After a completed episode the container stays up for grading. Without Docker, `--base DIR --workdir DIR` copies a directory fresh per attempt instead.
+`~/runs/ep1/episode.json` gets the status, every attempt, and `resumed` / `resumed_from_steps` for filtering. Running the same command again resumes an episode left `running` or `failed` with attempts to spare; a `completed`, `auth_failed`, `timed_out` or `diverged` result stands. After a completed episode the container stays up for grading. Without Docker, `--base DIR --workdir DIR` copies a directory fresh per attempt instead.
 
 On a Linux host, set `--proxy-bind` to the Docker bridge gateway (see [Security](#security)).
 
@@ -114,7 +114,7 @@ Both exit 1 at the timeout. A missing directory on the path is waited for too: t
 
 ## Status
 
-Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 116 tests; 21 of them run in Docker:
+Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 122 tests; 22 of them run in Docker:
 
 - A container killed mid-episode is rebuilt from its image, and the episode finishes with nothing done twice. `date` inside the container read the pinned step time in both runs.
 - A container running Postgres is killed mid-episode. On the fresh database, the re-executed inserts return the same ids and `created_at`, each exactly its step's pinned time. With the randomness shim, `gen_random_uuid()` replays too. Without the shim, the rebuild diverges on it.
@@ -124,7 +124,7 @@ Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, deter
 - An agent searching the whole container for recordings, an earlier attempt's archive included, finds nothing, and the container has no bind mounts.
 - Four 0.4 s steps against a 1.4 s limit: an uninterrupted run times out, and so does one that crashed and resumed.
 - A watched directory replaced by a rename, or moved away and made again, loses its inotify watch; the waiter watches the path again, and a file written in the new directory still ends the wait.
-- The randomness shim refuses a counter or error-log name planted as a symlink, leaving its target unwritten, pins the device opened by a relative path, and `getentropy` reports a failing kernel source instead of returning unfilled bytes. However much of `/dev/urandom` a process reads, its next `getrandom` gets the same bytes.
+- The randomness shim refuses a counter or error-log name planted as a symlink, leaving its target unwritten, pins the device opened by a relative path, and `getentropy` reports a failing kernel source instead of returning unfilled bytes. However much of `/dev/urandom` a process reads, its next `getrandom` gets the same bytes, and a signal to the device's feeder does not cut its stream short.
 - Real Claude Code in a container, live (run by hand, not in CI, since it needs a credential): the OAuth token stays on the host and is added by the proxy, so the container only has a placeholder.
   - The task called the MCP tool and ran Bash commands printing two `uuid4()`s, a `tempfile` name and `/dev/urandom` bytes.
   - The container was killed after model step 4. A fresh one replayed and checked steps 0–3, went live, and finished the task.
@@ -187,8 +187,8 @@ The model proxy holds the credential and forwards model calls to the provider, s
 ## Development
 
 ```sh
-uv run pytest packages/resumable-evals              # 95 tests, no Docker
-uv run pytest packages/resumable-evals -m docker    # the 21 Docker tests
+uv run pytest packages/resumable-evals              # 100 tests, no Docker
+uv run pytest packages/resumable-evals -m docker    # the 22 Docker tests
 uv run ruff check packages/resumable-evals
 ```
 

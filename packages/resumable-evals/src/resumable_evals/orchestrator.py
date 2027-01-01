@@ -65,13 +65,15 @@ from .recording import Recording
 # Lists /proc inside the environment as [pid, command line]: every process but itself,
 # the MCP relays and the waiter (ours, and a relay's port differs every attempt).
 # Zombies and kernel threads have none. Ports in rewritten titles (a Postgres backend's
-# "127.0.0.1(54321)") differ between runs and are masked.
+# "127.0.0.1(54321)" or "::1(54321)") differ between runs and are masked; only there.
 WAITER = "evals-waiter.py"  # its file name inside the environment
+PORT = r"((?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:]*)\(\d+\)"
+LIST_FAILED = "<process list failed>"
 # Observers (listings, waits, idle checks, probes) run more often in a replay, so they
 # take no pinned random counter: an empty seed makes the shim pass through.
 UNPINNED = {"RESUMABLE_EVALS_SEED": ""}
 PROCESS_LIST = (
-    f"WAITER = {WAITER!r}\n"
+    f"WAITER = {WAITER!r}\nPORT = {PORT!r}\n"
     + r"""
 import json, os, re
 out = []
@@ -84,7 +86,7 @@ for pid in os.listdir("/proc"):
         continue
     cmd = cmd.replace(b"\0", b" ").decode(errors="replace").strip()
     if cmd and "mcp-relay.py" not in cmd and WAITER not in cmd:
-        out.append([int(pid), re.sub(r"\(\d+\)", "(N)", cmd)])
+        out.append([int(pid), re.sub(PORT, r"\1(N)", cmd)])
 print(json.dumps(out))
 """
 )
@@ -471,7 +473,12 @@ class Episode:
         """Wait, with the waiter's pidfd events, until ``extra[cmd]`` processes of
         each cmd exit."""
         running: dict[str, list[int]] = {}
-        for pid, cmd in self._process_table(rt):
+        table = self._process_table(rt)
+        if table == [
+            (0, LIST_FAILED)
+        ]:  # nothing to wait on: fail, never re-list at once
+            return False
+        for pid, cmd in table:
             running.setdefault(cmd, []).append(pid)
         groups = [
             f"{need}:{','.join(map(str, running.get(cmd, [])))}"
@@ -521,7 +528,7 @@ class Episode:
             text=True,
         )
         if p.returncode != 0:
-            return [(0, "<process list failed>")]
+            return [(0, LIST_FAILED)]
         return [(pid, cmd) for pid, cmd in json.loads(p.stdout)]
 
     def _end_boot(self, rt: Runtime) -> None:
@@ -622,7 +629,9 @@ class Episode:
         attempt is left to change it."""
         if self.meta_path.exists():
             meta = json.loads(self.meta_path.read_text())
-            if len(meta["attempts"]) < self.max_attempts:
+            # only an unfinished or out-of-attempts run resumes; the rest are final
+            resumable = meta["status"] in ("running", "failed")
+            if resumable and len(meta["attempts"]) < self.max_attempts:
                 meta["status"] = "running"
             return meta
         return {"status": "running", "started": time.time(), "attempts": []}

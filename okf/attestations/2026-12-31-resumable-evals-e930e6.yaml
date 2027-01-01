@@ -172,3 +172,10 @@
   status: pass
   method: "Review round 7: read the Tests paragraph against tests/ (95 unmarked, 21 docker-marked) and the randomness passage against orchestrator.UNPINNED and its five observer call sites. The rest of the note was not re-read."
   details: "Observers run with an empty seed; plain test count 95."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T22:01:29.177177Z"
+  kind: reread
+  status: pass
+  method: "Review round 7: read the Tests paragraph against tests/ (100 unmarked, 22 docker-marked) and the episode.json and process-list passages against orchestrator._load (final statuses stand), PORT (only address(port) masked) and _wait_exits (a failed listing fails the wait). The rest of the note was not re-read."
+  details: "Counts 95/21 become 100/22."

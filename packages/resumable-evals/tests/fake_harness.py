@@ -93,7 +93,12 @@ while True:
         if block["type"] != "tool_use":
             continue
         error = False
-        if block["name"] in ("incr", "order", "cancel"):  # the MCP server's tools
+        if block["name"] in (
+            "incr",
+            "echo",
+            "order",
+            "cancel",
+        ):  # the MCP servers' tools
             text, error = mcp.call(block["name"], block.get("input"))
         elif block["name"] == "clock":
             if "LD_PRELOAD" in os.environ:

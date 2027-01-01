@@ -523,3 +523,68 @@ def test_observers_draw_no_pinned_randomness(tmp_path, base, upstream):
     ep.ready = ["true"]
     ep._wait_ready(rt, pinned)
     assert observed == [""] * 6 and seen[-1]["RESUMABLE_EVALS_SEED"] == "7", seen
+
+
+def test_a_finished_episode_with_attempts_left_is_not_run_again(
+    tmp_path, base, upstream
+):
+    """Completed, auth-failed, timed-out and stopped-diverged results are final, even
+    with attempts to spare; only an unfinished or failed run resumes."""
+    for status in ("completed", "auth_failed", "timed_out", "diverged"):
+        ep = episode(tmp_path / status, base, upstream, max_attempts=4)
+        ep.dir.mkdir(parents=True)
+        saved = {"status": status, "started": 1.0, "attempts": [{"outcome": status}]}
+        ep.meta_path.write_text(json.dumps(saved))
+        assert ep._load()["status"] == status
+    ep.meta_path.write_text(json.dumps(saved | {"status": "failed"}))
+    assert ep._load()["status"] == "running"
+
+
+def test_a_failed_process_listing_fails_the_exit_wait(tmp_path, base, upstream):
+    """With no process list there is nothing to wait on, so the wait fails at once
+    instead of reporting every process gone and being re-listed straight away."""
+    from resumable_evals import orchestrator
+    from resumable_evals.environments import Runtime
+
+    def command(argv, env):
+        """The listing exits 1; anything else (the waiter) exits 0."""
+        code = 1 if orchestrator.PROCESS_LIST in argv else 0
+        return [sys.executable, "-c", f"exit({code})"], dict(os.environ), None
+
+    rt = Runtime(str(tmp_path), "host", [sys.executable], command, lambda n, c: n)
+    ep = episode(tmp_path, base, upstream)
+    waiter = {"RESUMABLE_EVALS_WAITER": "w.py"}
+    assert ep._wait_exits(rt, waiter, {"<process list failed>": 1}, 1) is False
+
+
+def test_only_an_address_port_is_masked_in_process_titles(monkeypatch, capsys):
+    """A Postgres backend's peer port differs between runs and is masked; any other
+    parenthesized number is part of the command and kept."""
+    import builtins
+    import io
+
+    from resumable_evals import orchestrator
+
+    cmds = {
+        "1": b"postgres: app db 127.0.0.1(54321) idle",
+        "2": b"postgres: app db ::1(5432) idle",
+        "3": b"python\0-c\0sleep(2)",
+    }
+    real_open = builtins.open
+    monkeypatch.setattr(orchestrator.os, "listdir", lambda p: list(cmds))
+    monkeypatch.setattr(
+        builtins,
+        "open",
+        lambda p, *a, **k: (
+            io.BytesIO(cmds[p.split("/")[2]])
+            if str(p).startswith("/proc/")
+            else real_open(p, *a, **k)
+        ),
+    )
+    exec(orchestrator.PROCESS_LIST, {})
+    listed = [c for _, c in json.loads(capsys.readouterr().out)]
+    assert listed == [
+        "postgres: app db 127.0.0.1(N) idle",
+        "postgres: app db ::1(N) idle",
+        "python -c sleep(2)",
+    ]

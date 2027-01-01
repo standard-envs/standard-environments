@@ -357,7 +357,10 @@ class ModelProxy:
                 if k.lower() not in HOP_BY_HOP | {"content-length", "content-encoding"}
             ]
             return resp.status, keep, data
-        except OSError as e:
+        except (
+            OSError,
+            http.client.HTTPException,
+        ) as e:  # IncompleteRead is the latter
             return _error(502, f"resumable-evals: upstream unreachable: {e}")
         finally:
             conn.close()

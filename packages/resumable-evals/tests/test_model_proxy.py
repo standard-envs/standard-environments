@@ -606,3 +606,35 @@ def test_tool_results_swapped_between_calls_diverge():
     recorded_request = {"shape": shape(recorded), "body": recorded}
     assert mismatch(recorded_request, recorded) is None
     assert mismatch(recorded_request, swapped) is not None
+
+
+def test_a_truncated_upstream_reply_is_a_502(monkeypatch, tmp_path):
+    """An upstream that closes mid-body raises IncompleteRead, an HTTPException: the
+    harness gets a 502 like any unreachable upstream, not a dropped connection."""
+    import http.client
+
+    from resumable_evals import model_proxy
+
+    class Truncated:
+        """A connection whose reply body ends early."""
+
+        def __init__(self, *a, **k):
+            """Accept the real connection's arguments."""
+
+        def request(self, *a, **k):
+            """Send nothing."""
+
+        def getresponse(self):
+            """A reply whose read is cut short."""
+            resp = type("R", (), {})()
+            resp.read = lambda: (_ for _ in ()).throw(http.client.IncompleteRead(b"x"))
+            return resp
+
+        def close(self):
+            """Nothing to close."""
+
+    monkeypatch.setattr(model_proxy.http.client, "HTTPSConnection", Truncated)
+    monkeypatch.setattr(model_proxy.http.client, "HTTPConnection", Truncated)
+    proxy = model_proxy.ModelProxy(Recording(tmp_path / "m.jsonl"), "https://up")
+    status, _, body = proxy.forward("POST", "/v1/messages", {}, b"{}")
+    assert status == 502 and b"upstream unreachable" in body

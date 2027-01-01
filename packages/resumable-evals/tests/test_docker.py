@@ -816,3 +816,31 @@ def test_a_watched_directory_moved_away_and_made_again_is_watched_again(waiter_b
         "sleep 0.3; echo ready > /tmp/m/f) & exec python /w.py file 3 /tmp/m/f ready"
     )
     assert in_box(waiter_box, script) == 0
+
+
+def test_a_signal_to_the_random_device_feeder_does_not_end_its_stream(image):
+    """A handled signal interrupts the feeder's blocked write (EINTR); it writes again
+    rather than closing, so the reader still gets every byte it asks for."""
+    script = (
+        "import ctypes, os, signal, time; "
+        "signal.signal(signal.SIGUSR1, lambda *a: None); "
+        "fd = os.open('/dev/urandom', os.O_RDONLY); time.sleep(0.2); "
+        "libc = ctypes.CDLL(None); "
+        "[libc.tgkill(os.getpid(), int(t), signal.SIGUSR1) "
+        "for t in os.listdir('/proc/self/task') if int(t) != os.getpid()]; "
+        "time.sleep(0.1); n = 0\n"
+        "while n < 200000:\n"
+        "    b = os.read(fd, 200000 - n)\n"
+        "    if not b: break\n"
+        "    n += len(b)\n"
+        "print(n)"
+    )
+    out = subprocess.run(
+        ["docker", "run", "--rm", "-e", f"LD_PRELOAD={RANDPIN}"]
+        + ["-e", "RESUMABLE_EVALS_SEED=0", "-e", "RESUMABLE_EVALS_RANDOM_DIR=/tmp/r"]
+        + [image, "python", "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out == "200000\n"

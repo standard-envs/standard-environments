@@ -88,3 +88,32 @@ def test_the_example_counter_server_answers_an_unknown_tool_and_goes_on(tmp_path
     assert set(schemas["echo"]["properties"]) == {"text"}
     assert unknown["error"]["code"] == -32602
     assert echoed["result"]["content"][0]["text"] == "still here"
+
+
+def test_the_example_counter_server_answers_bad_arguments_and_goes_on(tmp_path):
+    """A wrongly typed argument gets MCP's -32602 error, not a crash, and the count
+    is untouched for the next call."""
+    calls = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "incr", "arguments": {"by": "x"}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "incr", "arguments": {"by": 2}},
+        },
+    ]
+    done = subprocess.run(
+        [sys.executable, str(COUNTER), str(tmp_path)],
+        input="".join(json.dumps(c) + "\n" for c in calls),
+        capture_output=True,
+        text=True,
+    )
+    replies = [json.loads(line) for line in done.stdout.splitlines()]
+    assert [r["id"] for r in replies] == [1, 2], done.stderr
+    assert replies[0]["error"]["code"] == -32602
+    assert replies[1]["result"]["content"][0]["text"] == "2"

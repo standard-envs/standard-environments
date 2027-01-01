@@ -309,8 +309,15 @@ static void *feeder(void *arg) {
     uint8_t chunk[4096];
     for (;;) {
         for (size_t i = 0; i < sizeof chunk; i += 64) { chacha_block(d->ctx, chunk + i); d->ctx[12]++; }
-        if (write(d->fd, chunk, sizeof chunk) < 0) break;  /* reader closed: EPIPE */
+        size_t at = 0;  /* a signal can interrupt the write: retry, never drop the chunk */
+        while (at < sizeof chunk) {
+            ssize_t k = write(d->fd, chunk + at, sizeof chunk - at);
+            if (k < 0 && errno == EINTR) continue;
+            if (k < 0) goto done;  /* reader closed: EPIPE */
+            at += (size_t)k;
+        }
     }
+done:
     close(d->fd);
     free(d);
     return NULL;

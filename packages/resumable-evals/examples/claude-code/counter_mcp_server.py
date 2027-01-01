@@ -15,11 +15,17 @@ def call(name, args):
     """Run tool ``name`` with ``args`` and return its MCP result."""
     if name == "incr":
         n = int(state.read_text()) if state.exists() else 0
-        n += args.get("by", 1)
+        by = args.get("by", 1)
+        if not isinstance(by, int) or isinstance(by, bool):
+            raise TypeError(f"incr: 'by' must be an integer, not {by!r}")
+        n += by
         state.write_text(str(n))
         return {"content": [{"type": "text", "text": str(n)}]}
     if name == "echo":
-        return {"content": [{"type": "text", "text": args.get("text", "")}]}
+        text = args.get("text", "")
+        if not isinstance(text, str):
+            raise TypeError(f"echo: 'text' must be a string, not {text!r}")
+        return {"content": [{"type": "text", "text": text}]}
     raise ValueError(name)
 
 
@@ -54,9 +60,10 @@ for line in sys.stdin:
     elif method == "tools/call":
         try:
             result = call(msg["params"]["name"], msg["params"].get("arguments", {}))
-        except ValueError as unknown:
-            # MCP's answer to an unknown tool; the server keeps serving.
-            error = {"code": -32602, "message": f"Unknown tool: {unknown}"}
+        except (ValueError, TypeError) as bad:
+            # MCP's answer to an unknown tool or bad arguments; the server goes on.
+            what = f"Unknown tool: {bad}" if isinstance(bad, ValueError) else str(bad)
+            error = {"code": -32602, "message": what}
             sys.stdout.write(
                 json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": error}) + "\n"
             )
