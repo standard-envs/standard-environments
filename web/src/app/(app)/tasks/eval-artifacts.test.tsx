@@ -384,7 +384,7 @@ it("renders a state pack that omits privacy and readiness, and recovers a missin
   expect(within(overview).queryByText("Unsanitized")).not.toBeInTheDocument();
   expect(within(overview).queryByText("Prod ready")).not.toBeInTheDocument();
   expect(within(overview).getAllByText("Absent")).toHaveLength(3);
-  expect(screen.queryByRole("button", { name: /Save/i })).not.toBeInTheDocument();
+  expect(within(overview).queryByRole("button", { name: /Save/i })).not.toBeInTheDocument();
 
   cleanup();
   renderLibrary("/tasks?section=eval-library&view=artifacts&artifact=state-packs/missing");

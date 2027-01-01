@@ -54,3 +54,9 @@
   status: pass
   method: "Re-read the saved-artifacts sections after rebasing onto main dd3362a0f; kept STA-2084 save/delete wording and the state-pack overview wording together"
   details: "Rebase onto main after STA-2073 merged"
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:28:46.782566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/graph.json: adr-0128 sources_from refinement-client.ts at line 118441. Did not read the note body; the change adds no team-draft behavior."
