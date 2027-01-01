@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-2068-linear-tools-defaults-and-guides"
+  at: "2027-01-01T01:55:07.561053Z"
+  kind: reread
+  status: pass
+  method: "Read edited okf/architectures/docs-authoring.md lines 756-762 and 1009-1015 against services/api/src/ge_api/docs_seed/settings-plugins.json lines 797-801 and services/api/src/ge_api/docs_seed/sandboxes.json lines 121-125; other sections of docs-authoring.md were not re-read."
+  details: "Documented settings-plugins-refinement-linear-tools and sandboxes-mcp-refinement-linear for hosted Linear tools."
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "agy/sta-2068-linear-tools-defaults-and-guides"
+  at: "2027-01-01T01:55:09.745429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named this ADR because services/api/src/ge_api/docs_seed/sandboxes.json is in its sources. Read lines 1-67 and searched for linear, linear_tools, and sandboxes-mcp (only line 18 matched the Linear issue URL); it describes local Docker GitHub grants and states no Linear tools or MCP refinement fact."
+  details: "Unchanged local Docker GitHub grant ADR; cited only because sandboxes.json is in sources."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-2068-linear-tools-defaults-and-guides"
+  at: "2027-01-01T02:10:52.800419Z"
+  kind: reread
+  status: pass
+  method: "After local review, re-read edited okf/architectures/docs-authoring.md lines 756-760 and 1009-1013 against services/api/src/ge_api/docs_seed/settings-plugins.json line 799 and services/api/src/ge_api/docs_seed/sandboxes.json line 123, plus okf/architectures/security-threat-model.md lines 800-835 and okf/adrs/adr-0086-refinement-service.md lines 240-260; other sections not re-read."
+  details: "Scoped hosted Linear tools guide wording to deployments that enable and enforce hosted Linear MCP."

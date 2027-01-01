@@ -2760,3 +2760,31 @@ def test_task_search_guide_reveals_the_collection_heading():
     target = {"key": "benchmarks-tasks", "block_id": "benchmarks-task-search"}
     assert target in guide["targets"]
     assert _block("benchmarks", target["block_id"])["type"] == "heading"
+
+
+def test_guides_document_hosted_linear_tools_setting():
+    """Plugins and Agent Control Plane guides document the Linear tools setting."""
+    plugins = _text(
+        _block("settings-plugins", "settings-plugins-refinement-linear-tools")
+    )
+    sandboxes = _text(_block("sandboxes", "sandboxes-mcp-refinement-linear"))
+    for text in (plugins, sandboxes):
+        assert "—" not in text
+        for phrase in (
+            "Where a deployment enables hosted Linear MCP",
+            "Linear tools",
+            "Off by default",
+            "master rounds use the workflow setting",
+            "personal",
+            "organization",
+            "create and update issues",
+            "post comments",
+            "read-only",
+            "blocked",
+            "linear-read",
+            "linear-report",
+        ):
+            assert phrase in text, phrase
+        assert "eval builders" in text.lower()
+    assert "switching Linear tools off stops subsequent tool calls" in plugins
+    assert "tool selection narrows access further" in sandboxes
