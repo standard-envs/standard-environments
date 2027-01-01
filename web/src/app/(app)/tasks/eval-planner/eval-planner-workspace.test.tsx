@@ -353,3 +353,25 @@ it("keeps a refused draft hidden when a save reply arrives late", { timeout: 200
   expect(screen.queryByRole("link", { name: "Open saved artifact" })).toBeNull();
   expect(screen.getByText("Read denied.")).toBeVisible();
 });
+
+it("checks availability once when opening and returning to the catalog", async () => {
+  const { reads } = open();
+  expect(await screen.findByText("cart")).toBeVisible();
+  press("Plan");
+  press("App Library");
+  expect(await screen.findByText("cart")).toBeVisible();
+  expect(reads.filter((path) => path === "/status")).toHaveLength(1);
+});
+
+it("keeps the catalog open with one Retry when a status refresh fails", async () => {
+  const { client, routes } = open();
+  expect(await screen.findByText("cart")).toBeVisible();
+  routes.set("GET /status", () => Response.json({}, { status: 503 }));
+  await act(async () => client.invalidateQueries({ queryKey: ["refinement-status", USER] }));
+  expect(await screen.findAllByText("Could not refresh refinement status.")).toHaveLength(1);
+  expect(screen.getByText("cart")).toBeVisible();
+  routes.delete("GET /status");
+  press("Retry");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByText("cart")).toBeVisible();
+});

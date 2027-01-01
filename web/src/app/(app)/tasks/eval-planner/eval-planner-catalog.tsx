@@ -215,19 +215,14 @@ function catalogAlerts(catalog: UseQueryResult, results: UseInfiniteQueryResult)
 /** Standalone read-only Eval Planner Catalog Browser gated on refinement availability. */
 export function EvalPlannerCatalog({ userId }: { userId: string }) {
   return (
-    <section
-      aria-label="Eval Planner catalog"
-      className="grid min-h-0 min-w-0 content-start gap-3"
-    >
-      <RefinementAvailability userId={userId}>
-        <ConfiguredCatalogBrowser userId={userId} />
-      </RefinementAvailability>
-    </section>
+    <RefinementAvailability userId={userId}>
+      <ConfiguredCatalogBrowser userId={userId} />
+    </RefinementAvailability>
   );
 }
 
-/** Load catalog counts and paginated search results without polling or mutating state. */
-function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
+/** Render catalog counts and search results inside the caller's refinement availability check. */
+export function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const catalog = useQuery({
     queryKey: ["eval-planner-catalog", userId],
@@ -310,7 +305,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
   }
 
   return (
-    <>
+    <section aria-label="Eval Planner catalog" className="grid min-h-0 min-w-0 content-start gap-3">
       {topAlert}
       <CatalogFilters
         value={filters}
@@ -319,7 +314,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
         onChange={setFilters}
       />
       {body}
-    </>
+    </section>
   );
 }
 

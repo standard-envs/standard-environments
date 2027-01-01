@@ -24,7 +24,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { replaceUrl } from "@/lib/url-view";
 
 import { artifactWriteFailure } from "../eval-artifact-write";
-import { EvalPlannerCatalog } from "./eval-planner-catalog";
+import { ConfiguredCatalogBrowser } from "./eval-planner-catalog";
 
 type View = "catalog" | "plan";
 const views = [["catalog", "App Library"], ["plan", "Plan"]] as const;
@@ -203,7 +203,7 @@ function Workspace({ userId }: { userId: string }) {
         {list.isError && <Failure text={message(list.error)} onRetry={() => void list.refetch()} />}
         {creating && <NewDraft onCreate={created} onClose={() => setCreating(false)} />}
       </div>
-      {view === "catalog" && <EvalPlannerCatalog userId={userId} />}
+      {view === "catalog" && <ConfiguredCatalogBrowser userId={userId} />}
       {view === "plan" && id === null && !!plans?.length && <p className="text-sm text-muted">Choose a draft to inspect it.</p>}
       {view === "plan" && missing && <Failure text="Draft not found." />}
       {view === "plan" && selected && draft.isPending && <p role="status" className="text-sm text-muted">Loading draft…</p>}

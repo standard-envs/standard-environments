@@ -6,6 +6,7 @@ status: stable
 timestamp: "2027-01-01"
 tags: [adr, refinement, evaluations]
 sources:
+  - "web/src/app/(app)/tasks/eval-planner/eval-planner-catalog.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-workspace.tsx"
   - "web/src/data/eval-planner-client.ts"
   - "services/api/src/ge_api/routers/refinement_eval_planner.py"
@@ -57,6 +58,9 @@ Signed-in owners can create drafts, save a version to the
 Retry save repeats the original request UUID, version and scaffold choice
 after a lost reply while the workspace stays open. A newer-version conflict
 offers Reload draft before the owner tries again.
+
+The App Library and draft controls share the workspace's refinement status
+check. The standalone catalog checks availability when it mounts.
 
 ## Rollout
 
