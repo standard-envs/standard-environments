@@ -85,3 +85,14 @@ it("prefers a visible fallback with rendered client rects when the saved opener 
   restoreVisibleFocus(opener);
   expect(mobileMenu).toHaveFocus();
 });
+
+it("falls back to a visible enabled trigger when the saved opener becomes disabled", () => {
+  render(
+    <div>
+      <button type="button" disabled>Disabled opener</button>
+      <button type="button" data-user-menu-trigger>Enabled menu</button>
+    </div>,
+  );
+  restoreVisibleFocus(screen.getByRole("button", { name: "Disabled opener" }));
+  expect(screen.getByRole("button", { name: "Enabled menu" })).toHaveFocus();
+});

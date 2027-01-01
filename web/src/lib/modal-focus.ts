@@ -4,9 +4,9 @@ const FOCUSABLE =
   'a[href], summary, button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const DEFAULT_FALLBACK_SELECTORS = ["[data-user-menu-trigger]", "[data-mobile-nav-trigger]"] as const;
 
-/** Report whether *node* is mounted and not hidden, inert, or inside a closed disclosure. */
+/** Report whether *node* is mounted, enabled, and not hidden, inert, or inside a closed disclosure. */
 export function isVisibleControl(node: HTMLElement, stopAt: HTMLElement | null = null): boolean {
-  if (!node.isConnected) return false;
+  if (!node.isConnected || node.matches(":disabled")) return false;
   for (let current: HTMLElement | null = node; current && current !== stopAt; current = current.parentElement) {
     if (current.hidden || current.inert || current.getAttribute("aria-hidden") === "true") return false;
     if (current instanceof HTMLDetailsElement && !current.open && !current.querySelector(":scope > summary")?.contains(node)) return false;

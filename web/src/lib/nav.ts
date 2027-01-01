@@ -2,7 +2,6 @@ import type { ModuleCapabilities } from "@/modules/types";
 import type { Identity } from "@/contracts";
 import {
   TASKS_SECTIONS,
-  isCoreTasksSection,
   tasksSectionFrom,
   type TasksSection,
   type TasksSectionMeta,
@@ -13,11 +12,7 @@ import {
 } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { EXTRA_NAV_ITEMS } from "@/lib/nav-extensions";
 
-/**
- * ONE route tree (SPEC §6.2). No role segments, no second copy of a page for
- * a second role — a capability predicate decides what renders in the nav and
- * what a route allows.
- */
+/** ONE route tree (SPEC §6.2): no per-role copies; a capability predicate decides visibility and access. */
 export interface NavItem {
   href: string;
   label: string;
@@ -107,32 +102,11 @@ export function activeTasksTarget(
     return { section, tab: searchParams.get("tab") };
   }
   if (!pathname.startsWith("/tasks/")) return null;
-  if (pathname === "/tasks/build" || pathname.startsWith("/tasks/build/")) {
-    return { section: "benchmarks", tab: null };
-  }
-  if (pathname === "/tasks/evals" || pathname.startsWith("/tasks/evals/")) {
-    return { section: "evals", tab: null };
-  }
-  if (pathname === "/tasks/eval-library" || pathname.startsWith("/tasks/eval-library/")) {
-    return { section: "eval-library", tab: null };
-  }
-  if (pathname === "/tasks/workflows" || pathname.startsWith("/tasks/workflows/")) {
-    return { section: activeWorkflowsSection(pathname, searchParams.getAll("from")), tab: null };
-  }
-  // Collected admin refinement-session pages render WorkflowRunView, so highlight Workflows.
-  if (
-    pathname === "/tasks/traces"
-    || pathname.startsWith("/tasks/traces/")
-    || pathname === "/tasks/refinement-sessions"
-    || pathname.startsWith("/tasks/refinement-sessions/")
-  ) {
-    return { section: "workflows", tab: null };
-  }
-  for (const extra of sections) {
-    if (isCoreTasksSection(extra.id)) continue;
-    const prefix = `/tasks/${extra.id}`;
-    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
-      return { section: extra.id, tab: null };
+  for (const section of sections) {
+    const prefixes = section.pathPrefixes ?? [`/tasks/${section.id}`];
+    if (prefixes.some(/** Match an exact section route prefix or nested sub-route. */ (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+      const resolved = section.id === "workflows" ? activeWorkflowsSection(pathname, searchParams.getAll("from")) : section.id;
+      return { section: resolved, tab: null };
     }
   }
   return { section: "tasks", tab: null };

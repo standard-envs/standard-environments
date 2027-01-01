@@ -19,17 +19,18 @@ export interface TasksSectionMeta {
   readonly label: string;
   readonly audience?: SettingsAudience;
   readonly docsFollowTarget?: DocsTargetKey;
+  readonly pathPrefixes?: readonly string[];
   readonly children?: readonly TasksSectionChildMeta[];
 }
 
 /** Core workspace sidebar sections, one row each. */
 export const CORE_TASKS_SECTIONS = [
-  { id: "benchmarks", label: "My benchmarks" },
+  { id: "benchmarks", label: "My benchmarks", pathPrefixes: ["/tasks/build"] },
   { id: "tasks", label: "Tasks" },
   { id: "evals", label: "Evals" },
   { id: "eval-library", label: "Eval library" },
   { id: "edd", label: "EDD" },
-  { id: "workflows", label: "Workflows" },
+  { id: "workflows", label: "Workflows", pathPrefixes: ["/tasks/workflows", "/tasks/traces", "/tasks/refinement-sessions"] },
   { id: "refinements", label: "Refinements" },
 ] as const satisfies readonly TasksSectionMeta[];
 

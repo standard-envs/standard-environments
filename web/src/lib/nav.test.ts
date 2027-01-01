@@ -117,6 +117,12 @@ describe("sidebar route helpers", /** Cover all calling patterns of activeTasksT
     expect(activeTasksTarget("/tasks/traces/g-1", new URLSearchParams(), sections)).toEqual({ section: "workflows", tab: null });
     expect(activeTasksTarget("/tasks/refinement-sessions/w-1/runs/r-1", new URLSearchParams(), sections)).toEqual({ section: "workflows", tab: null });
     expect(activeTasksTarget("/tasks/sandboxes/sb-1", new URLSearchParams(), sections)).toEqual({ section: "sandboxes", tab: null });
+    expect(
+      activeTasksTarget("/tasks/custom-alias/item-1", new URLSearchParams(), [
+        ...sections,
+        { id: "custom", label: "Custom", pathPrefixes: ["/tasks/custom-alias"] },
+      ]),
+    ).toEqual({ section: "custom", tab: null });
     expect(activeTasksTarget("/tasks/drafts/d-1", new URLSearchParams(), sections)).toEqual({ section: "tasks", tab: null });
     expect(activeTasksTarget("/tasks/task-123/inspect", new URLSearchParams(), sections)).toEqual({ section: "tasks", tab: null });
   });
