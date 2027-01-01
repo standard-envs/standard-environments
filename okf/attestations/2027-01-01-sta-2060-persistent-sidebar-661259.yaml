@@ -89,3 +89,10 @@
   status: pass
   method: "Read okf/adrs/adr-0115-new-user-onboarding-questions.md (lines 1-66, in full) against web/src/components/profile-gate.tsx (lines 1-97, in full). Other sources listed in adr-0115 (API services, profile_schemas.py, profile-hooks.ts, app-analytics, zero queries) were not modified in this branch and were not re-read."
   details: "ProfileGate adds ProfileDisplayNameContext and useProfileDisplayName() from its existing useProfile read; WelcomeForm, onboardingPending, profileComplete, and PostHog onboarding behavior described by ADR-0115 are unchanged."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T03:49:52.476303Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0112-analytics-consent-choice.md (lines 1-106, in full) against web/src/components/analytics-consent.tsx (lines 180-214, AnalyticsChoicesButton). Other sources listed in adr-0112 were not modified and not re-read."
+  details: "Added optional onOpen callback to AnalyticsChoicesButton so mobile Settings drawer closes before reopening the consent bar; consent storage, GTM/PostHog loading, and ConsentBar behavior are unchanged."

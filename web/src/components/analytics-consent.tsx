@@ -195,8 +195,8 @@ function ConsentBar({ focused, onChoose }: { focused: boolean; onChoose: (choice
 }
 
 /** The link that opens the bar again, for a page footer and Settings; nothing where there is nothing to choose. */
-export function AnalyticsChoicesButton({ className }: { className?: string }) {
+export function AnalyticsChoicesButton({ className, onOpen }: { className?: string; onOpen?: () => void }) {
   const { enabled, reopen } = useAnalyticsConsent();
   if (!enabled) return null;
-  return <button type="button" data-analytics-choice onClick={reopen} className={cn("text-muted underline-offset-2 hover:text-accent hover:underline", className)}>Analytics choices</button>;
+  return <button type="button" data-analytics-choice onClick={/** Close any enclosing drawer before reopening the consent bar. */ () => { onOpen?.(); reopen(); }} className={cn("text-muted underline-offset-2 hover:text-accent hover:underline", className)}>Analytics choices</button>;
 }

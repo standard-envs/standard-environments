@@ -4,9 +4,9 @@ import { Avatar, Button as HeroButton, Popover, Separator } from "@heroui/react"
 import { useQueryClient } from "@tanstack/react-query";
 import { BookOpen, ChevronsUpDown, Command, LogOut, Moon, Settings, Sparkles, Sun } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
-import { sectionVisibleTo } from "@/app/(app)/settings/settings-sections";
+import { sectionVisibleTo, type SettingsAudience } from "@/app/(app)/settings/settings-sections";
 import { signOutAccount } from "@/app/auth/actions";
 import { openCommandPalette } from "@/components/command-palette";
 import { clearDocsRecovery } from "@/components/docs/docs-editor-recovery";
@@ -20,6 +20,15 @@ import { cn } from "@/lib/utils";
 
 const THEME_STORAGE_KEY = "ge.theme";
 const MENU_ITEM_CLASS = "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-muted transition-colors hover:bg-elev hover:text-text";
+
+/** Optional navigation link appended inside the bottom-left user profile popover. */
+export interface UserMenuExtensionItem {
+  readonly id: string;
+  readonly label: string;
+  readonly href: string;
+  readonly audience?: SettingsAudience;
+  readonly detail?: ReactNode;
+}
 
 /** Derive 1-2 uppercase initials for the account avatar fallback. */
 function initialsFor(name: string): string {
@@ -100,10 +109,10 @@ export function UserProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
         <Popover.Dialog aria-label="Account menu" className="flex flex-col gap-0.5 outline-none">
           {EXTRA_USER_MENU_HEADER_SLOTS.length > 0 && (
             <>
-              <div className="flex flex-col gap-1 px-1 py-1">
+              <div className="peer flex flex-col gap-1 px-1 py-1 empty:hidden">
                 {EXTRA_USER_MENU_HEADER_SLOTS.map(/** Render each deployment header slot. */ (Slot, i) => <Slot key={i} />)}
               </div>
-              <Separator className="my-1 bg-border-soft" />
+              <Separator className="my-1 bg-border-soft peer-empty:hidden" />
             </>
           )}
           <Link href="/settings" onClick={closeAll} className={MENU_ITEM_CLASS}>
@@ -112,7 +121,7 @@ export function UserProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
           {visibleExtraItems.map(/** Render each optional deployment menu link after Settings. */ (item) => (
             <Link key={item.id} href={item.href} onClick={closeAll} className={MENU_ITEM_CLASS}>
               <span className="truncate">{item.label}</span>
-              {item.detail ? <span className="truncate text-[11px] text-faint">{item.detail}</span> : null}
+              {item.detail ? <span className="truncate text-[11px] text-faint empty:hidden">{item.detail}</span> : null}
             </Link>
           ))}
           <div className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted">

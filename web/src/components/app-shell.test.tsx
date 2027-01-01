@@ -190,6 +190,18 @@ describe("AppShell sidebar and user profile menu", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("returns focus to the persistent account trigger when Command palette opened from the account menu closes", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    const userTrigger = await openAccountMenu(user);
+    await user.click(screen.getByRole("button", { name: "Open command palette" }));
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
+    expect(userTrigger).toHaveFocus();
+  });
+
   it("hides the dev identity switcher and shows Sign out for a verified OIDC identity", async () => {
     const user = userEvent.setup();
     renderShell(VERIFIED_USER);

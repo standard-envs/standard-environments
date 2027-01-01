@@ -145,7 +145,7 @@ function SidebarContents({ backHref, onNavigate }: { backHref: string; onNavigat
         </nav>
         <div className="shrink-0 border-t border-border-soft px-3 py-2">
           <div className="flex items-center justify-between gap-2 pb-1.5">
-            <AnalyticsChoicesButton className="text-xs" />
+            <AnalyticsChoicesButton className="text-xs" onOpen={onNavigate} />
             {/* Show the active role without exposing the account ID. */}
             <Chip>{roleLabel(identity.role)}</Chip>
           </div>

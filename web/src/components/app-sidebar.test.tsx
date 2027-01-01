@@ -7,6 +7,7 @@ import {
   workflowRoundHref,
 } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import TraceGroupPage from "@/app/(app)/tasks/traces/[groupId]/page";
+import { AnalyticsConsentProvider } from "@/components/analytics-consent";
 import { DocsProvider } from "@/lib/docs-context";
 import * as identityStore from "@/lib/identity-store";
 import { activeWorkflowsSection } from "@/lib/nav";
@@ -179,6 +180,29 @@ describe("AppSidebar navigation", () => {
     expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
   });
 
+  it("closes the mobile navigation drawer when Analytics choices opens the consent bar on /settings", async () => {
+    document.cookie = "se_consent=1.deny; Path=/";
+    navState.pathname = "/settings";
+    navState.search = "section=profile";
+    const user = userEvent.setup();
+    try {
+      render(
+        <AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST", posthogKey: null }}>
+          <DocsProvider>
+            <AppSidebar />
+          </DocsProvider>
+        </AnalyticsConsentProvider>,
+      );
+      await user.click(screen.getByRole("button", { name: "Open navigation" }));
+      const drawer = screen.getByRole("dialog", { name: "Navigation" });
+      await user.click(within(drawer).getByRole("button", { name: "Analytics choices" }));
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Allow analytics" })).toBeVisible();
+    } finally {
+      document.cookie = "se_consent=; Max-Age=0; Path=/";
+    }
+  });
+
   it("renders deployment section children and user menu extension slots with audience gating", async () => {
     vi.resetModules();
     vi.doMock("@/app/(app)/tasks/tasks-extensions", () => ({
@@ -238,6 +262,52 @@ describe("AppSidebar navigation", () => {
       expect(within(dialog).getByRole("link", { name: "Organizations" })).toHaveAttribute("href", "/settings?section=organizations");
     } finally {
       vi.doUnmock("@/app/(app)/tasks/tasks-extensions");
+      vi.doUnmock("@/components/shell-footer-extensions");
+      vi.resetModules();
+    }
+  });
+
+  it("supports ReactNode menu details and hides empty header slot wrappers and separators", async () => {
+    vi.resetModules();
+    /** Header slot that renders nothing for viewers without a balance row. */
+    function EmptyHeaderSlot() {
+      return null;
+    }
+    vi.doMock("@/components/shell-footer-extensions", () => ({
+      EXTRA_USER_MENU_HEADER_SLOTS: [EmptyHeaderSlot],
+      EXTRA_USER_MENU_ITEMS: [
+        {
+          id: "organizations",
+          label: "Organizations",
+          href: "/settings?section=organizations",
+          detail: <strong data-testid="org-detail">Acme</strong>,
+        },
+      ],
+    }));
+    try {
+      const { AppSidebar: MockedSidebar } = await import("./app-sidebar");
+      const { DocsProvider: MockedDocs } = await import("@/lib/docs-context");
+      const { IdentityProvider: MockedIdentityProvider } = await import("@/lib/identity");
+      const user = userEvent.setup();
+      render(
+        <MockedIdentityProvider initialIdentity={identityStore.PRESETS.admin}>
+          <MockedDocs>
+            <MockedSidebar />
+          </MockedDocs>
+        </MockedIdentityProvider>,
+      );
+
+      const sidebar = screen.getByRole("complementary", { name: "Sidebar" });
+      await user.click(sidebar.querySelector<HTMLButtonElement>("[data-user-menu-trigger]")!);
+      const dialog = screen.getByRole("dialog", { name: "Account menu" });
+      const headerWrap = dialog.querySelector("div.peer.empty\\:hidden");
+      expect(headerWrap).not.toBeNull();
+      expect(headerWrap).toBeEmptyDOMElement();
+      expect(headerWrap?.nextElementSibling).toHaveClass("peer-empty:hidden");
+      const detail = within(dialog).getByTestId("org-detail");
+      expect(detail).toHaveTextContent("Acme");
+      expect(detail.parentElement).toHaveClass("empty:hidden");
+    } finally {
       vi.doUnmock("@/components/shell-footer-extensions");
       vi.resetModules();
     }
