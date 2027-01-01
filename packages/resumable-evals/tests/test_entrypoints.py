@@ -3,13 +3,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-EXAMPLE = Path(__file__).parents[1] / "examples" / "claude-code"
+ROOT = Path(__file__).parents[3]
+MAIN = ROOT / "packages/resumable-evals/src/resumable_evals/__main__.py"
+COUNTER = ROOT / "packages/resumable-evals/examples/claude-code/counter_mcp_server.py"
 
 
-def test_python_dash_m_runs_the_cli_and_passes_its_exit_code():
-    """``python -m resumable_evals`` reaches the orchestrator's parser."""
+def test_the_package_main_runs_the_cli_and_passes_its_exit_code():
+    """``__main__.py``, what ``python -m resumable_evals`` runs, reaches the parser."""
     done = subprocess.run(
-        [sys.executable, "-m", "resumable_evals", "--no-such-flag"],
+        [sys.executable, str(MAIN), "--no-such-flag"],
         capture_output=True,
         text=True,
     )
@@ -38,7 +40,7 @@ def test_the_example_counter_server_keeps_its_count_in_the_state_dir(tmp_path):
         },
     ]
     done = subprocess.run(
-        [sys.executable, str(EXAMPLE / "counter_mcp_server.py"), str(tmp_path)],
+        [sys.executable, str(COUNTER), str(tmp_path)],
         input="".join(json.dumps(c) + "\n" for c in calls),
         capture_output=True,
         text=True,
