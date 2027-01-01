@@ -24,3 +24,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because tasks.json gained EDD blocks and a target, and workflows-nav-shell.test.tsx counts one more sidebar link. Searched the branch diff for authoring and trace code: none changed. Did not read either note."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T05:49:15.615028Z"
+  kind: reread
+  status: pass
+  method: "Read lines 768-804, where pages mark their load, and checked the new EDD sentence against the useMarkContent call in edd-workspace.tsx and the tasks-edd rows of mark-cases.ts. Did not read the rest of the note."
+  details: "Added when the EDD section marks its page load."
