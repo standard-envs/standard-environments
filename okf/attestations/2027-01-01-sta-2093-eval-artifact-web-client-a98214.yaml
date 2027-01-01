@@ -1,0 +1,14 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "agy/sta-2093-eval-artifact-web-client"
+  at: "2027-01-01T04:52:00.463282Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 105-120 of rest-inventory.md against the 3 added helpers in web/src/data/refinement-client.ts and the 3 updated write rows in web/rest-inventory.json; other sections of rest-inventory.md were not re-read."
+  details: "Added STA-2093 line attributing the three STA-2084 eval-artifacts POST routes to web/src/data/refinement-client.ts."
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "agy/sta-2093-eval-artifact-web-client"
+  at: "2027-01-01T04:52:02.031269Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched adr-0128-hosted-eval-team-drafts.md with rg for eval-artifacts, saveEvalPlanArtifact, saveEvalBuildArtifact, deleteEvalArtifact, and EvalArtifactConflictError (no matches). Named only because web/src/data/refinement-client.ts is in its sources. Its text was not re-read."
+  details: "STA-2093 adds new eval-artifacts write helpers only; existing team-draft helpers were untouched."
