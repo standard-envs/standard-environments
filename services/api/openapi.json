@@ -58720,6 +58720,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The refinement service requires payment"
+          },
           "404": {
             "description": "Board or source not found, or refinement is not set up"
           },
@@ -58834,6 +58837,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The refinement service requires payment"
+          },
           "404": {
             "description": "Board or source not found, or refinement is not set up"
           },
@@ -58896,18 +58902,20 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "The refinement service requires payment"
+          },
           "404": {
             "description": "Board or repository not found, or refinement is not set up"
           },
+          "409": {
+            "description": "The change conflicts with the board"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "The service refused this"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
           }
         },
         "summary": "Remove a repository from an EDD board",

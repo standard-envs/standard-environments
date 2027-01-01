@@ -40,7 +40,8 @@ BOARD = "board-1"
 ONE = f"/refinement/edd/boards/{BOARD}"
 SCAN = f"{ONE}/repos/scan-repo"
 GENERATE = f"{ONE}/generate"
-REMOVE = f"{ONE}/repos/Repo.v1-2"
+REPO = "Repo.v1-2"
+REMOVE = f"{ONE}/repos/{REPO}"
 SOURCE, SECOND = str(UUID(int=20)), str(UUID(int=21))
 SELECTOR = {"repo_source_id": SOURCE, "folder": "app", "ref": "topic/ui"}
 ACTIONS = [
@@ -352,6 +353,15 @@ def test_the_document_lists_the_edd_routes() -> None:
     }
 
 
+def _assert_documented(answer: httpx.Response) -> None:
+    """Check the returned status against the committed operation for this request."""
+    request = answer.request
+    path = request.url.path.replace(BOARD, "{board_id}").replace(REPO, "{repo_id}")
+    document = json.loads((REPO_ROOT / "services/api/openapi.json").read_text())
+    operation = document["paths"][path][request.method.lower()]
+    assert str(answer.status_code) in operation["responses"]
+
+
 @pytest.mark.parametrize(("method", "path", "body"), ACTIONS[:2])
 async def test_unconfigured_github_response_is_documented(
     boards: Boards, method: str, path: str, body: dict[str, Any]
@@ -360,9 +370,7 @@ async def test_unconfigured_github_response_is_documented(
     answer = await boards.ask(method, path, body)
     assert answer.status_code == 503
     assert not boards.calls
-    document = json.loads((REPO_ROOT / "services/api/openapi.json").read_text())
-    operation = document["paths"][path.replace(BOARD, "{board_id}")]["post"]
-    assert str(answer.status_code) in operation["responses"]
+    _assert_documented(answer)
 
 
 @pytest.fixture
@@ -514,7 +522,7 @@ async def test_generate_from_owner_sources(
     ]
 
 
-@pytest.mark.parametrize("repo", ["Repo.v1-2", "a" * 129])
+@pytest.mark.parametrize("repo", [REPO, "a" * 129])
 async def test_remove_uses_board_repo_id_without_github(
     boards: Boards, repo: str
 ) -> None:
@@ -684,6 +692,18 @@ async def test_repo_refusal_hides_file_text(
     assert answer.status_code == code
     assert PRIVATE not in answer.text and PRIVATE not in caplog.text
     assert len(boards.calls) == 1
+    _assert_documented(answer)
+
+
+@pytest.mark.parametrize("code", [402, 404, 409, 422, 503])
+async def test_removal_refusal_is_documented(boards: Boards, code: int) -> None:
+    """Removal also exposes the refinement write statuses without using GitHub."""
+    boards.answer = lambda _: httpx.Response(
+        code, json={"error": "not_found" if code == 404 else "bad_request"}
+    )
+    answer = await boards.ask("DELETE", REMOVE)
+    assert answer.status_code == code
+    _assert_documented(answer)
 
 
 async def test_headerless_workflow_success_keeps_its_own_notification_rule(

@@ -102,7 +102,15 @@ class ScanRepoRequest(_Sent):
 _MAX_REPOS = 100
 _MAX_FILES = 5_000
 _MAX_CHARS = 8_000_000
+_REPO_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    402: {"description": "The refinement service requires payment"},
+    404: {"description": "Board or repository not found, or refinement is not set up"},
+    409: {"description": "The change conflicts with the board"},
+    **_REFUSED,
+    503: {"description": "Refinement is unavailable"},
+}
 _SCAN_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_REPO_WRITE_RESPONSES,
     404: {"description": "Board or source not found, or refinement is not set up"},
     409: {
         "description": "Repository, branch or archive unavailable, or board conflict"
@@ -428,11 +436,7 @@ async def generate_board(
 @router.delete(
     "/boards/{board_id}/repos/{repo_id}",
     summary="Remove a repository from an EDD board",
-    responses={
-        404: {
-            "description": "Board or repository not found, or refinement is not set up"
-        }
-    },
+    responses=_REPO_WRITE_RESPONSES,
 )
 async def remove_repo(
     board_id: BoardId,
