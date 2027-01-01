@@ -2771,6 +2771,7 @@ def test_guides_document_hosted_linear_tools_setting():
     for text in (plugins, sandboxes):
         assert "—" not in text
         for phrase in (
+            "Where a deployment enables hosted Linear MCP",
             "Linear tools",
             "Off by default",
             "master rounds use the workflow setting",
