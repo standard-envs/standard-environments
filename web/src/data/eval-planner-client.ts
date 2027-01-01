@@ -80,13 +80,13 @@ async function plannerJson(
 
 /** The shared catalog. The service returns one object. */
 export const evalPlannerCatalogSchema = z
-  .object({ format: z.string(), catalog: z.object({}).passthrough() })
+  .object({ format: z.literal(1), catalog: z.object({}).passthrough() })
   .passthrough();
 export type EvalPlannerCatalog = z.infer<typeof evalPlannerCatalogSchema>;
 
 /** A catalog search. The service returns the matches under `search`. */
 export const evalPlannerSearchSchema = z
-  .object({ format: z.string(), search: z.object({}).passthrough() })
+  .object({ format: z.literal(1), search: z.object({}).passthrough() })
   .passthrough();
 export type EvalPlannerSearch = z.infer<typeof evalPlannerSearchSchema>;
 
@@ -109,7 +109,7 @@ export const evalPlanSummarySchema = z
 export type EvalPlanSummary = z.infer<typeof evalPlanSummarySchema>;
 
 export const evalPlansResponseSchema = z
-  .object({ format: z.string(), plans: z.array(evalPlanSummarySchema) })
+  .object({ format: z.literal(1), plans: z.array(evalPlanSummarySchema) })
   .passthrough();
 export type EvalPlansResponse = z.infer<typeof evalPlansResponseSchema>;
 
@@ -121,7 +121,7 @@ export type EvalPlan = z.infer<typeof evalPlanSchema>;
 
 /** A draft and the version an edit must send back. */
 export const evalPlanDetailSchema = z
-  .object({ format: z.string(), plan: evalPlanSchema, version: z.number().int().nonnegative() })
+  .object({ format: z.literal(1), plan: evalPlanSchema, version: z.number().int().nonnegative() })
   .passthrough();
 export type EvalPlanDetail = z.infer<typeof evalPlanDetailSchema>;
 
@@ -171,7 +171,7 @@ export const deleteEvalPlanInputSchema = z
 export type DeleteEvalPlanInput = z.infer<typeof deleteEvalPlanInputSchema>;
 
 export const deleteEvalPlanResponseSchema = z
-  .object({ format: z.string(), deleted: z.string() })
+  .object({ format: z.literal(1), deleted: z.string() })
   .passthrough();
 export type DeleteEvalPlanResponse = z.infer<typeof deleteEvalPlanResponseSchema>;
 

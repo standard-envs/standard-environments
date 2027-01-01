@@ -23,7 +23,7 @@ const PLAN = {
 
 /** The detail envelope the service returns for a read, a create and an update. */
 function detail(version = 4): unknown {
-  return { format: "page-v1", plan: PLAN, version };
+  return { format: 1, plan: PLAN, version };
 }
 
 /** Stub `fetch` so the next call gets this status and payload. */
@@ -68,7 +68,7 @@ describe("assertEvalPlanId", () => {
 
 describe("eval planner client", () => {
   it("reads the catalog as an object", async () => {
-    answer(200, { format: "page-v1", catalog: { scope: { presets: [] }, gyms: [{ id: "gym" }] } });
+    answer(200, { format: 1, catalog: { scope: { presets: [] }, gyms: [{ id: "gym" }] } });
     const got = await fetchEvalPlannerCatalog();
     expect(calls()).toEqual([
       { method: "GET", url: "/api/ge/refinement/eval-planner/catalog", body: undefined, signal: undefined },
@@ -77,7 +77,7 @@ describe("eval planner client", () => {
   });
 
   it("searches the catalog, encoding only the filters it was given", async () => {
-    answer(200, { format: "page-v1", search: { matches: [] } });
+    answer(200, { format: 1, search: { matches: [] } });
     await searchEvalPlannerCatalog({ q: "a b", tier: "core", limit: 10 });
     expect(calls()[0]?.url).toBe(
       "/api/ge/refinement/eval-planner/catalog/search?q=a+b&tier=core&limit=10",
@@ -85,7 +85,7 @@ describe("eval planner client", () => {
   });
 
   it("searches with every filter and keeps the search object", async () => {
-    answer(200, { format: "page-v1", search: { matches: [{ id: "gym" }], total: 1 } });
+    answer(200, { format: 1, search: { matches: [{ id: "gym" }], total: 1 } });
     const got = await searchEvalPlannerCatalog({
       q: "",
       tier: "all",
@@ -100,7 +100,7 @@ describe("eval planner client", () => {
   });
 
   it("reads the plan list, whose rows carry no version", async () => {
-    answer(200, { format: "page-v1", plans: [{ id: "plan-1", name: "Draft", node_count: 3 }] });
+    answer(200, { format: 1, plans: [{ id: "plan-1", name: "Draft", node_count: 3 }] });
     const got = await fetchEvalPlans();
     expect(calls()[0]).toMatchObject({ method: "GET", url: "/api/ge/refinement/eval-planner/plans" });
     expect(got.plans[0]).toMatchObject({ id: "plan-1", node_count: 3 });
@@ -158,7 +158,7 @@ describe("eval planner client", () => {
   });
 
   it("deletes a confirmed plan", async () => {
-    answer(200, { format: "page-v1", deleted: "plan-1" });
+    answer(200, { format: 1, deleted: "plan-1" });
     const got = await deleteEvalPlan("plan-1", {
       request_id: "req-4",
       expected_version: 4,
@@ -179,7 +179,7 @@ describe("eval planner client", () => {
 
   it("forwards the AbortSignal on a read and a write", async () => {
     const signal = new AbortController().signal;
-    answer(200, { format: "page-v1", catalog: {} });
+    answer(200, { format: 1, catalog: {} });
     await fetchEvalPlannerCatalog({ signal });
     answer(200, detail());
     await createEvalPlan({ request_id: "req-5", name: "Draft" }, { signal });
@@ -224,7 +224,7 @@ describe("eval planner client", () => {
   });
 
   it("refuses a detail whose version is not a nonnegative integer", async () => {
-    answer(200, { format: "page-v1", plan: PLAN, version: 1.5 });
+    answer(200, { format: 1, plan: PLAN, version: 1.5 });
     await expect(fetchEvalPlan("plan-1")).rejects.toThrow();
   });
 
