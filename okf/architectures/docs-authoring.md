@@ -327,7 +327,8 @@ initial 409 or 404, preview retry after a successful manifest reload, **Retry** 
 failed preview refresh, retry of the requested next page, and pinned `se eval pull` copy
 from a matching manifest with a valid revision,
 live list and manifest refresh, and the owner GET routes.
-The next paragraphs cover session-only saves, request IDs, pack selection and
+The CLI and Tasks guides cover sanitized State Pack uploads (STA-2092).
+The next paragraphs cover session-only plan and build saves, request IDs, pack selection and
 confirmation of the exact revision to delete (STA-2084).
 The Make variation paragraph (`tasks-evals-variation-p`, STA-1897) covers source links,
 owner access, saved settings, fresh role choices and separate drafts.

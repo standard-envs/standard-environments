@@ -97,7 +97,7 @@ eval artifact. It reads `GET /refinement/eval-artifacts/{section}/{id}`, refuses
 that is not the manifest's current revision, then streams
 `GET /refinement/eval-artifacts/{section}/{id}/archive?revision=<current>`. The section is one of
 `eval-plans`, `edd`, `state-packs`, `eval-builds`. The id must match `^[a-z0-9][a-z0-9._-]*$`
-(`cli/src/ge_cli/_eval.py:25`, checked at `:39` before any request), so a dot is allowed after the
+(`_artifact_id` in `cli/src/ge_cli/_eval.py` checks before any request), so a dot is allowed after the
 first character and `a..b` is accepted. Earlier versions also refused any id containing `..` and any
 id over 96 characters; the CLI now applies no length limit.
 After extraction it requires the archive's top-level `artifact.json` (or `state-pack.json` for a

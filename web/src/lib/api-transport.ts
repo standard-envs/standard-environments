@@ -405,9 +405,13 @@ export function presentedApiKey(request: Request): string | null {
  *  analyses, archives, docs videos, sandbox setups, and carry-in files). */
 const UNLIMITED_POST_UPLOAD_ROUTES = [/^bundles$/, /^bundles\/start-sheet$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/, /^sandboxes\/[^/]+\/carry-in$/];
 
-/** POST uploads streamed through the bridge: bundles, overlays, analyses, live workflow
+// STA-2092 (2027-01-01) mirrors the service's compressed State Pack budget.
+const STATE_PACK_UPLOAD = /^refinement\/eval-artifacts\/state-packs\/[^/]+\/save$/;
+const MAX_STATE_PACK_BYTES = 16 * 1024 ** 2;
+
+/** POST uploads streamed through the bridge: bundles, overlays, analyses, State Packs, live workflow
  *  batches, harness, MCP server and sandbox setup archives, and documentation images and videos. */
-const UPLOAD_ROUTES = [...UNLIMITED_POST_UPLOAD_ROUTES, /^docs\/images$/, /^skill-overlays$/, /^workflows\/[^/]+\/batches$/];
+const UPLOAD_ROUTES = [...UNLIMITED_POST_UPLOAD_ROUTES, STATE_PACK_UPLOAD, /^docs\/images$/, /^skill-overlays$/, /^workflows\/[^/]+\/batches$/];
 // No replacement upload cap: the old 2-per-identity and 6-total counts had no dated
 // incident (STA-499, 2026-12-12). Harness and MCP pushes have no API slot either (STA-489).
 
@@ -445,6 +449,7 @@ function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
   // Bundles and archives parse on arrival with no compressed cap here; docs/videos has no cap (owner's call).
   if (request.method === "POST" && UNLIMITED_POST_UPLOAD_ROUTES.some((upload) => upload.test(route))) return Number.POSITIVE_INFINITY;
+  if (request.method === "POST" && STATE_PACK_UPLOAD.test(route)) return MAX_STATE_PACK_BYTES;
   if (request.method === "POST" && route === "docs/images") return MAX_DOC_IMAGE_REQUEST_BYTES;
   if (request.method === "POST" && /^workflows\/[^/]+\/batches$/.test(route)) return MAX_LIVE_BATCH_BYTES;
   if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;

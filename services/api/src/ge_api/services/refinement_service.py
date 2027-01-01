@@ -242,6 +242,7 @@ class RefinementService:
         missing: str | None = None,
         team_problems: bool = False,
         artifact_write: bool = False,
+        gzip_body: AsyncIterator[bytes] | None = None,
         method: Literal["POST", "PUT", "DELETE"] = "POST",
         may_act: bool | None = None,
         conflict_version: bool = False,
@@ -253,9 +254,15 @@ class RefinementService:
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc, NOT_SENT) from None
         try:
-            reply = await self._call(
-                method, path, headers, unhurried=unhurried, json=body
-            )
+            if gzip_body is None:
+                reply = await self._call(
+                    method, path, headers, unhurried=unhurried, json=body
+                )
+            else:
+                headers["Content-Type"] = "application/gzip"
+                reply = await self._call(
+                    method, path, headers, unhurried=True, content=gzip_body
+                )
         except _NoAnswer as exc:
             # It may have been done. If this notice fails too, the 503 turns 500, which
             # the pages say the same of.
@@ -268,6 +275,8 @@ class RefinementService:
             await changed([name.strip() for name in named.split(",")[1:]])
         elif reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
             await changed([])
+        if gzip_body is not None:
+            _refuse(reply, missing, 401, 403, 413)
         # Review note: a 404 is not passed on. The service gives it for an address it
         # does not have too, so "not found" could be said of a run that is there.
         if reply.status_code in (

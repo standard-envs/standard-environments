@@ -17,6 +17,7 @@ from fastapi import (
     HTTPException,
     Path,
     Query,
+    Request,
     Response,
     status,
 )
@@ -32,6 +33,7 @@ from pydantic import (
     StringConstraints,
     field_validator,
 )
+from starlette.requests import ClientDisconnect
 
 from ge_api.db.tables import RefinementRound, TraceFolder
 from ge_api.deps import (
@@ -42,8 +44,10 @@ from ge_api.deps import (
     OptionalGithub,
     Refinement,
     SessionUser,
+    presented_api_key,
     require_refinement,
 )
+from ge_api.services.api_keys import key_opens_workflow
 from ge_api.services.data_removals import (
     LANE_DELETING,
     has_blocking_lane_removal,
@@ -121,6 +125,7 @@ from ge_api.services.workflow_staged_settings import (
     save_staged_setting,
 )
 from ge_core.models.credential import CredentialShapeRejected
+from ge_core.ports.identity import Role, principal_has_any_role
 
 router = APIRouter(
     prefix="/refinement",
@@ -1931,6 +1936,85 @@ async def _artifact_press(
     )
 
 
+# STA-2092 (2027-01-01): the service budgets 16 MiB compressed per concurrent upload.
+_PACK_BYTES = 16 * 1024**2
+_PACK_TOO_LARGE = "Compressed State Packs cannot exceed 16 MiB"
+
+
+async def _pack_uploader(
+    request: Request, principal: CurrentUser, session: DbSession, services: CoreServices
+) -> str:
+    """Authorize the session or personal key before validating upload parameters."""
+    key = presented_api_key(request)
+    if key is not None:
+        prefix = services.settings.identity.api_key_prefix
+        if not principal_has_any_role(
+            principal, (Role.CONTRIBUTOR,)
+        ) or not await key_opens_workflow(session, key, prefix, None):
+            raise HTTPException(403, "Use a personal API key with push access")
+        await session.commit()
+    return principal.user_id
+
+
+async def _pack_chunks(request: Request) -> AsyncIterator[bytes]:
+    """Count the bytes received even when the sender omits Content-Length."""
+    size = 0
+    try:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > _PACK_BYTES:
+                raise HTTPException(413, _PACK_TOO_LARGE)
+            yield chunk
+    except ClientDisconnect:
+        raise HTTPException(422, "State Pack upload interrupted") from None
+
+
+@router.post(
+    "/eval-artifacts/state-packs/{pack_id}/save",
+    responses={
+        **_ARTIFACT_WRITE_RESPONSES,
+        403: {"description": "Requires a session or personal key with push access"},
+        413: {"description": _PACK_TOO_LARGE},
+    },
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/gzip": {"schema": {"type": "string", "format": "binary"}}
+            },
+        }
+    },
+)
+async def save_state_pack_artifact(
+    request: Request,
+    user_id: Annotated[str, Depends(_pack_uploader)],
+    session: DbSession,
+    refinement: Refinement,
+    pack_id: ArtifactId,
+    request_id: UUID,
+) -> dict[str, Any]:
+    """Stream a gzip tar to the caller's State Pack library."""
+    media = request.headers.get("content-type", "").partition(";")[0].strip()
+    if media.lower() != "application/gzip":
+        raise HTTPException(422, "Send a State Pack as application/gzip")
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        if not declared.isdecimal():
+            raise HTTPException(422, "Invalid Content-Length")
+        digits = declared.lstrip("0")
+        if len(digits) > len(str(_PACK_BYTES)) or int(digits or "0") > _PACK_BYTES:
+            raise HTTPException(413, _PACK_TOO_LARGE)
+    return await _eval_press(
+        user_id,
+        session,
+        refinement,
+        f"/v1/eval-artifacts/state-packs/{pack_id}/save?request_id={request_id}",
+        "artifact",
+        missing=NO_SUCH_ARTIFACT,
+        gzip_body=_pack_chunks(request),
+    )
+
+
 @router.post(
     "/eval-artifacts/eval-plans/{plan_id}/save", responses=_ARTIFACT_WRITE_RESPONSES
 )
@@ -2105,6 +2189,7 @@ async def _eval_press(
     claim: OwnedWorkflows | None = None,
     missing: str = NO_SUCH_EVAL,
     team_problems: bool = False,
+    gzip_body: AsyncIterator[bytes] | None = None,
 ) -> dict[str, Any]:
     """One press on the caller's own eval, and its pages told once."""
     told = False
@@ -2126,6 +2211,7 @@ async def _eval_press(
         missing=missing,
         team_problems=team_problems,
         artifact_write=action == "artifact",
+        gzip_body=gzip_body,
     )
     # An answer may name no change for an eval, which has no workflow, so the pages
     # are told here, unless the answer's own naming already told them.

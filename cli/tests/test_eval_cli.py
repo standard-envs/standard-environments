@@ -1,4 +1,4 @@
-"""Tests for `se eval ls` and `se eval pull`."""
+"""Tests for saved eval artifact commands."""
 
 from __future__ import annotations
 
@@ -6,15 +6,18 @@ import gzip
 import hashlib
 import io
 import json
+import random
 import tarfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from uuid import UUID
 
+import httpx
 import pytest
 from typer.testing import CliRunner
 
-from ge_cli import _push
+from ge_cli import _eval, _push
 from ge_cli.main import app
 
 LOGIN_KEY = "ge-sk-0123456789ab." + "s" * 32
@@ -502,3 +505,202 @@ def test_task_pull_unchanged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     assert result.exit_code == 0, result.output
     assert seen == ["called"]
     assert "Pulled acme/widget v1" in result.output
+
+
+@pytest.fixture
+def exported(signed: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Write an export with binary history and an executable scenario."""
+    _serve(monkeypatch, {})
+    folder = signed / "demo.v1"
+    initial = {
+        "board.json": b"{}",
+        "initial-state.json": b"{}",
+        "history.pack": b"\x00\xff",
+        "shallow": b"",
+    }
+    scenario = {
+        "start.sh": b"#!/bin/sh\n",
+        "run.py": b"#!/usr/bin/python3\n",
+        "data.json": b"{}",
+    }
+    manifest: dict = {
+        "id": folder.name,
+        "schema_version": 1,
+        "privacy": {"sanitized": True},
+    }
+    for table, parent, files in [
+        ("files", "initial_state", initial),
+        ("scenario_files", "scenario", scenario),
+    ]:
+        (folder / parent).mkdir(parents=True)
+        manifest[table] = {}
+        for name, body in files.items():
+            rel = f"{parent}/{name}"
+            (folder / rel).write_bytes(body)
+            manifest[table][rel] = _entry(body)
+    (folder / "scenario/start.sh").chmod(0o444)
+    (folder / "scenario/run.py").chmod(0o755)
+    (folder / "state-pack.json").write_text(json.dumps(manifest))
+    return folder
+
+
+PUSH = ["eval", "push", "state-packs"]
+
+
+def test_push_pack_retries_the_same_archive(
+    exported: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry reuses the UUID and bytes. A new invocation gets a new UUID."""
+    calls: list[httpx.Request] = []
+    receipt = {"id": "demo.v1", "section": "state-packs", "revision": "a" * 64}
+
+    def save(request: httpx.Request) -> httpx.Response:
+        """Lose the first receipt."""
+        calls.append(request)
+        if len(calls) == 1:
+            raise httpx.ReadError("connection lost")
+        return httpx.Response(200, json=receipt)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(save))
+    )
+    result = CliRunner().invoke(app, [*PUSH, str(exported)])
+    assert result.exit_code == 0, result.output
+    pull = f"se eval pull state-packs demo.v1 --revision {receipt['revision']}"
+    assert pull in result.stdout
+    moved = exported.rename("local-copy")
+    result = CliRunner().invoke(app, [*PUSH, str(moved), "--id", "demo.v1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {**receipt, "pull": pull}
+    first, retry, again = calls
+    assert first.method == "POST"
+    assert first.url.path == "/refinement/eval-artifacts/state-packs/demo.v1/save"
+    assert first.headers["authorization"] == f"Bearer {LOGIN_KEY}"
+    assert first.headers["content-type"] == "application/gzip"
+    assert UUID(first.url.params["request_id"]).version == 4
+    assert first.url == retry.url
+    assert again.url.params["request_id"] != first.url.params["request_id"]
+    assert first.content == retry.content == again.content
+    with tarfile.open(fileobj=io.BytesIO(first.content), mode="r:gz") as archive:
+        assert sorted(archive.getnames()) == sorted(
+            path.relative_to(moved).as_posix()
+            for path in moved.rglob("*")
+            if path.is_file()
+        )
+        for member in archive:
+            assert member.isfile()
+            source = archive.extractfile(member)
+            assert source and source.read() == (moved / member.name).read_bytes()
+            assert member.mode == (
+                0o755
+                if member.name in {"scenario/start.sh", "scenario/run.py"}
+                else 0o644
+            )
+
+
+@pytest.mark.parametrize(
+    ("problem", "message"),
+    [
+        ("privacy", "sanitized"),
+        ("id", "id"),
+        ("symlink", "link"),
+        ("extra", "undeclared"),
+        ("missing", "missing"),
+        ("digest", "hash"),
+        ("bytes", "size"),
+        ("traversal", "unsafe"),
+        ("duplicate", "duplicate"),
+        ("alias", "duplicate"),
+        ("oversize", "16 MiB"),
+        ("padding", "32 MiB"),
+    ],
+)
+def test_push_pack_refuses_before_upload(
+    exported: Path, monkeypatch: pytest.MonkeyPatch, problem: str, message: str
+) -> None:
+    """Fail locally on a pack that cannot safely be sent."""
+    monkeypatch.setattr(_push, "client", lambda: pytest.fail("started upload"))
+    top = exported / "state-pack.json"
+    doc = json.loads(top.read_bytes())
+    name = "initial_state/history.pack"
+    path = exported / name
+    if problem == "privacy":
+        doc["privacy"]["sanitized"] = 1
+    elif problem == "id":
+        doc["id"] = "other"
+    elif problem == "symlink":
+        path.unlink()
+        path.symlink_to("shallow")
+    elif problem == "extra":
+        (exported / "scenario/secret").write_text("private")
+    elif problem == "missing":
+        path.unlink()
+    elif problem == "digest":
+        path.write_bytes(b"xx")
+    elif problem == "bytes":
+        doc["files"][name]["bytes"] = 3
+    elif problem == "traversal":
+        doc["files"]["initial_state/../history.pack"] = doc["files"].pop(name)
+    elif problem == "alias":
+        doc["files"]["initial_state/History.pack"] = doc["files"][name]
+    elif problem == "padding":
+        body = bytes(32 * 1024**2 - 2048)
+        path.write_bytes(body)
+        doc["files"][name] = _entry(body)
+    elif problem == "oversize":
+        body = random.Random(13).randbytes(16 * 1024**2)
+        path.write_bytes(body)
+        doc["files"][name] = _entry(body)
+    raw = json.dumps(doc)
+    if problem == "duplicate":
+        raw = '{"privacy": {},' + raw[1:]
+    top.write_text(raw)
+    result = CliRunner().invoke(app, [*PUSH, str(exported)])
+    assert result.exit_code == 2, result.output
+    assert message in result.output
+
+
+def test_push_pack_rejects_link_swapped_during_packaging(
+    exported: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recheck the file at open even if its replacement has the same digest."""
+    parse = _eval._pack_manifest
+
+    def swap(raw: bytes, pack_id: str) -> dict[str, dict]:
+        """Replace an inventoried file while the manifest is being parsed."""
+        path = exported / "initial_state/history.pack"
+        path.rename(exported.parent / "outside")
+        path.symlink_to(exported.parent / "outside")
+        return parse(raw, pack_id)
+
+    monkeypatch.setattr(_eval, "_pack_manifest", swap)
+    monkeypatch.setattr(_push, "client", lambda: pytest.fail("started upload"))
+    result = CliRunner().invoke(app, [*PUSH, str(exported)])
+    assert result.exit_code == 2, result.output
+    assert "link" in result.output
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [(409, "request_conflict"), (200, "invalid State Pack receipt")],
+)
+def test_push_pack_refuses_conflict_or_wrong_receipt(
+    exported: Path, monkeypatch: pytest.MonkeyPatch, code: int, message: str
+) -> None:
+    """A conflict or another pack's revision cannot produce a pull command."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Return a refusal or a receipt for a different pack."""
+        if code == 409:
+            return httpx.Response(code, json={"detail": "request_conflict"})
+        return httpx.Response(
+            code, json={"id": "other", "section": "state-packs", "revision": "a" * 64}
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer))
+    )
+    result = CliRunner().invoke(app, [*PUSH, str(exported)])
+    assert result.exit_code == 2, result.output
+    assert message in result.output
+    assert "se eval pull" not in result.output
