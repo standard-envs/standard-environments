@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DatasetRequestError } from "@/data/dataset-client";
 
@@ -10,6 +10,7 @@ vi.mock("@/data/eval-planner-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/data/eval-planner-client")>();
   return {
     ...actual,
+    fetchEvalPlannerCatalog: vi.fn(),
     previewEvalPlanBrief: vi.fn(),
     previewEvalPlanScaffold: vi.fn(),
     previewEvalPlanGym: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock("@/data/eval-planner-client", async (importOriginal) => {
 
 import * as client from "@/data/eval-planner-client";
 
+const catalog = vi.mocked(client.fetchEvalPlannerCatalog);
 const brief = vi.mocked(client.previewEvalPlanBrief);
 const scaffold = vi.mocked(client.previewEvalPlanScaffold);
 const gym = vi.mocked(client.previewEvalPlanGym);
@@ -36,13 +38,37 @@ function StableFrame({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
+const CATALOG = { format: 1 as const, catalog: { gyms: [{ id: "saas-ops" }, { id: "rex-agent-teams" }] } };
 const BRIEF = { format: 1 as const, brief: { plan_id: "plan-1", stage: "scaffold_gaps", skill: "skills/x/SKILL.md", markdown: "# Gaps\n\nbody" } };
 const FILES = { format: 1 as const, files: { "b.txt": "bee", "a.txt": "ay" }, contract: { gym_id: "g1" } };
 
+const originalCreateObjectURL = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
+
+/** Restore an own property on URL to its pre-test descriptor. */
+function restoreUrlProperty(key: "createObjectURL" | "revokeObjectURL", descriptor?: PropertyDescriptor) {
+  if (descriptor) {
+    Object.defineProperty(URL, key, descriptor);
+  } else {
+    Reflect.deleteProperty(URL, key);
+  }
+}
+
 beforeEach(() => {
+  catalog.mockReset().mockResolvedValue(CATALOG);
   brief.mockReset().mockResolvedValue(BRIEF);
   scaffold.mockReset().mockResolvedValue(FILES);
   gym.mockReset().mockResolvedValue(FILES);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
+});
+
+afterEach(() => {
+  restoreUrlProperty("createObjectURL", originalCreateObjectURL);
+  restoreUrlProperty("revokeObjectURL", originalRevokeObjectURL);
+  vi.restoreAllMocks();
 });
 
 describe("EvalPlannerPreviews", () => {
@@ -162,8 +188,102 @@ describe("EvalPlannerPreviews", () => {
     render(frame(<EvalPlannerPreviews userId="u1" planId="Bad Id" />));
     expect(screen.getByText(/invalid plan id/)).toBeInTheDocument();
     expect(screen.queryByText("Loading preview.")).not.toBeInTheDocument();
+    expect(catalog).not.toHaveBeenCalled();
     expect(brief).not.toHaveBeenCalled();
     expect(scaffold).not.toHaveBeenCalled();
     expect(gym).not.toHaveBeenCalled();
+  });
+
+  it("copies and downloads the displayed brief and resets copied state on stage change", async () => {
+    const createObjectURL = vi.fn(() => "blob:brief");
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
+    expect(await screen.findByText("body")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Copy brief" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("# Gaps\n\nbody");
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Download brief" }));
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    brief.mockResolvedValueOnce({ ...BRIEF, brief: { ...BRIEF.brief, stage: "seed_capture", markdown: "# Seed" } });
+    await userEvent.click(screen.getByRole("button", { name: "seed capture" }));
+    expect(await screen.findByRole("heading", { name: "Seed" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy brief" })).toBeInTheDocument();
+  });
+
+  it("passes selected gym_id and world to scaffold and gym previews and copies or downloads files", async () => {
+    const createObjectURL = vi.fn(() => "blob:file");
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
+    await userEvent.click(screen.getByRole("button", { name: "Scaffold preview" }));
+    expect(await screen.findByRole("button", { name: "a.txt 2 B" })).toBeInTheDocument();
+    expect(scaffold).toHaveBeenLastCalledWith("plan-1", undefined, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+
+    const gymSelect = screen.getByLabelText("Gym template");
+    expect(await screen.findByRole("option", { name: "rex-agent-teams" })).toBeInTheDocument();
+    await userEvent.selectOptions(gymSelect, "rex-agent-teams");
+    expect(scaffold).toHaveBeenLastCalledWith("plan-1", { gym_id: "rex-agent-teams" }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Captured" }));
+    expect(scaffold).toHaveBeenLastCalledWith(
+      "plan-1",
+      { gym_id: "rex-agent-teams", world: "captured" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Gym preview" }));
+    expect(gym).toHaveBeenLastCalledWith(
+      "plan-1",
+      { gym_id: "rex-agent-teams", world: "captured" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: "b.txt 3 B" }));
+    await userEvent.click(screen.getByRole("button", { name: "Copy file" }));
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith("bee");
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Download file" }));
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes catalog gyms on Refresh and keeps a selected gym visible if omitted", async () => {
+    render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
+    await userEvent.click(screen.getByRole("button", { name: "Scaffold preview" }));
+    const gymSelect = screen.getByLabelText("Gym template") as HTMLSelectElement;
+    expect(await screen.findByRole("option", { name: "rex-agent-teams" })).toBeInTheDocument();
+    await userEvent.selectOptions(gymSelect, "rex-agent-teams");
+
+    catalog.mockResolvedValueOnce({ format: 1 as const, catalog: { gyms: [{ id: "saas-ops" }, { id: "new-gym" }] } });
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("option", { name: "new-gym" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "rex-agent-teams" })).toBeInTheDocument();
+    expect(gymSelect.value).toBe("rex-agent-teams");
+  });
+
+  it("retries catalog gym loading without blocking scaffold preview and reports clipboard failures", async () => {
+    catalog.mockRejectedValueOnce(new DatasetRequestError("down", 503));
+    vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error("denied"));
+
+    render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
+    await userEvent.click(screen.getByRole("button", { name: "Scaffold preview" }));
+    expect(await screen.findByText("ay")).toBeInTheDocument();
+    expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry gyms" }));
+    expect(await screen.findByRole("option", { name: "saas-ops" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Copy file" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy to clipboard.");
   });
 });

@@ -7,6 +7,7 @@ timestamp: "2027-01-01"
 tags: [adr, refinement, evaluations]
 sources:
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-catalog.tsx"
+  - "web/src/app/(app)/tasks/eval-planner/eval-planner-previews.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-repos.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-scope.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-scope-input.ts"
@@ -21,6 +22,7 @@ related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/architectures/live-events.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-2127"
   - "https://linear.app/standard-environments/issue/STA-2120"
   - "https://linear.app/standard-environments/issue/STA-2117"
   - "https://linear.app/standard-environments/issue/STA-2118"
@@ -92,8 +94,11 @@ check. The standalone catalog checks availability when it mounts.
 
 Traces lists the owner's workflows and searches the selected workflow's recorded
 sessions. A selected session stays in the view until the workflow changes; only
-Add session changes the draft's scope. Convert and Seeds display the selected draft's data.
-Previews renders a brief, scaffold or gym for the selected draft and version.
+Add session changes the draft's scope. Convert and Seeds display the selected
+draft's data. Previews renders a brief, scaffold or gym for the selected draft
+and version, offers copy and download actions for the displayed brief or file,
+and lets the owner choose an optional catalog `gym_id` override and `world` mode
+(`captured` or `invented`) for scaffold and gym previews.
 These three views prompt for a draft when none is selected.
 
 ## Repository review
