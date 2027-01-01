@@ -559,7 +559,7 @@ function DeleteArtifactAction({
 
   return (
     <>
-      <Button type="button" variant="danger-soft" onClick={open}>Delete</Button>
+      <Button type="button" variant="danger-soft" onClick={/** Open the confirmation for this artifact. */ () => open()}>Delete</Button>
       <dialog
         ref={dialog}
         aria-labelledby={title}
