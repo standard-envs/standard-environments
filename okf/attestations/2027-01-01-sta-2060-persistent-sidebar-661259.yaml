@@ -102,3 +102,15 @@
   kind: reread
   status: pass
   method: "Read task-qa.md lines 164-196, 356-370, 1312-1326 against web/src/app/(app)/settings/settings-sections.ts lines 1-45 and web/src/components/app-sidebar.tsx; updated line 187 to reflect the contextual Settings sidebar and mobile drawer. The rest of the 1758-line note was not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent3"
+  at: "2027-01-01T08:16:41.804629Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check because task-qa.md line 187 changed for contextual Settings sidebar. Read lines 28-44 and 306-318 and searched for settings/horizontal/sidebar; Settings -> Plugins references remain accurate. Rest of the 328-line note was not re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent3"
+  at: "2027-01-01T08:16:45.185324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check because task-qa.md line 187 changed for contextual Settings sidebar. Read lines 1-25 and searched the 54-line note for settings/horizontal/sidebar (no hits). Rest of the note was not re-read."

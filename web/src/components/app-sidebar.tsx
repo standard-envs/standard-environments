@@ -61,42 +61,26 @@ export function groupSettingsSections(
 
 /** Shared link classes for active and inactive sidebar navigation rows. */
 function navLinkClass(active: boolean): string {
-  return cn(
-    "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors",
-    active
-      ? "bg-accent-dim text-accent"
-      : "text-muted hover:bg-elev hover:text-text",
-  );
+  return cn("flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors", active ? "bg-accent-dim text-accent" : "text-muted hover:bg-elev hover:text-text");
 }
 
 /** Render the brand icon and lowercase site title linking to the default app path. */
 function SidebarBrand({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <Link href={DEFAULT_APP_PATH} onClick={onNavigate} className="group flex min-w-0 items-center gap-2.5 font-semibold tracking-[-0.02em] text-text">
-      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-accent/40 bg-accent-dim text-accent transition-transform group-hover:-rotate-3">
-        <Boxes size={14} strokeWidth={2.2} aria-hidden="true" />
-      </span>
+      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-accent/40 bg-accent-dim text-accent transition-transform group-hover:-rotate-3"><Boxes size={14} strokeWidth={2.2} aria-hidden="true" /></span>
       <span className="truncate text-[14px]">{SITE_NAME.toLowerCase()}</span>
     </Link>
   );
 }
 
 /** Render one sidebar destination link with an icon, active state, and optional Follow target. */
-function SidebarLink({
-  href, label, icon: Icon, active, followTarget, onNavigate,
-}: {
+function SidebarLink({ href, label, icon: Icon, active, followTarget, onNavigate }: {
   href: string; label: string; icon: LucideIcon; active: boolean; followTarget?: string; onNavigate?: () => void;
 }) {
   return (
-    <Link
-      href={href}
-      onClick={onNavigate}
-      data-docs-follow-target={followTarget}
-      aria-current={active ? "page" : undefined}
-      className={navLinkClass(active)}
-    >
-      <Icon size={15} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
-      <span className="truncate">{label}</span>
+    <Link href={href} onClick={onNavigate} data-docs-follow-target={followTarget} aria-current={active ? "page" : undefined} className={navLinkClass(active)}>
+      <Icon size={15} strokeWidth={1.75} aria-hidden="true" className="shrink-0" /><span className="truncate">{label}</span>
     </Link>
   );
 }
@@ -125,15 +109,7 @@ function SidebarContents({ backHref, onNavigate }: { backHref: string; onNavigat
             <div key={group.heading} className="space-y-0.5">
               <p className={GROUP_LABEL_CLASS}>{group.heading}</p>
               {group.items.map(/** Render one Settings navigation link with its Follow target. */ (each) => (
-                <SidebarLink
-                  key={each.id}
-                  href={settingsSectionHref(each.id)}
-                  label={each.label}
-                  icon={SETTINGS_ICONS[each.id] ?? Shield}
-                  active={activeSection === each.id}
-                  followTarget={settingsDocsTarget(each.id)}
-                  onNavigate={onNavigate}
-                />
+                <SidebarLink key={each.id} href={settingsSectionHref(each.id)} label={each.label} icon={SETTINGS_ICONS[each.id] ?? Shield} active={activeSection === each.id} followTarget={settingsDocsTarget(each.id)} onNavigate={onNavigate} />
               ))}
             </div>
           ))}
@@ -178,28 +154,13 @@ function SidebarContents({ backHref, onNavigate }: { backHref: string; onNavigat
         <div className="space-y-0.5">
           <p className={GROUP_LABEL_CLASS}>Workspace</p>
           {coreSections.map(/** Render one core Workspace destination without count badges. */ (each) => (
-            <SidebarLink
-              key={each.id}
-              href={tasksSectionHref(each.id)}
-              label={each.label}
-              icon={WORKSPACE_ICONS[each.id] ?? FolderKanban}
-              active={tasksState?.section === each.id}
-              followTarget={isCoreTasksSection(each.id) ? CORE_TASKS_FOLLOW_TARGETS[each.id] : each.docsFollowTarget}
-              onNavigate={onNavigate}
-            />
+            <SidebarLink key={each.id} href={tasksSectionHref(each.id)} label={each.label} icon={WORKSPACE_ICONS[each.id] ?? FolderKanban} active={tasksState?.section === each.id} followTarget={isCoreTasksSection(each.id) ? CORE_TASKS_FOLLOW_TARGETS[each.id] : each.docsFollowTarget} onNavigate={onNavigate} />
           ))}
         </div>
         <div className="space-y-0.5">
           <p className={GROUP_LABEL_CLASS}>Explore</p>
           {exploreItems.map(/** Render one public catalogue destination. */ (item) => (
-            <SidebarLink
-              key={item.href}
-              href={item.href}
-              label={item.label}
-              icon={EXPLORE_ICONS[item.href] ?? BarChart3}
-              active={isNavHrefActive(item.href, pathname)}
-              onNavigate={onNavigate}
-            />
+            <SidebarLink key={item.href} href={item.href} label={item.label} icon={EXPLORE_ICONS[item.href] ?? BarChart3} active={isNavHrefActive(item.href, pathname)} onNavigate={onNavigate} />
           ))}
         </div>
         {extraSections.map(/** Render a deployment section with nested children or a direct link. */ (section) => {
