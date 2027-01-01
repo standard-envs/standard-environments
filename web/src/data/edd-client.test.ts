@@ -108,7 +108,7 @@ describe("edd client", () => {
     answer(200, BOARD);
     const id = "Repo_1.name-2";
     expect(await removeEddRepo("board-1", id)).toEqual(BOARD);
-    expect(calls()[0]).toEqual({ method: "DELETE", url: `/api/ge/refinement/edd/boards/board-1/repos/${encodeURIComponent(id)}`, body: undefined });
+    expect(calls()[0]).toEqual({ method: "DELETE", url: "/api/ge/refinement/edd/boards/board-1/repos/Repo_1.name-2", body: undefined });
   });
 
   it.each(["target_repo", "template", "legacy_agent", "recon_notes"] as const)(
