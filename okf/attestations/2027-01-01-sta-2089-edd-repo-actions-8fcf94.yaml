@@ -76,3 +76,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for harness_package, archive and GitHub. Read the CLI cutover and harness archive limits paragraphs. Checked default source_archive call sites for unchanged per-reader behavior. Did not reread the remaining packaging, sandbox and library guidance."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:59:06.261761Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 after resolving the saved copies conflict. Checked the EDD handlers, shared write responses, claim signing, scan budgets, eval notice subscribers and the Eval library save route with its shared board ID and port range."
