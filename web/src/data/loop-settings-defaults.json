@@ -21,11 +21,34 @@
       "name": "linear",
       "type": "text",
       "label": "Linear",
-      "help": "Linear issues or projects every round also reads, such as the board the lanes work from. Each round already looks up the issues its run worked and reads their handoffs.",
-      "placeholder": "STA-123, or a project or issue link",
+      "help": "Use uppercase issue IDs (such as STA-123) or direct HTTPS issue links from linear.app. Replace saved project links with issue references. Leave query strings and fragments off issue links.",
+      "placeholder": "STA-123 or a direct HTTPS issue link",
       "choices": null,
       "value": null,
       "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "linear_tools",
+      "type": "choice",
+      "label": "Linear tools",
+      "help": "Use the workflow owner's personal Linear connection for refinement. Planners can read, create or update issues and post comments. Builders can read. Off by default.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "off",
+          "label": "Off"
+        },
+        {
+          "value": "on",
+          "label": "On"
+        }
+      ],
+      "value": "off",
+      "set": true,
       "inherited_from": "default",
       "withheld": null
     },
@@ -456,11 +479,34 @@
       "name": "linear",
       "type": "text",
       "label": "Linear",
-      "help": "Linear issues or projects every round also reads, such as the board the lanes work from. Each round already looks up the issues its run worked and reads their handoffs.",
+      "help": "Use uppercase issue IDs (such as STA-123) or direct HTTPS issue links from linear.app. Replace saved project links with issue references. Leave query strings and fragments off issue links.",
       "placeholder": null,
       "choices": null,
       "value": null,
       "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "linear_tools",
+      "type": "choice",
+      "label": "Linear tools",
+      "help": "Use the workflow owner's personal Linear connection for refinement. Planners can read, create or update issues and post comments. Builders can read. Off by default.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "off",
+          "label": "Off"
+        },
+        {
+          "value": "on",
+          "label": "On"
+        }
+      ],
+      "value": "off",
+      "set": true,
       "inherited_from": "default",
       "withheld": null
     },
