@@ -150,9 +150,9 @@ def _verify(content: Path, manifest: dict, section: str, artifact: str) -> None:
             if full.is_symlink():
                 raise _push.PushRefused(f"extracted symlink: {rel}")
             found.add(rel)
-            if rel == top:
-                continue
             if rel not in declared:
+                if rel == top:
+                    continue
                 raise _push.PushRefused(f"undeclared archive entry: {rel}")
             _check_member(rel, declared[rel], full)
     missing = set(declared) - found
