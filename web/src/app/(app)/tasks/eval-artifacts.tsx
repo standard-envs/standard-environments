@@ -4,6 +4,7 @@ import { skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
 import { Chip } from "@/components/ui/chip";
+import { EvalArtifactPackOverview } from "@/app/(app)/tasks/eval-artifact-pack-overview";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
@@ -412,6 +413,8 @@ function ManifestBody({
           <dd className="min-w-0 break-all font-mono text-[11.5px] text-text">{manifest.revision}</dd>
         </div>
       </dl>
+
+      {manifest.section === "state-packs" ? <EvalArtifactPackOverview manifest={manifest} /> : null}
 
       <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-border-soft bg-elev px-3 py-2">
         <code className="min-w-0 flex-1 break-all font-mono text-[11.5px] text-text">{pullCommand}</code>

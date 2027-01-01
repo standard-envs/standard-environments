@@ -63,7 +63,7 @@ function rawPackManifest(over: Record<string, unknown> = {}) {
     name: "Demo Pack",
     description: "Captured initial state",
     source: { kind: "state_pack", id: "demo-pack", gym: "shop", work_repo: "example/shop", base_sha: "abc1234" },
-    privacy: { tier: "shared", sanitized: true, contains_db_dump: false },
+    privacy: { tier: "shared", sanitized: true, contains_db_dump: false, excluded_count: 2 },
     revision: REV_ONE,
     file_count: 3,
     total_bytes: 2048,
@@ -73,7 +73,7 @@ function rawPackManifest(over: Record<string, unknown> = {}) {
     gym: "shop",
     project: "checkout",
     save_id: "save-1",
-    captured_at: "2026-12-29T10:00:00Z",
+    captured_at: "not-a-date",
     repo: { work_repo: "example/shop", base_ref: "main", base_sha: "abc1234", issue_count: 4 },
     files: {
       "initial_state/board.json": { bytes: 512, sha256: "1".repeat(64) },
@@ -314,6 +314,20 @@ it("shows separate files and scenario_files tables, previews text/binary/truncat
   expect(within(scenarioSection).getByText("scenario/advance.sh")).toBeVisible();
   expect(within(scenarioSection).getByText("executable")).toBeVisible();
 
+  const overview = screen.getByRole("region", { name: "State pack overview" });
+  expect(within(overview).getByText("Sanitized")).toBeVisible();
+  expect(within(overview).getByText("shared")).toBeVisible();
+  expect(within(overview).getByText("Browse & pull only")).toBeVisible();
+  expect(within(overview).queryByText(/runnable/i)).not.toBeInTheDocument();
+  expect(within(overview).getByText("shop")).toBeVisible();
+  expect(within(overview).getByText("example/shop")).toBeVisible();
+  expect(within(overview).getByText("main")).toBeVisible();
+  expect(within(overview).getByText("abc1234")).toBeVisible();
+  expect(within(overview).getByText("Excluded: 2")).toBeVisible();
+  expect(within(overview).queryByText("not-a-date")).not.toBeInTheDocument();
+  const issues = within(overview).getByText("Issues").closest("div");
+  expect(issues?.textContent).toContain("4");
+
   const expectedCmd = `se eval pull 'state-packs' 'demo-pack' --revision '${REV_ONE}'`;
   expect(screen.getByText(expectedCmd)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Copy command" }));
@@ -334,6 +348,46 @@ it("shows separate files and scenario_files tables, previews text/binary/truncat
 
   await user.click(within(filesSection).getByRole("button", { name: /initial_state\/secret\.env/ }));
   expect(await within(preview).findByText(/withheld/i)).toBeVisible();
+});
+
+it("renders a state pack that omits privacy and readiness, and recovers a missing artifact", async () => {
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      return { body: rawListPage([rawSummary({ id: "bare-pack", name: "Bare Pack" })]) };
+    }
+    if (pathname === "/refinement/eval-artifacts/state-packs/bare-pack") {
+      return {
+        body: rawPackManifest({
+          id: "bare-pack",
+          name: "Bare Pack",
+          privacy: {},
+          gym: null,
+          project: null,
+          repo: {},
+          source: {},
+          files: { "notes.txt": { bytes: 4, sha256: "9".repeat(64) } },
+          scenario_files: {},
+        }),
+      };
+    }
+    if (pathname === "/refinement/eval-artifacts/state-packs/missing") {
+      return { status: 404, body: { detail: "Eval artifact not found" } };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifact=state-packs/bare-pack");
+  const overview = await screen.findByRole("region", { name: "State pack overview" });
+  expect(within(overview).getByText("Browse & pull only")).toBeVisible();
+  expect(within(overview).queryByText("Sanitized")).not.toBeInTheDocument();
+  expect(within(overview).queryByText("Unsanitized")).not.toBeInTheDocument();
+  expect(within(overview).queryByText("Prod ready")).not.toBeInTheDocument();
+  expect(within(overview).getAllByText("Absent")).toHaveLength(3);
+  expect(within(overview).queryByRole("button", { name: /Save/i })).not.toBeInTheDocument();
+
+  cleanup();
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifact=state-packs/missing");
+  expect(await screen.findByText("Eval artifact not found.")).toBeVisible();
 });
 
 const NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again.";

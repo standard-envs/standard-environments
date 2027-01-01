@@ -967,7 +967,10 @@ The service accepts up to 500 items per page and defaults to 50. Send
 The app checks IDs against `^[a-z0-9][a-z0-9._-]*$`. The service enforces the
 96-character maximum. Append `/file` with `path` for a preview or
 `/archive` for a streamed gzip tar. Both require the manifest's `revision` as 64
-lowercase hexadecimal digits. A pack lists `files` and `scenario_files` separately.
+lowercase hexadecimal digits. A pack lists `files` and `scenario_files` separately. For `state-packs` the
+manifest also carries `gym`, `project`, `save_id`, `captured_at`, `repo`
+(`work_repo`, `base_ref`, `base_sha`, `issue_count`) and `privacy` (`tier`,
+`sanitized`, `redacted`, `contains_db_dump`, `excluded_count`).
 
 Without a service address these routes return 404. With one, an anonymous request
 gets 401. Missing and foreign artifacts both give 404. A changed revision or
@@ -1001,7 +1004,15 @@ buttons whose pressed state identifies the current view. The view is backed by
 `EvalArtifacts` (`eval-artifacts.tsx`) and `refinement-client.ts`. Section pills show
 counts when the unfiltered list has data. Manifest detail renders `files` and `scenario_files`
 separately for `state-packs` with a copyable `se eval pull <section> <id> --revision <revision>`
-command, and inline previews render API-returned text or `binary`/`truncated`/`withheld`
+command. A state pack also renders `EvalArtifactPackOverview`
+(`eval-artifact-pack-overview.tsx`, STA-2090): Sanitized or Unsanitized when
+`privacy.sanitized` is boolean, the privacy tier, Redacted and Contains database
+dump when those flags are set, and a fixed **Browse & pull only** chip that does
+not authorize running an eval. Contents counts `initial_state/` files, scenario
+files and executable scenario entries, shows `repo.issue_count` when it is a
+non-negative integer, and marks `initial_state/application.dump`,
+`initial_state/prior-job.json` and `*.bundle` paths present or absent. Inline
+previews render API-returned text or `binary`/`truncated`/`withheld`
 states with **Reload manifest** when an initial preview returns 409 or 404. A failed
 manifest reload leaves the preview as it was. A successful reload with the same revision
 retries the selected preview.
