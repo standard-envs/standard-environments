@@ -164,7 +164,7 @@ function OrgCard({
             <span className="text-faint">{member.viaGithub ? "member through GitHub" : member.role}</span>
             {owner && !member.viaGithub && member.userId !== identity.userId ? (
               <Button
-                variant="danger"
+                variant="danger-soft"
                 size="sm"
                 disabled={changes.removeMember.isPending}
                 onClick={() => { resetChanges(changes); changes.removeMember.mutate({ org: org.name, userId: member.userId }); }}

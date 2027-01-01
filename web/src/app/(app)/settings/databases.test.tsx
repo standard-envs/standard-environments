@@ -261,8 +261,10 @@ describe("Settings → Databases", () => {
     expect(await within(loopCard).findByText("lanes_v2")).toBeInTheDocument();
 
     // Remove the lane connection from Settings -> Databases and verify fallback in Loop settings.
+    expect(within(macRow).getByRole("button", { name: "Remove" })).toHaveClass("bg-danger-soft");
     await user.click(within(macRow).getByRole("button", { name: "Remove" }));
     expect(within(macRow).getByText("The lane goes back to the workflow's database.")).toBeInTheDocument();
+    expect(within(macRow).getByRole("button", { name: "Confirm removal" })).toHaveClass("bg-danger");
     await user.click(within(macRow).getByRole("button", { name: "Confirm removal" }));
     await waitFor(() => {
       expect(within(settingsPane).queryByText("boards.tail1234.ts.net:5432")).toBeNull();

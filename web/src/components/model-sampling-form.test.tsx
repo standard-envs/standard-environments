@@ -228,8 +228,7 @@ describe("ModelSamplingForm", () => {
       <ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={vi.fn()} />,
     );
     const save = () => screen.getByRole("button", { name: "Save sampling" });
-    // Bordered even with nothing to save, so it never reads as a label.
-    expect(save()).toHaveClass("border-border");
+    expect(save()).toHaveClass("rounded-full", "bg-default", "text-text");
     expect(save()).not.toHaveClass("bg-accent");
 
     type("Temperature", "0.7");

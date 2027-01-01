@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
+import { Clock } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, type ReactNode } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
@@ -39,7 +40,7 @@ export function refusalOf(error: unknown): string {
 /** A failure in the error color, with Retry where reading again can help. */
 export function Failure({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
-    <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+    <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-err">
       <span><CreditRefusalText text={text} /></span>
       {onRetry ? (
         <button type="button" className="button-secondary" onClick={onRetry}>
@@ -69,7 +70,7 @@ export function useSwitchedOn(plugin: JobPlugin, asked = true): boolean | null {
 /** A form that starts one of *plugin*'s jobs, or why there is none for its reader. */
 export function SwitchedOn({ plugin, children }: { plugin: JobPlugin; children: ReactNode }) {
   const on = useSwitchedOn(plugin);
-  if (on === null) return <p role="status" className="font-mono text-[11px] text-faint">Loading form…</p>;
+  if (on === null) return <p role="status" className="text-sm text-faint">Loading form…</p>;
   if (on) return children;
   // Review note: it fits every refusal. With nothing picked these two run on the person's defaults, so only the switch refuses.
   return <Failure text="This is not switched on for your account. An admin can switch it on under Settings, Plugins." />;
@@ -273,7 +274,7 @@ export function RefinementNotice({ userId }: { userId: string }) {
   }, [list.isError, live, userId]);
   if (!list.isError) return null;
   return (
-    <p role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3 font-mono text-[11.5px] text-err">
+    <p role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3 text-sm text-err">
       {list.data ? STALE : UNAVAILABLE}
       <button type="button" className="button-secondary" onClick={() => void list.refetch()}>
         Retry
@@ -287,12 +288,15 @@ const WORKFLOW_CHIPS: Readonly<Record<string, readonly [string, ChipProps["tone"
   review: ["Plan ready for review", "warn"],
 };
 
-/** The workflow's status in its own color: none while idle, and a status this page doesn't know as its word. */
-function WorkflowStatus({ workflow }: { workflow: RefinementWorkflow }) {
-  // A broken or missing workflow says why in a sentence of its own instead.
-  if (workflow.status === "idle" || workflow.problem) return null;
+/** Show the service status and distinguish an empty activity list from an absent one. */
+export function WorkflowStatus({ workflow }: { workflow: RefinementWorkflow }) {
   const [label, tone] = WORKFLOW_CHIPS[workflow.status] ?? [workflow.status, "neutral"];
-  return <Chip tone={tone}>{label}</Chip>;
+  return (
+    <>
+      {workflow.status !== "idle" && !workflow.problem ? <Chip tone={tone}>{label}</Chip> : null}
+      {workflow.active?.length === 0 ? <Chip>Nothing running</Chip> : null}
+    </>
+  );
 }
 
 /** `1 lane`, `2 lanes`. */
@@ -308,32 +312,34 @@ function activePhaseChip(phase: string) {
 }
 
 /** The line under a workflow's name: its status, the service's counts and what is wrong with it. */
-export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRefinement }) {
+export function WorkflowRefinementLine({ refinement, statusInHeading }: { refinement: WorkflowRefinement; statusInHeading?: boolean }) {
   const { workflow, lanes } = refinement.records;
   return (
-    <div className="mb-2 space-y-1">
+    <div className="mb-3 space-y-1.5">
       {workflow ? (
-        <p className="flex flex-wrap items-center gap-2">
-          <WorkflowStatus workflow={workflow} />
-          <span className="font-mono text-[10.5px] text-faint">
+        <p className="flex flex-wrap items-center gap-2 text-sm tabular-nums">
+          {statusInHeading ? null : <WorkflowStatus workflow={workflow} />}
+          <span className="font-mono text-xs">
             {counted(workflow.lanesOn, "lane")} on · {counted(workflow.runs, "run")}
           </span>
           {/* recordsOf converts omitted lane and waiting counts to null for both list and detail reads. */}
-          {workflow.lanes !== null ? <span className="font-mono text-[10.5px] text-faint">{counted(workflow.lanes, "lane")} total</span> : null}
+          {workflow.lanes !== null ? <>· <span className="font-mono text-xs">{counted(workflow.lanes, "lane")} total</span></> : null}
           {workflow.open !== null ? (
-            <span className={`font-mono text-[10.5px] ${workflow.open ? "text-warn" : "text-faint"}`}>
-              {workflow.open} waiting for a round
-            </span>
+            <>
+              ·
+              {workflow.open ? (
+                <Chip tone="warn"><Clock aria-hidden size={12} />{workflow.open} waiting for a round</Chip>
+              ) : <span className="text-muted">0 waiting for a round</span>}
+            </>
           ) : null}
         </p>
       ) : lanes.length === 0 ? (
-        <p className="font-mono text-[11px] text-faint">No refinement records yet.</p>
+        <p className="text-sm text-faint">No refinement records yet.</p>
       ) : null}
-      {workflow?.active?.length === 0 ? <Chip tone="neutral">Nothing running</Chip> : null}
       {workflow?.active?.length ? (
         <ul aria-label="Active phases" className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {workflow.active.map(({ kind, lane, phase }, index) => (
-            <li key={index} className="flex items-center gap-2 text-[11px]">
+            <li key={index} className="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere text-xs">
               {lane ?? kind}
               {activePhaseChip(phase)}
             </li>
@@ -341,13 +347,13 @@ export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRef
         </ul>
       ) : null}
       {workflow?.review?.length ? (
-        <p className="text-[11px] text-warn">
+        <p className="text-xs tabular-nums text-warn">
           {counted(workflow.review.length, "plan")} waiting for review: {workflow.review.map(({ kind, lane }) => lane ?? kind).join(", ")}
         </p>
       ) : null}
-      {workflow?.problem ? <p className="text-[11.5px] text-err"><CreditRefusalText text={workflow.problem} /></p> : null}
+      {workflow?.problem ? <p className="text-sm text-err"><CreditRefusalText text={workflow.problem} /></p> : null}
       {refinement.stale ? (
-        <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+        <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-err">
           {STALE}
           <button type="button" className="button-secondary" onClick={refinement.retry}>
             Retry

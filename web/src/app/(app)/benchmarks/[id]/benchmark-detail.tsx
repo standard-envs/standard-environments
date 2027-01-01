@@ -518,7 +518,7 @@ function BenchmarkDetailForDataset({
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Search
           <input
-            className="rounded border border-border bg-elev px-2 py-1 text-[12px] text-text"
+            className="rounded border border-field-border bg-elev px-2 py-1 text-[12px] text-text"
             value={search}
             placeholder="title or name"
             onChange={(event) => filter({ search: event.target.value })}

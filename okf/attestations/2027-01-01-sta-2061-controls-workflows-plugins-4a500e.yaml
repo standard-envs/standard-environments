@@ -1,0 +1,129 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:10.615418Z"
+  kind: reread
+  status: pass
+  method: "Compared the Workflows panel, plugin navigation and recent runs, and pill styles with agent-traces.tsx, trace-drop-zone.tsx, plugins.tsx, ui/button.tsx, ui/chip.tsx and globals.css. Limited to the changed passages."
+  details: "Separate upload and list cards, one plugin gallery with Harbor checks last, and shared control colors."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:10.615418Z"
+  kind: reread
+  status: pass
+  method: "Compared the Workflows panel, plugin navigation and recent runs, and pill styles with agent-traces.tsx, trace-drop-zone.tsx, plugins.tsx, ui/button.tsx, ui/chip.tsx and globals.css. Limited to the changed passages."
+  details: "Separate upload and list cards, one plugin gallery with Harbor checks last, and shared control colors."
+- note: "okf/adrs/adr-0131-heroui-v3-neutral-tokens.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:10.615418Z"
+  kind: reread
+  status: pass
+  method: "Compared the Workflows panel, plugin navigation and recent runs, and pill styles with agent-traces.tsx, trace-drop-zone.tsx, plugins.tsx, ui/button.tsx, ui/chip.tsx and globals.css. Limited to the changed passages."
+  details: "Separate upload and list cards, one plugin gallery with Harbor checks last, and shared control colors."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/adrs/adr-0111-public-guides-from-checked-in-files.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/adrs/adr-0122-in-app-docs-table-extensions.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:48:15.358582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for field and search borders, button variants, plugin tiles, Harbor placement, workflow panels and the masking notice. Did not reread these notes in full or verify their underlying data flows."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:49:20.585588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task-qa links, Settings Plugins, Harbor checks, plugin tiles, back controls and recent runs. Did not reread these notes in full or check conversation behavior."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-2061-controls-workflows-plugins"
+  at: "2027-01-01T02:49:20.585588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task-qa links, Settings Plugins, Harbor checks, plugin tiles, back controls and recent runs. Did not reread these notes in full or check conversation behavior."

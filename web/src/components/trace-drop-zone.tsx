@@ -1,9 +1,11 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { CloudUpload, Files, FolderOpen, TriangleAlert } from "lucide-react";
 import { type DragEvent, useId, useRef, useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
+import { Button } from "@/components/ui/button";
 import {
   traceKeys,
   uploadTraceGroup,
@@ -232,15 +234,16 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
         setDragging(false);
       }}
       onDrop={(event) => void handleDrop(event)}
-      className={`border-b border-border-soft px-4 py-3 transition-colors ${dragging ? "bg-accent/5" : "bg-surface/40"}`}
+      className="surface-card space-y-4 p-4 sm:p-5"
     >
-      <div className="flex flex-wrap items-end gap-2.5">
+      <h3 className="text-base font-semibold">Upload traces</h3>
+      <div className="flex flex-wrap items-end gap-4">
         {ownedFolders.length > 0 ? (
-          <label htmlFor={folderSelectId} className="grid gap-1 font-mono text-[11px] text-faint">
+          <label htmlFor={folderSelectId} className="grid min-w-0 flex-1 basis-56 gap-1.5 text-[13px] font-medium">
             Target workflow
             <select
               id={folderSelectId}
-              className="input h-8 w-48"
+              className="input h-10 min-w-0 w-full text-sm font-normal"
               disabled={busy}
               value={effectiveChoice}
               onChange={(event) => setFolderChoice(event.target.value)}
@@ -255,12 +258,12 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
           </label>
         ) : null}
         {creatingFolder ? (
-          <label htmlFor={newFolderInputId} className="grid gap-1 font-mono text-[11px] text-faint">
+          <label htmlFor={newFolderInputId} className="grid min-w-0 flex-1 basis-56 gap-1.5 text-[13px] font-medium">
             New workflow name
             <input
               id={newFolderInputId}
               type="text"
-              className="input h-8 w-48"
+              className="input h-10 min-w-0 w-full text-sm font-normal"
               placeholder="e.g. Refactors"
               disabled={busy}
               value={newFolderName}
@@ -268,12 +271,12 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
             />
           </label>
         ) : null}
-        <label htmlFor={labelInputId} className="grid gap-1 font-mono text-[11px] text-faint">
+        <label htmlFor={labelInputId} className="grid min-w-0 flex-1 basis-56 gap-1.5 text-[13px] font-medium">
           Trace label (optional)
           <input
             id={labelInputId}
             type="text"
-            className="input h-8 w-48"
+            className="input h-10 min-w-0 w-full text-sm font-normal"
             placeholder="Defaults to lead filename"
             disabled={busy}
             value={label}
@@ -282,24 +285,17 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
         </label>
       </div>
 
-      <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border-soft px-3 py-2.5">
-        <span className="text-[12px] text-muted">Drop a trace file or folder here, or</span>
-        <button
-          type="button"
-          className="button-secondary"
-          disabled={busy}
-          onClick={() => filesInputRef.current?.click()}
-        >
-          Choose trace files
-        </button>
-        <button
-          type="button"
-          className="button-secondary"
-          disabled={busy}
-          onClick={() => folderInputRef.current?.click()}
-        >
-          Choose trace folder
-        </button>
+      <div className={`flex flex-wrap justify-center gap-2 rounded-xl border border-dashed px-3 py-5 transition-colors ${dragging ? "border-accent bg-accent-dim" : "border-field-border"}`}>
+        <span className="mb-1 flex w-full items-center justify-center gap-2 text-sm">
+          <CloudUpload aria-hidden size={19} className="shrink-0 text-muted" />
+          Drop a trace file or folder here
+        </span>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => filesInputRef.current?.click()}>
+          <Files aria-hidden size={15} /> Choose trace files
+        </Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => folderInputRef.current?.click()}>
+          <FolderOpen aria-hidden size={15} /> Choose trace folder
+        </Button>
         <input
           ref={filesInputRef}
           type="file"
@@ -327,22 +323,23 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
         />
       </div>
 
-      <p className="mt-2 font-mono text-[11px] text-warn">
+      <p className="flex items-start gap-2 rounded-xl bg-warn-dim px-3.5 py-3 text-[13px] text-warn">
+        <TriangleAlert aria-hidden className="mt-0.5 shrink-0" size={16} />
         Masking catches known secret shapes, not every secret or personal detail.
       </p>
 
       {progress ? (
-        <p role="status" className="mt-1.5 font-mono text-[11px] text-accent">
+        <p role="status" className="text-sm tabular-nums text-accent">
           {progressLabel(progress)}
         </p>
       ) : null}
       {notice ? (
-        <p role="status" className="mt-1.5 font-mono text-[11px] text-ok">
+        <p role="status" className="text-sm tabular-nums text-ok">
           {notice}
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="mt-1.5 font-mono text-[11.5px] text-err">
+        <p role="alert" className="text-sm text-err">
           <CreditRefusalText text={error} />
         </p>
       ) : null}

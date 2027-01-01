@@ -1981,12 +1981,14 @@ preserving objects that another live record or its manifest still references.
 ## The Workflows panel on Hub
 
 `/tasks?section=workflows` (the **Workflows** sidebar section on Hub) shows the
-Workflows panel (`web/src/components/agent-traces.tsx`, labeled "Workflows") for every signed-in
+Workflows panel (`web/src/components/agent-traces.tsx`, labeled "Workflows list") for every signed-in
 user. Neither the section nor a group's page checks the refinement plugin's
 launch switch or saved conversations. Both use the API's folder permissions
 on every lane. After the first successful folder list read, the section shows
 the upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the list,
-even when the list is empty. A failed first read shows an alert with Retry.
+even when the list is empty. The upload card includes the amber masking notice.
+A nonempty list has its own card with a divider between workflows.
+A failed first read shows an alert with Retry.
 The page labels trace folders as "workflows" (while keeping "folder" for local
 disk directory pickers). `CreateWorkflowForm` and `WorkflowSetupPanel`
 (`web/src/components/workflow-keys.tsx`) let any signed-in user create a

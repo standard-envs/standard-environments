@@ -7,7 +7,7 @@ import { rowFit, scopedChart, widened, type Built, type Fit, type View } from ".
 import { taskNames, useCardInput } from "./card-choices";
 
 /** A select's classes, as the board's search box draws its frame. */
-const PICKER = "rounded border border-border-soft bg-panel px-2 py-1 text-sm";
+const PICKER = "rounded border border-field-border bg-panel px-2 py-1 text-sm";
 
 /** A row's width in pixels, measured before paint so the row is laid out once, and again whenever the card resizes it. */
 export function useRowWidth(): [RefObject<HTMLDivElement | null>, number] {

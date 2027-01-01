@@ -139,7 +139,7 @@ export function McpLibrary() {
               placeholder="Search MCP servers…"
               value={query}
               onChange={/** Update the client-side MCP search query. */ (event) => setQuery(event.target.value)}
-              className="ml-auto min-w-0 max-w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm"
+              className="ml-auto min-w-0 max-w-full rounded-lg border border-field-border bg-bg px-3 py-2 text-sm"
             />
           </div>
 

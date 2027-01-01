@@ -3,24 +3,18 @@ import type { ComponentProps } from "react";
 
 import { cn } from "@/lib/utils";
 
-/**
- * shadcn/ui structure (cva + `cn`, no forwardRef under React 19) retokenized
- * onto the prototype's palette. See components.json for why shadcn's own
- * token names are not used verbatim.
- */
+/** Native buttons and links share the same HeroUI colors, including in server components. */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius)] font-semibold transition-[background,border-color,filter] duration-100 disabled:pointer-events-none disabled:opacity-40",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-semibold transition-colors duration-100 disabled:pointer-events-none disabled:opacity-40",
   {
     variants: {
       variant: {
-        default:
-          "border border-border bg-elev text-text shadow-sm hover:-translate-y-px hover:border-accent/60 hover:bg-elev2",
-        primary:
-          "border border-accent bg-accent text-accent-fg shadow-[0_8px_22px_var(--accent-dim)] hover:-translate-y-px hover:brightness-110",
-        ghost:
-          "border border-transparent bg-transparent text-muted hover:bg-elev hover:text-text",
-        danger:
-          "border border-err bg-err-dim text-err hover:brightness-110",
+        default: "bg-default text-text hover:bg-default-hover",
+        primary: "bg-accent text-accent-fg hover:bg-accent-hover",
+        secondary: "bg-default text-accent hover:bg-default-hover",
+        ghost: "bg-transparent text-muted hover:bg-elev hover:text-text",
+        "danger-soft": "bg-danger-soft text-danger-soft-foreground hover:bg-danger/10",
+        danger: "bg-danger text-danger-foreground hover:bg-danger-hover",
       },
       size: {
         default: "h-7 px-[11px] text-[13px]",

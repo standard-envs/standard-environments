@@ -268,7 +268,7 @@ export function FailedRuns() {
               </Button>
             </div>
           ) : (
-            <Button variant="danger" onClick={() => setConfirming(true)}>
+            <Button variant="danger-soft" onClick={() => setConfirming(true)}>
               Purge {runs(acts)}…
             </Button>
           )}

@@ -78,7 +78,7 @@ function SelectionForm({ benchmarkId, settings: initialSettings, canEdit, onSave
       <label className="block"><input type="radio" name="leaderboard-mode" checked={!all} onChange={/** Use the explicit checklist. */ () => setAll(false)} /> Selected tasks</label>
       <p className="text-sm">{chosen.length} of {tasks.length} tasks included. {sourceGroup ? "The run group fixes the task set." : all ? "New tasks are included automatically. Removed tasks are excluded." : "New tasks are excluded until selected. Removed tasks are excluded."}</p>
       {!all && <>
-        <label className="block">Find tasks <input aria-label="Find leaderboard tasks" value={filter} onChange={/** Update the checklist search. */ (event) => setFilter(event.target.value)} className="border border-border-soft p-1" /></label>
+        <label className="block">Find tasks <input aria-label="Find leaderboard tasks" value={filter} onChange={/** Update the checklist search. */ (event) => setFilter(event.target.value)} className="border border-field-border p-1" /></label>
         <div className="flex gap-4"><button type="button" onClick={/** Select every current task. */ () => setSelected(new Set(tasks.map(/** Read a task identity. */ (task) => task.task_id)))}>Select all tasks</button><button type="button" onClick={/** Clear the explicit selection. */ () => setSelected(new Set())}>Clear selection</button></div>
         <div role="region" aria-label="Selectable leaderboard tasks" tabIndex={0} className="max-h-72 space-y-2 overflow-y-auto border border-border-soft p-2">
           {visible.map(/** Render one exact task version. */ (task) => <label key={task.task_id} className="block">

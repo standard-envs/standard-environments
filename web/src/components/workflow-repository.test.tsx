@@ -248,7 +248,10 @@ it("unlinks the workflow", async () => {
   const user = userEvent.setup();
   const { writes, row } = renderWorkflow({ refinement: { repository: LINK } });
   const workflow = within(await row());
-  await user.click(await workflow.findByRole("button", { name: "Unlink" }));
+  const unlink = await workflow.findByRole("button", { name: "Unlink" });
+  expect(unlink).toHaveClass("bg-danger-soft", "text-danger-soft-foreground");
+  expect(workflow.getByRole("button", { name: "Change" })).toHaveClass("bg-default", "text-text");
+  await user.click(unlink);
   expect(await workflow.findByText("None linked.")).toBeInTheDocument();
   expect(writes).toEqual([["DELETE", `/workflows/${WORKFLOW}/repository`, null]]);
 });

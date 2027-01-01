@@ -94,6 +94,9 @@ const RUN_STATUS_TONE: Readonly<Record<string, string>> = {
   cancelled: "text-faint",
 };
 
+const TILE_ACTION = "flex h-full w-full items-start gap-3 p-4 text-left";
+const TILE_BODY = "flex min-w-0 flex-1 flex-col gap-1.5 self-stretch";
+
 /** The in-app plugins as tiles: an admin sees every one, anyone else those open to
  *  everyone. A tile opens its plugin's own page, kept in the URL as `plugin`. */
 export function Plugins() {
@@ -112,14 +115,14 @@ export function Plugins() {
   // ("shows the tiles when the URL names a plugin the viewer cannot see").
   if (harborView) {
     return (
-      <div className="mx-auto max-w-6xl space-y-4 p-4">
-        <Link href={pluginSettingsHref()} className={buttonVariants({ size: "sm" })}>
+      <div className="mx-auto max-w-4xl space-y-5 p-4">
+        <Link href={pluginSettingsHref()} className={buttonVariants({ variant: "ghost", size: "sm" })}>
           ← All plugins
         </Link>
         <header className="flex items-start gap-3">
           <PluginBadge plugin={HARBOR_CHECKS} large />
           <div className="min-w-0 space-y-1">
-            <h2 className="text-[15px] font-medium">{HARBOR_CHECKS.title}</h2>
+            <h2 className="text-[22px] font-semibold">{HARBOR_CHECKS.title}</h2>
             <p className="max-w-3xl text-[12.5px] text-muted">{HARBOR_CHECKS.description}</p>
           </div>
         </header>
@@ -131,17 +134,17 @@ export function Plugins() {
   const opened = plugins.data?.find((plugin) => plugin.plugin === params.get("plugin"));
   if (opened) {
     return (
-      <div className="mx-auto max-w-6xl space-y-4 p-4">
-        <button type="button" className="font-mono text-[11px] text-accent hover:underline" onClick={() => router.push(pluginSettingsHref())}>
+      <div className="mx-auto max-w-4xl space-y-5 p-4">
+        <Button type="button" variant="ghost" size="sm" onClick={() => router.push(pluginSettingsHref())}>
           ← All plugins
-        </button>
+        </Button>
         {plugins.isError ? <p role="alert" className="text-err">Could not read the plugins.</p> : null}
         <header className="flex items-start gap-3">
           <PluginBadge plugin={opened} large />
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="text-[15px] font-medium">{opened.title}</h2>
-              <span className="font-mono text-[11px] text-faint">
+              <h2 className="text-[22px] font-semibold">{opened.title}</h2>
+              <span className="font-mono text-xs tabular-nums text-faint">
                 {opened.plugin} {opened.version}
               </span>
               <PluginChips plugin={opened} admin={capabilities.isAdmin} />
@@ -161,37 +164,31 @@ export function Plugins() {
   }
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <h2 className="text-[15px] font-medium">Plugins</h2>
+      <h2 className="text-[22px] font-semibold">Plugins</h2>
       {plugins.isError ? <p role="alert" className="text-err">Could not read the plugins.</p> : null}
       {plugins.data?.length === 0 ? (
         <p className="text-[13px] text-muted">No plugins are open to everyone right now.</p>
       ) : null}
-      {plugins.data?.length ? (
-        <TileGrid as="ul">
-          {plugins.data.map((plugin) => (
-            <Tile as="li" key={plugin.plugin} className="transition-colors hover:border-accent hover:bg-elev">
-              <button
-                type="button"
-                className="flex h-full w-full flex-col gap-3 p-4 text-left"
-                onClick={() => router.push(pluginSettingsHref(plugin.plugin))}
-              >
-                <span className="flex min-w-0 items-start gap-3">
-                  <PluginBadge plugin={plugin} />
-                  <span className="min-w-0">
-                    <span className="block truncate text-[13px] font-medium text-text">{plugin.title}</span>
-                    <span className="block font-mono text-[11px] text-faint">{plugin.version}</span>
-                  </span>
+      <TileGrid as="ul">
+        {plugins.data?.map((plugin) => (
+          <Tile as="li" key={plugin.plugin} className="transition-colors hover:bg-elev">
+            <button type="button" className={TILE_ACTION} onClick={() => router.push(pluginSettingsHref(plugin.plugin))}>
+              <PluginBadge plugin={plugin} />
+              <span className={TILE_BODY}>
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-sm font-semibold">{plugin.title}</span>
+                  <span className="font-mono text-xs tabular-nums text-faint">{plugin.version}</span>
                 </span>
-                <span className="line-clamp-2 text-[12.5px] text-muted">{plugin.description}</span>
+                <span className="line-clamp-2 text-[13px] text-muted">{plugin.description}</span>
                 <span className="mt-auto flex flex-wrap gap-1.5">
                   <PluginChips plugin={plugin} admin={capabilities.isAdmin} />
                 </span>
-              </button>
-            </Tile>
-          ))}
-        </TileGrid>
-      ) : null}
-      <HarborChecksTile />
+              </span>
+            </button>
+          </Tile>
+        ))}
+        <HarborChecksTile />
+      </TileGrid>
     </div>
   );
 }
@@ -212,17 +209,12 @@ function HarborChecksTile() {
   const launch = saved.data?.launch;
   const setUp = saved.data ? isSet(saved.data) : false;
   return (
-    <TileGrid as="ul">
-      <Tile as="li" className="transition-colors hover:border-accent hover:bg-elev">
-        <Link
-          href={pluginSettingsHref(HARBOR_CHECKS.plugin)}
-          className="flex h-full w-full flex-col gap-3 p-4 text-left"
-        >
-          <span className="flex min-w-0 items-start gap-3">
-            <PluginBadge plugin={HARBOR_CHECKS} />
-            <span className="block truncate text-[13px] font-medium text-text">{HARBOR_CHECKS.title}</span>
-          </span>
-          <span className="line-clamp-2 text-[12.5px] text-muted">{HARBOR_CHECKS.description}</span>
+    <Tile as="li" className="transition-colors hover:bg-elev">
+      <Link href={pluginSettingsHref(HARBOR_CHECKS.plugin)} className={TILE_ACTION}>
+        <PluginBadge plugin={HARBOR_CHECKS} />
+        <span className={TILE_BODY}>
+          <span className="text-sm font-semibold">{HARBOR_CHECKS.title}</span>
+          <span className="line-clamp-2 text-[13px] text-muted">{HARBOR_CHECKS.description}</span>
           <span className="mt-auto flex flex-wrap gap-1.5">
             {launch && (capabilities.isAdmin || launch !== "everyone") ? (
               <Chip tone={launch === "off" ? "neutral" : "accent"}>{LAUNCH_LABEL[launch]}</Chip>
@@ -231,9 +223,9 @@ function HarborChecksTile() {
               <Chip tone={setUp ? "ok" : "warn"}>{setUp ? "Set up" : "Needs setup"}</Chip>
             ) : null}
           </span>
-        </Link>
-      </Tile>
-    </TileGrid>
+        </span>
+      </Link>
+    </Tile>
   );
 }
 
@@ -274,7 +266,7 @@ function HarborChecksSettingsForm({ saved, admin }: { saved: HarborChecksPick; a
   });
   if (!admin && saved.launch !== "everyone") {
     return (
-      <p role="status" className="font-mono text-[11px] text-warn">
+      <p role="status" className="text-xs text-warn">
         {saved.launch === "off"
           ? "An admin has switched Harbor checks off."
           : "An admin has limited Harbor checks to admins, so the pick an admin saved runs every press."}
@@ -284,7 +276,7 @@ function HarborChecksSettingsForm({ saved, admin }: { saved: HarborChecksPick; a
   return (
     <form
       aria-label="Harbor checks settings"
-      className="flex min-w-0 flex-col gap-4 text-[12px]"
+      className="surface-card flex min-w-0 flex-col gap-5 p-4 text-[13px] sm:p-5"
       onSubmit={(event) => {
         event.preventDefault();
         save.mutate();
@@ -318,10 +310,10 @@ function HarborChecksSettingsForm({ saved, admin }: { saved: HarborChecksPick; a
           {save.isPending ? "Saving…" : "Save"}
         </Button>
         {!isSet(saved) ? (
-          <span className="font-mono text-[11px] text-warn">Harbor checks wait until a CLI, model and key are picked.</span>
+          <span className="text-xs text-warn">Harbor checks wait until a CLI, model and key are picked.</span>
         ) : null}
-        {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
-        {save.error ? <span role="alert" className="font-mono text-[11px] text-err">{save.error.message}</span> : null}
+        {save.isSuccess ? <span role="status" className="text-xs text-ok">Saved.</span> : null}
+        {save.error ? <span role="alert" className="text-xs text-err">{save.error.message}</span> : null}
       </div>
     </form>
   );
@@ -335,7 +327,7 @@ function PluginBadge({ plugin, large = false }: { plugin: Pick<PluginSettings, "
       aria-hidden
       data-palette={palette}
       className={cn(
-        "grid shrink-0 place-items-center rounded-md font-mono font-bold",
+        "grid shrink-0 place-items-center rounded-xl font-semibold",
         large ? "h-10 w-10 text-[16px]" : "h-8 w-8 text-[13px]",
       )}
       style={{
@@ -369,8 +361,8 @@ function PluginChips({ plugin, admin }: { plugin: PluginSettings; admin: boolean
 /** A titled block of a plugin's page. */
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className="surface-card min-w-0 space-y-3 p-4">
-      <h3 className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">{title}</h3>
+    <section aria-label={title} className="min-w-0 space-y-3">
+      <h3 className="text-sm font-semibold">{title}</h3>
       {children}
     </section>
   );
@@ -459,10 +451,10 @@ function PickSelector({
   };
 
   return (
-    <div className="min-w-0 rounded-md border border-border-soft bg-bg p-3">
+    <div className="min-w-0 rounded-xl bg-elev p-3">
       <fieldset className="grid min-w-0 gap-3">
         <legend className="text-[13px] font-medium text-text">{label}</legend>
-        <span className="font-mono text-[11px] text-faint">Supported harnesses: {clis.join(", ")}.</span>
+        <span className="text-xs text-faint">Supported harnesses: {clis.join(", ")}.</span>
         <AgentSelector
           agents={agents}
           rows={pick.picker.rows}
@@ -487,7 +479,7 @@ function PickSelector({
         />
         {/* A chosen pick the refusal drops from the resolved targets still names why (PR 2688 r1). */}
         {refusal && chosen?.length ? (
-          <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
+          <span role="alert" className="text-xs text-warn">{refusal}</span>
         ) : null}
         {ownPicks && chosen === null ? (
           <span className="text-[12px] text-muted">Uses your default</span>
@@ -647,10 +639,10 @@ function PluginForm({
 
   return (
     <>
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="space-y-5">
         <form
           aria-label={`${plugin.title} settings`}
-          className="flex min-w-0 flex-col gap-4 text-[12px]"
+          className="surface-card flex min-w-0 flex-col gap-5 p-4 text-[13px] sm:p-5"
           onSubmit={(event) => {
             event.preventDefault();
             if (canSave) save.mutate();
@@ -706,16 +698,16 @@ function PluginForm({
               {save.isPending ? "Saving…" : "Save"}
             </Button>
             {!setUp && !plugin.ownPicks ? (
-              <span className="font-mono text-[11px] text-warn">
+              <span className="text-xs text-warn">
                 {plugin.external
                   ? "Its runner is refused until a CLI, model and credential are picked."
                   : "Launches wait until a CLI, model and credential are picked."}
               </span>
             ) : null}
-            {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
-            {save.error ? <span role="alert" className="font-mono text-[11px] text-err">{save.error.message}</span> : null}
+            {save.isSuccess ? <span role="status" className="text-xs text-ok">Saved.</span> : null}
+            {save.error ? <span role="alert" className="text-xs text-err">{save.error.message}</span> : null}
             {plugin.updatedAt ? (
-              <span className="ml-auto font-mono text-[11px] text-faint">updated {formatViewerDate(plugin.updatedAt)}</span>
+              <span className="ml-auto text-xs text-faint">updated <span className="font-mono tabular-nums">{formatViewerDate(plugin.updatedAt)}</span></span>
             ) : null}
           </div>
         </form>
@@ -734,7 +726,7 @@ function PluginForm({
 function PluginSignIns({ plugin, signIns }: { plugin: string; signIns: readonly PluginSignIn[] }) {
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
-      <span className="font-mono text-[11px] uppercase tracking-wide text-faint">Sign-ins</span>
+      <span className="text-xs uppercase tracking-wide text-faint">Sign-ins</span>
       {signIns.map((signIn) => (
         <a
           key={signIn.name}
@@ -1064,7 +1056,7 @@ function PluginHistory({ plugin, noun, items, ...rows }: PluginHistoryState & { 
       {rows.isSuccess && items.length === 0 ? <p className="text-[12px] text-muted">No {noun} yet.</p> : null}
       {items.length ? (
         <FourRowScroll label={`Recent plugin ${noun} for ${plugin}`} rowSelector="li[data-plugin-run-row]" rowHeight={collapsedPluginRunHeight}>
-          <ul className="min-w-0 flex flex-col gap-1">
+          <ul className="min-w-0 divide-y divide-border-soft">
             {items.map((row) => (
               <RunFiles key={row.id} row={row} owners={owners} />
             ))}
@@ -1106,37 +1098,37 @@ function RunFiles({ row, owners }: { row: KeptRow; owners: ReturnType<typeof use
     }
   };
   return (
-    <li data-plugin-run-row data-analysis-id={row.id} className="min-w-0 rounded border border-border px-2 py-1.5 text-[12px]">
+    <li data-plugin-run-row data-analysis-id={row.id} className="min-w-0 py-2.5 text-[13px]">
       <button type="button" data-run-summary className="min-w-0 flex w-full flex-wrap items-baseline gap-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="font-mono text-[11px] text-faint">{formatViewerDate(row.createdAt)}</span>
+        <span className="font-mono text-xs tabular-nums text-faint">{formatViewerDate(row.createdAt)}</span>
         <span>{typeof row.what === "string" ? row.what : <PersonName person={owners.data?.get(row.what.userId)} settled={owners.isSuccess || Boolean(owners.data?.has(row.what.userId))} />}</span>
-        <span className="min-w-0 break-all font-mono text-[11px] text-muted">{row.detail}</span>
-        <span className={cn("ml-auto font-mono text-[11px]", RUN_STATUS_TONE[row.status] ?? "text-muted")}>{row.status}</span>
+        <span className="min-w-0 break-all text-xs text-muted">{row.detail}</span>
+        <span className={cn("ml-auto text-xs", RUN_STATUS_TONE[row.status] ?? "text-muted")}>{row.status}</span>
       </button>
       {open ? (
         <div className="mt-1.5 space-y-1">
           <div className="flex flex-wrap gap-3">
             {row.reportHref ? (
-              <a className="font-mono text-[11px] text-accent hover:underline" href={row.reportHref}>
+              <a className="text-xs text-accent hover:underline" href={row.reportHref}>
                 open the report
               </a>
             ) : null}
             {kept?.length ? (
-              <button type="button" className="font-mono text-[11px] text-accent hover:underline" onClick={() => void download(null)}>
+              <button type="button" className="text-xs text-accent hover:underline" onClick={() => void download(null)}>
                 download all (.zip)
               </button>
             ) : null}
           </div>
-          {listed && read.isPending ? <p className="font-mono text-[11px] text-faint">Reading files…</p> : null}
+          {listed && read.isPending ? <p className="text-xs text-faint">Reading files…</p> : null}
           {listed && read.isError ? <p role="alert" className="text-err">Could not list the files.</p> : null}
-          {kept?.length === 0 ? <p className="font-mono text-[11px] text-faint">{row.empty}</p> : null}
+          {kept?.length === 0 ? <p className="text-xs text-faint">{row.empty}</p> : null}
           <ul className="space-y-0.5">
             {kept?.map((file) => (
               <li key={file.key} className="flex flex-wrap items-baseline gap-2">
-                <button type="button" className="break-all text-left font-mono text-[11px] text-accent hover:underline" onClick={() => void download(file.key)}>
+                <button type="button" className="break-all text-left font-mono text-xs tabular-nums text-accent hover:underline" onClick={() => void download(file.key)}>
                   {file.label}
                 </button>
-                {file.note ? <span className="font-mono text-[11px] text-faint">{file.note}</span> : null}
+                {file.note ? <span className="text-xs text-faint">{file.note}</span> : null}
               </li>
             ))}
           </ul>

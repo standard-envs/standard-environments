@@ -233,7 +233,7 @@ export function WorkflowLaneRow({
     <>
       {lane || activity ? (
         <Activity className="flex flex-wrap items-center gap-2 text-xs leading-snug text-muted">
-          <span>
+          <span className="font-mono tabular-nums">
             {lane ? `${prefix}${counted(lane.runs, "run")} · newest ` : null}
             {activity ? <>run saved {activity.saved}</> : lane && formatViewerTimestamp(lane.newest.ended_at ?? lane.newest.started_at)}
           </span>
@@ -251,7 +251,7 @@ export function WorkflowLaneRow({
   return (
     <li
       aria-label={`${name} lane`}
-      className="rounded-[var(--radius)] border border-border-soft bg-panel px-3.5 py-2.5"
+      className="min-w-0 py-3"
     >
       {records ? (
         <>

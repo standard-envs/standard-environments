@@ -81,7 +81,9 @@ it("opens on the library controls without a second header", /** Keep a page head
   expect(screen.getByRole("heading", { level: 1, name: "Harnesses" })).toHaveClass("sr-only");
   expect(screen.getByRole("button", { name: "Library", pressed: true })).toBeVisible();
   expect(screen.getByRole("button", { name: "My harnesses" })).toBeVisible();
-  expect(screen.getByRole("searchbox", { name: "Search harnesses" })).toBeVisible();
+  const search = screen.getByRole("searchbox", { name: "Search harnesses" });
+  expect(search).toBeVisible();
+  expect(search).toHaveClass("border-field-border");
 });
 
 it("searches a compact harness library and links to source files", /** Check catalog filtering retains matching source links. */ async () => {

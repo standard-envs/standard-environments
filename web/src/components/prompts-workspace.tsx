@@ -889,7 +889,7 @@ function PromptPicker({
           type="search"
           aria-label="Filter paths"
           placeholder="filter paths"
-          className="min-w-64 flex-1 rounded border border-border-soft bg-bg px-2 py-1"
+          className="min-w-64 flex-1 rounded border border-field-border bg-bg px-2 py-1"
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />

@@ -150,7 +150,7 @@ export function DocsProposals({ page, pages, visible = true, returnTo = DEFAULT_
   if (!visible) return null;
   return <section className="space-y-3" aria-label="Documentation suggestions">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Suggestions</h3>
-      <label className="text-xs">Status <select className="rounded border border-border-soft bg-panel p-1" value={status} onChange={/** Filter suggestions by decision status. */ (event) => setStatus(event.target.value)}><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select></label>
+      <label className="text-xs">Status <select className="rounded border border-field-border bg-panel p-1" value={status} onChange={/** Filter suggestions by decision status. */ (event) => setStatus(event.target.value)}><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select></label>
     </div>
     {proposals.isPending && <p className="text-sm text-muted">Loading suggestions…</p>}
     {proposals.error && <p role="alert" className="text-sm text-err">{proposals.error.message}</p>}

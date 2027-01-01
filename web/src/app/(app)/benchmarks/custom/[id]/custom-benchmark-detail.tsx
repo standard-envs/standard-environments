@@ -378,7 +378,7 @@ function CustomBenchmarkDetailView({
             confirmArchive ? (
               <>
                 <span className="font-mono text-[11px] text-muted">Archive it?</span>
-                <Button size="sm" variant="danger" disabled={held || orderDirty} onClick={() => void archive()}>
+                <Button size="sm" variant="danger-soft" disabled={held || orderDirty} onClick={() => void archive()}>
                   Archive
                 </Button>
                 <Button size="sm" variant="ghost" autoFocus disabled={busy} onClick={() => setConfirmArchive(false)}>
@@ -1154,7 +1154,7 @@ function MemberTable({
                     ) : confirmRemove === task.id ? (
                       <span className="flex items-center gap-1.5">
                         <span className="font-mono text-[11px] text-muted">Remove?</span>
-                        <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(task.id)}>
+                        <Button size="sm" variant="danger-soft" disabled={saving} onClick={() => remove(task.id)}>
                           Remove {task.name}
                         </Button>
                         <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmRemove(null)}>
