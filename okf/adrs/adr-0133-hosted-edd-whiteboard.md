@@ -85,7 +85,9 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    Generation and removal ask for confirmation. Local path, seed and iteration edits and
    in-progress board changes block repository writes. A repository write suspends the selected
    board's edit controls until it answers. Success publishes the returned board and refreshes
-   the detail and list. A 404 or 409 also refreshes both, and refusals appear in the panel.
+   the detail and list. On a 404 or 409 the write keeps the board locked until both
+   reads settle, even if the viewer switches boards. Refusals appear in the panel
+   while the board remains open.
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
    refinement write. They return 429 if the owner or process is busy and 503

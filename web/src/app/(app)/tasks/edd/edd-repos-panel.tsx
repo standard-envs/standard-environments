@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Failure } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
-  type EddBoard, generateEddBoard, removeEddRepo, type ScanEddRepoInput, scanEddRepo,
+  type EddBoard, fetchEddBoard, generateEddBoard, removeEddRepo, type ScanEddRepoInput, scanEddRepo,
   scanEddRepoInputSchema,
 } from "@/data/edd-client";
 
@@ -63,19 +63,26 @@ export function useEddRepoWrites(userId: string, boardId: string | null) {
     /** Publish the saved detail and reconcile it and the list with the service. */
     mutationFn: async ({ boardId: submittedId, send, refusal }: RepoWrite) => {
       const detail = { queryKey: eddKeys.board(userId, submittedId) };
-      /** Re-read stored board queries after a write or a stale-board refusal. */
-      function refresh() {
-        void client.invalidateQueries(detail);
-        void client.invalidateQueries({ queryKey: eddKeys.boards(userId) });
-      }
+      const list = { queryKey: eddKeys.boards(userId) };
       try {
         const saved = await send();
         await client.cancelQueries(detail);
         client.setQueryData(detail.queryKey, saved);
-        refresh();
+        void client.invalidateQueries(detail);
+        void client.invalidateQueries(list);
       } catch (error) {
         const status = error instanceof DatasetRequestError ? error.status : undefined;
-        if (status === 404 || status === 409) refresh();
+        if (status === 404 || status === 409) {
+          await client.cancelQueries(detail);
+          await Promise.allSettled([
+            client.fetchQuery({
+              ...detail, staleTime: 0, retry: false,
+              // This recovery read belongs to the write and survives changing boards.
+              queryFn: () => fetchEddBoard(submittedId),
+            }),
+            client.invalidateQueries(list),
+          ]);
+        }
         const message = eddErrorMessage(error, refusal);
         throw new Error(status === 409 ? message + " Review the board and repository selection before trying again." : message);
       }

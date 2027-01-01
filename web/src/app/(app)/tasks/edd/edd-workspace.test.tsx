@@ -10,6 +10,7 @@ import * as eddClient from "@/data/edd-client";
 import type { EddBoard } from "@/data/edd-client";
 import { refinementKeys } from "@/data/refinement-client";
 import * as statusClient from "@/data/refinement-status-client";
+import { createQueryClient } from "@/lib/query-client";
 import { loads, loadsSent, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 
@@ -100,10 +101,11 @@ function renderWorkspace(options?: {
   canWrite?: boolean;
   board?: string;
   view?: string;
+  client?: QueryClient;
 }) {
   const query = new URLSearchParams({ section: "edd", ...(options?.board && { board: options.board }), ...(options?.view && { view: options.view }) });
   window.history.replaceState(null, "", `/tasks?${query}`);
-  const client = new QueryClient({
+  const client = options?.client ?? new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
       mutations: { retry: false },
@@ -246,6 +248,44 @@ describe("EddWorkspace", () => {
     expect(read).toHaveBeenCalledTimes(status === 404 || status === 409 ? 2 : 1);
     expect(screen.getByLabelText("Path name")).toBeEnabled();
     expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeEnabled();
+  });
+
+  it.each(["current board", "another board"])("holds the write lock through conflict recovery when viewing %s", { timeout: 1000 }, async (view) => {
+    const first = sampleBoard({ repos: [ATTACHED_REPO] });
+    const second = sampleBoard({ id: "alerts-eval", name: "Alerts Eval" });
+    const refusal = Promise.withResolvers<EddBoard>();
+    const refresh = Promise.withResolvers<EddBoard>();
+    const read = vi.mocked(eddClient.fetchEddBoard)
+      .mockResolvedValueOnce(first)
+      .mockImplementation((id) => id === first.id ? refresh.promise : Promise.resolve(second));
+    vi.mocked(eddClient.fetchEddBoards).mockResolvedValue({ boards: [first, second] });
+    vi.spyOn(eddClient, "generateEddBoard").mockReturnValue(refusal.promise);
+    const { client } = renderWorkspace({ client: createQueryClient() });
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Generate board from repos" })).getByRole("button", { name: "Confirm generation" }));
+    await panel.findByText("Updating repositories…");
+
+    const picker = screen.getByLabelText("EDD board");
+    if (view === "another board") {
+      fireEvent.change(picker, { target: { value: second.id } });
+      expect(await screen.findByLabelText("Path name")).toBeEnabled();
+    }
+    await act(async () => refusal.reject(new DatasetRequestError("Board changed.", 409)));
+    expect(read.mock.calls.filter(([id]) => id === first.id)).toHaveLength(2);
+    expect(client.isMutating()).toBe(1);
+    if (view === "current board") {
+      expect(screen.getByLabelText("Path name")).toBeDisabled();
+      fireEvent.change(picker, { target: { value: second.id } });
+      expect(await screen.findByLabelText("Path name")).toBeEnabled();
+    }
+
+    fireEvent.change(picker, { target: { value: first.id } });
+    expect(await screen.findByLabelText("Path name")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate board from repos" })).toBeDisabled();
+    await act(async () => refresh.resolve(sampleBoard({ paths: [{ id: "new-path", name: "Path from another session" }] })));
+    expect(await screen.findByDisplayValue("Path from another session")).toBeEnabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Board changed.");
   });
 
   it("shows the attached repository details without write actions in read-only mode", async () => {
