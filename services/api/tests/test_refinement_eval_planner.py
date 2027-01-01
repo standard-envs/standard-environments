@@ -1,0 +1,524 @@
+"""Owner-only hosted Eval Planner proxy contract."""
+
+from typing import Any
+
+import httpx
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi import FastAPI
+from jsonschema import validate
+from pydantic import SecretStr
+
+from ge_api import deps
+from ge_api.main import create_app
+from ge_api.services.refinement_service import RefinementService
+from ge_api.settings import ApiSettings
+from ge_core.ports.identity import Principal, Role
+
+REQUEST_ID = "0b076ca4-6a46-47bc-aefa-a66e7458d103"
+
+
+def _settings(pem: str) -> ApiSettings:
+    """Use an isolated configuration with the test's signing key."""
+    values: dict[str, Any] = {
+        "_env_file": None,
+        "refinement_service_url": "http://upstream",
+        "refinement_claim_private_key": SecretStr(pem),
+    }
+    return ApiSettings(**values)
+
+
+@pytest.mark.asyncio
+async def test_catalog_uses_a_read_only_owner_claim() -> None:
+    """A catalog read signs its owner without permission to act."""
+    key = Ed25519PrivateKey.generate()
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    settings = _settings(pem)
+    claims = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        """Verify the actual claim and return the catalog."""
+        claims.append(
+            jwt.decode(
+                request.headers["x-refinement-claim"],
+                key.public_key(),
+                algorithms=["EdDSA"],
+                audience="ge-refinement",
+            )
+        )
+        return httpx.Response(200, json={"format": 1, "catalog": {}})
+
+    production = create_app()
+    app = FastAPI()
+    app.include_router(production.router)
+    app.state.api_settings = settings
+    app.state.refinement_service = RefinementService(
+        settings, httpx.MockTransport(upstream)
+    )
+    app.dependency_overrides[deps.get_current_user] = lambda: Principal(
+        user_id="owner", role=Role.CONTRIBUTOR
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        answer = await client.get("/refinement/eval-planner/catalog")
+    assert answer.status_code == 200
+    assert (claims[0]["owner"], claims[0]["sub"], claims[0]["may_act"]) == (
+        "owner",
+        "owner",
+        False,
+    )
+
+
+@pytest.fixture
+def planner(monkeypatch: pytest.MonkeyPatch):
+    """An app with signed calls, an upstream fake and an observable session."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import refinement_eval_planner
+
+    key = Ed25519PrivateKey.generate()
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    settings = _settings(pem)
+    state = SimpleNamespace(
+        calls=[],
+        claims=[],
+        notices=[],
+        response=httpx.Response(200, json={"format": 1}),
+    )
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        """Verify and retain the upstream request."""
+        state.calls.append(request)
+        state.claims.append(
+            jwt.decode(
+                request.headers["x-refinement-claim"],
+                key.public_key(),
+                algorithms=["EdDSA"],
+                audience="ge-refinement",
+            )
+        )
+        return state.response
+
+    async def notice(_session, *, evals_of: str) -> None:
+        """Record the recipient of the notification."""
+        state.notices.append(evals_of)
+
+    monkeypatch.setattr(refinement_eval_planner, "notify_refinement", notice)
+    state.session = SimpleNamespace(commit=AsyncMock())
+    app = FastAPI()
+    app.include_router(refinement_eval_planner.router)
+    app.state.api_settings = settings
+    app.state.refinement_service = RefinementService(
+        settings, httpx.MockTransport(upstream)
+    )
+    app.state.services = SimpleNamespace(
+        settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="se_")),
+        runner=None,
+        runners={},
+    )
+    app.dependency_overrides[deps.get_current_user] = lambda: Principal(
+        user_id="owner", role=Role.CONTRIBUTOR
+    )
+    app.dependency_overrides[deps.get_session] = lambda: state.session
+    state.app = app
+    return state
+
+
+@pytest.mark.parametrize(
+    "path", ["/catalog", "/catalog/search", "/plans", "/plans/plan-1"]
+)
+async def test_reads_are_scoped_and_do_not_notify(planner, path: str) -> None:
+    """Reads send the caller's identity and cannot mutate drafts."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get(
+            "/refinement/eval-planner" + path, params={"owner": "foreign"}
+        )
+    assert answer.status_code == 200
+    assert planner.calls[0].url.path == "/v1/eval-planner" + path
+    assert (
+        planner.claims[0]["owner"],
+        planner.claims[0]["sub"],
+        planner.claims[0]["may_act"],
+        planner.claims[0]["workflows"],
+    ) == ("owner", "owner", False, [])
+    assert planner.notices == []
+    planner.session.commit.assert_not_awaited()
+
+
+async def test_search_forwards_every_filter(planner) -> None:
+    """Search retains all user-selected filters and pagination."""
+    params = {
+        "q": "hello world",
+        "tier": "test",
+        "backend": "python",
+        "limit": "12",
+        "offset": "5",
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get(
+            "/refinement/eval-planner/catalog/search", params=params
+        )
+    assert answer.status_code == 200
+    assert dict(planner.calls[0].url.params) == params
+
+
+@pytest.mark.parametrize(
+    "path", ["/plans", "/plans/plan-1/update", "/plans/plan-1/delete"]
+)
+async def test_writes_forward_body_and_notify_once(planner, path: str) -> None:
+    """Every draft mutation sends its exact payload and tells the owner."""
+    import json
+
+    body: dict[str, Any] = {"request_id": REQUEST_ID}
+    if path == "/plans":
+        body["name"] = "Draft"
+    else:
+        body["expected_version"] = 4
+        body["confirm" if path.endswith("/delete") else "name"] = (
+            True if path.endswith("/delete") else "Updated"
+        )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post("/refinement/eval-planner" + path, json=body)
+    assert answer.status_code == 200
+    assert planner.calls[0].url.path == "/v1/eval-planner" + path
+    assert json.loads(planner.calls[0].content) == body
+    assert planner.claims[0]["may_act"] is True
+    assert planner.notices == ["owner"]
+    planner.session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "path", ["/plans/BAD", "/plans/bad.id/update", "/plans/bad.id/delete"]
+)
+async def test_invalid_plan_id_is_not_forwarded(planner, path: str) -> None:
+    """A malformed identifier is indistinguishable from a missing plan."""
+    method = "GET" if path == "/plans/BAD" else "POST"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.request(
+            method,
+            "/refinement/eval-planner" + path,
+            json={} if method == "POST" else None,
+        )
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Plan not found"})
+    assert planner.calls == []
+    assert planner.notices == []
+
+
+@pytest.mark.parametrize("version", [7, True, "7"])
+async def test_conflict_preserves_only_integer_version(planner, version) -> None:
+    """Stale draft conflicts retain valid version without reflecting invalid data."""
+    planner.response = httpx.Response(
+        409, json={"error": "newer_version", "version": version}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            "/refinement/eval-planner/plans/p/update",
+            json={"request_id": REQUEST_ID, "expected_version": 4, "name": "Draft"},
+        )
+    detail = answer.json()["detail"]
+    assert answer.status_code == 409
+    assert detail["error"] == "newer_version"
+    assert detail.get("version") == (7 if type(version) is int else None)
+    assert planner.notices == []
+
+
+@pytest.mark.parametrize(
+    "code,body,expected",
+    [
+        (404, {"error": "not_found"}, 404),
+        (422, {"error": "bad_request"}, 422),
+        (503, {"error": "unavailable"}, 503),
+    ],
+)
+async def test_upstream_refusals(planner, code, body, expected) -> None:
+    """The service's missing, invalid and unavailable replies stay distinct."""
+    planner.response = httpx.Response(code, json=body)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            "/refinement/eval-planner/plans/p/update",
+            json={"request_id": REQUEST_ID, "expected_version": 4, "name": "Draft"},
+        )
+    assert answer.status_code == expected
+    if code == 404:
+        assert answer.json() == {"detail": "Plan not found"}
+
+
+async def test_unconfigured_service_is_404(planner) -> None:
+    """An installation without refinement retains the existing unavailable gate."""
+    planner.app.state.api_settings.refinement_service_url = ""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get("/refinement/eval-planner/catalog")
+    assert answer.status_code == 404
+    assert planner.calls == []
+
+
+async def test_api_key_cannot_write(planner) -> None:
+    """A session-only mutation refuses API-key authentication."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            "/refinement/eval-planner/plans",
+            json={},
+            headers={"Authorization": "Bearer se_example"},
+        )
+    assert answer.status_code == 403
+    assert planner.calls == []
+
+
+async def test_unauthenticated_caller_is_refused(planner) -> None:
+    """An unauthenticated caller cannot read a planner catalog."""
+    from unittest.mock import AsyncMock
+
+    del planner.app.dependency_overrides[deps.get_current_user]
+    planner.app.state.services.identity = AsyncMock()
+    planner.app.state.services.identity.authenticate.return_value = None
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get("/refinement/eval-planner/catalog")
+    assert answer.status_code == 401
+    assert planner.calls == []
+
+
+async def test_another_user_claims_only_their_own_drafts(planner) -> None:
+    """A different viewer cannot name another owner in the upstream claim."""
+    planner.app.dependency_overrides[deps.get_current_user] = lambda: Principal(
+        user_id="other", role=Role.CONTRIBUTOR
+    )
+    planner.response = httpx.Response(404, json={"error": "not_found"})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get(
+            "/refinement/eval-planner/plans/plan-1", params={"owner": "owner"}
+        )
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Plan not found"})
+    assert (planner.claims[0]["sub"], planner.claims[0]["owner"]) == ("other", "other")
+
+
+def test_sign_cannot_grant_nonowner_action() -> None:
+    """An explicit acting request cannot widen access to another owner."""
+    from ge_api.services.refinement_claim import OwnedWorkflows, sign
+
+    key = Ed25519PrivateKey.generate()
+    token = sign("viewer", OwnedWorkflows("owner", ()), key, may_act=True)
+    claim = jwt.decode(
+        token, key.public_key(), algorithms=["EdDSA"], audience="ge-refinement"
+    )
+    assert claim["may_act"] is False
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"q": "a\0b"},
+        {"tier": "a\0b"},
+        {"backend": "a\0b"},
+        {"limit": "0"},
+        {"offset": "-1"},
+    ],
+)
+async def test_invalid_search_is_not_forwarded(planner, params) -> None:
+    """Search rejects invalid text and pagination below the app's lower bounds."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get(
+            "/refinement/eval-planner/catalog/search", params=params
+        )
+    assert answer.status_code == 422
+    assert planner.calls == []
+
+
+def test_search_rejects_surrogates() -> None:
+    """A surrogate cannot be encoded for the upstream service."""
+    from fastapi import HTTPException
+
+    from ge_api.routers.refinement_eval_planner import _search_text
+
+    with pytest.raises(HTTPException) as caught:
+        _search_text("\ud800")
+    assert caught.value.status_code == 422
+
+
+async def test_upstream_read_422_remains_422(planner) -> None:
+    """An upstream validation refusal is not reported as an outage."""
+    planner.response = httpx.Response(422, json={"error": "bad_request"})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get("/refinement/eval-planner/catalog/search")
+    assert answer.status_code == 422
+    assert len(planner.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "method,path,template",
+    [
+        ("GET", "/catalog", "/catalog"),
+        ("GET", "/catalog/search", "/catalog/search"),
+        ("GET", "/plans", "/plans"),
+        ("GET", "/plans/p", "/plans/{plan_id}"),
+        ("POST", "/plans", "/plans"),
+        ("POST", "/plans/p/update", "/plans/{plan_id}/update"),
+        ("POST", "/plans/p/delete", "/plans/{plan_id}/delete"),
+    ],
+)
+async def test_openapi_covers_upstream_422(planner, method, path, template) -> None:
+    """Every planner operation documents the service's refusal sentence."""
+    planner.response = httpx.Response(
+        422, json={"error": "bad_request", "summary": "Invalid draft."}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.request(
+            method,
+            "/refinement/eval-planner" + path,
+            json={} if method == "POST" else None,
+        )
+    assert (answer.status_code, answer.json()) == (422, {"detail": "Invalid draft."})
+    responses = planner.app.openapi()["paths"]["/refinement/eval-planner" + template][
+        method.lower()
+    ]["responses"]
+    assert "422" in responses
+    schema = responses["422"]["content"]["application/json"]["schema"]
+    validate(answer.json(), schema)
+
+
+@pytest.mark.parametrize(
+    "method,path,template",
+    [
+        ("GET", "/catalog/search?limit=0", "/catalog/search"),
+        ("POST", "/plans", "/plans"),
+        ("POST", "/plans/p/update", "/plans/{plan_id}/update"),
+        ("POST", "/plans/p/delete", "/plans/{plan_id}/delete"),
+    ],
+)
+async def test_openapi_covers_request_validation_422(
+    planner, method, path, template
+) -> None:
+    """Request validation arrays remain valid under the documented schema."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.request(
+            method,
+            "/refinement/eval-planner" + path,
+            json=[] if method == "POST" else None,
+        )
+    assert answer.status_code == 422
+    assert isinstance(answer.json()["detail"], list)
+    schema = planner.app.openapi()["paths"]["/refinement/eval-planner" + template][
+        method.lower()
+    ]["responses"]["422"]["content"]["application/json"]["schema"]
+    validate(answer.json(), schema)
+
+
+async def test_unreadable_success_still_notifies_owner(planner) -> None:
+    """An action may have committed even when its 200 response is unreadable."""
+    planner.response = httpx.Response(200, content=b"{")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            "/refinement/eval-planner/plans",
+            json={"request_id": REQUEST_ID, "name": "Draft"},
+        )
+    assert answer.status_code == 503
+    assert planner.notices == ["owner"]
+    planner.session.commit.assert_awaited_once()
+
+
+async def test_large_search_limit_is_forwarded(planner) -> None:
+    """The service decides how to handle a limit above its page size."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get(
+            "/refinement/eval-planner/catalog/search", params={"limit": 201}
+        )
+    assert answer.status_code == 200
+    assert planner.calls[0].url.params["limit"] == "201"
+
+
+async def test_long_plan_id_is_forwarded_to_service(planner) -> None:
+    """The service decides whether a portable long plan ID exists."""
+    planner.response = httpx.Response(404, json={"error": "not_found"})
+    plan_id = "a" * 65
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get("/refinement/eval-planner/plans/" + plan_id)
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Plan not found"})
+    assert planner.calls[0].url.path.endswith("/" + plan_id)
+
+
+async def test_unreadable_success_with_change_header_notifies_once(planner) -> None:
+    """A change header and a broken body do not duplicate the notification."""
+    planner.response = httpx.Response(
+        200, content=b"{", headers={"X-Refinement-Changed": "evals"}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post(
+            "/refinement/eval-planner/plans",
+            json={"request_id": REQUEST_ID, "name": "Draft"},
+        )
+    assert answer.status_code == 503
+    assert planner.notices == ["owner"]
+    planner.session.commit.assert_awaited_once()
+
+
+def test_openapi_describes_planner_conflicts() -> None:
+    """Draft writes advertise both structured conflicts and other refusals."""
+    from ge_api.routers.refinement_eval_planner import router
+
+    app = FastAPI()
+    app.include_router(router)
+    paths = app.openapi()["paths"]
+    for path in (
+        "/refinement/eval-planner/plans",
+        "/refinement/eval-planner/plans/{plan_id}/update",
+        "/refinement/eval-planner/plans/{plan_id}/delete",
+    ):
+        assert "409" in paths[path]["post"]["responses"]
+        schema = paths[path]["post"]["responses"]["409"]["content"]["application/json"][
+            "schema"
+        ]
+        detail = schema["properties"]["detail"]["oneOf"]
+        assert {choice["type"] for choice in detail} == {"string", "object"}
+        structured = next(choice for choice in detail if choice["type"] == "object")
+        assert structured["properties"]["error"]["enum"] == [
+            "newer_version",
+            "different_form",
+        ]
+        assert structured["properties"]["version"]["type"] == "integer"
