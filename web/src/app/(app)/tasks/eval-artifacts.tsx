@@ -80,7 +80,7 @@ export function EvalArtifacts({
     getNextPageParam: (page) => page.next ?? undefined,
     placeholderData: (previous) => previous,
   });
-  // Keep unfiltered section counts available while narrowed to one section.
+  // Share the unfiltered list cache and read it independently while filtering.
   const unfiltered = useInfiniteQuery({
     queryKey: refinementKeys.evalArtifacts(userId, {}),
     initialPageParam: undefined as string | undefined,
@@ -105,9 +105,7 @@ export function EvalArtifacts({
 
   const pages = list.data?.pages ?? [];
   const items = pages.flatMap((page) => page.items);
-  const counts = filtered
-    ? (unfiltered.data?.pages[0]?.counts ?? pages[0]?.counts)
-    : pages[0]?.counts;
+  const counts = unfiltered.data?.pages[0]?.counts;
   const status = list.error instanceof DatasetRequestError ? list.error.status : undefined;
 
   let listBody: ReactNode = null;

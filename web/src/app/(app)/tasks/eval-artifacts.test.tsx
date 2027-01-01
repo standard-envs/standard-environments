@@ -235,6 +235,26 @@ it("filters by section with unfiltered counts, searches by query, and paginates 
   );
 });
 
+it("keeps section pills usable without counts when the unfiltered list fails", async () => {
+  mockBackend((pathname, params) => {
+    if (pathname !== "/refinement/eval-artifacts") throw new Error(`unexpected path ${pathname}`);
+    if (params.get("section") === "eval-plans") {
+      return {
+        body: rawListPage([rawSummary({ section: "eval-plans", id: "plan-1", name: "Checkout plan" })], {
+          counts: { "eval-plans": 1, edd: 0, "state-packs": 0, "eval-builds": 0, total: 1 },
+        }),
+      };
+    }
+    return { status: 503, body: { detail: UNAVAILABLE } };
+  });
+
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifactSection=eval-plans");
+  expect(await screen.findByRole("button", { name: "Checkout plan" })).toBeVisible();
+  const pills = within(screen.getByRole("group", { name: "Artifact sections" }));
+  expect(pills.getByRole("button", { name: /^State packs/ })).toHaveTextContent(/^State packs$/);
+  expect(pills.getByRole("button", { name: "All" })).toBeEnabled();
+});
+
 it("shows separate files and scenario_files tables, previews text/binary/truncated/withheld without a 10k cap, and copies pinned pull command", async () => {
   const longText = "line-content-".repeat(1000); // > 10,000 characters
 

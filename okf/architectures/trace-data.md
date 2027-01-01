@@ -998,8 +998,8 @@ Inside `/tasks?section=eval-library`, `EvalLibrary` (`eval-library.tsx`, STA-207
 **Tasks** as the default view and adds a URL-synced **Saved artifacts** view
 (`view=artifacts`, optional `artifactSection` and `artifact=<section>/<id>`) using two
 buttons whose pressed state identifies the current view. The view is backed by
-`EvalArtifacts` (`eval-artifacts.tsx`) and `refinement-client.ts`. Section pills keep
-unfiltered counts while narrowed, manifest detail renders `files` and `scenario_files`
+`EvalArtifacts` (`eval-artifacts.tsx`) and `refinement-client.ts`. Section pills show
+counts when the unfiltered list has data. Manifest detail renders `files` and `scenario_files`
 separately for `state-packs` with a copyable `se eval pull <section> <id> --revision <revision>`
 command, and inline previews render API-returned text or `binary`/`truncated`/`withheld`
 states with **Reload manifest** when an initial preview returns 409 or 404. A failed
@@ -1011,7 +1011,6 @@ selector as a shell argument.
 `refinement_evals:<user_id>` refreshes the list and open manifest. The preview key includes
 the selected file's revision and sits outside that refresh. If an explicit preview refetch
 fails and leaves cached data, the preview stays visible with **Retry**.
-Save and Delete controls are omitted until write routes land.
 
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
