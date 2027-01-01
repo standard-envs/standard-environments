@@ -83,6 +83,6 @@ the queue fixture's pending count. The harness never sees the waiter's variable.
 
 ## Tests
 
-`uv run pytest packages/resumable-evals` runs 86 tests; the 15 in `tests/test_docker.py` build two
+`uv run pytest packages/resumable-evals` runs 88 tests; the 15 in `tests/test_docker.py` build two
 images and skip without Docker. That file averages over 5 s a test and is kept against Tests
 rule 9, as the only test of record and rebuild in a real container (ADR-0131).
