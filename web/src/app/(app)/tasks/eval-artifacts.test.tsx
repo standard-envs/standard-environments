@@ -344,6 +344,50 @@ it("offers one-click Reload manifest on 409 file preview conflict and updates re
   expect(await screen.findByText("updated text")).toBeVisible();
 });
 
+it("refetches the active preview on Reload manifest when the revision is unchanged", async () => {
+  let fileCalls = 0;
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      return { body: rawListPage([rawSummary()]) };
+    }
+    if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack") {
+      return { body: rawPackManifest({ revision: REV_ONE }) };
+    }
+    if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack/file") {
+      fileCalls += 1;
+      if (fileCalls === 1) {
+        return { status: 409, body: { detail: NOT_ACCEPTED } };
+      }
+      return {
+        body: {
+          section: "state-packs",
+          id: "demo-pack",
+          revision: REV_ONE,
+          path: "initial_state/board.json",
+          size: 26,
+          binary: false,
+          truncated: false,
+          withheld: false,
+          text: "recovered at same revision",
+        },
+      };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  const user = userEvent.setup();
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifact=state-packs/demo-pack");
+
+  const filesSection = await screen.findByRole("region", { name: "Files" });
+  await user.click(within(filesSection).getByRole("button", { name: /initial_state\/board\.json/ }));
+  expect(
+    await screen.findByText("This artifact changed or is unavailable. Reload the manifest to view the latest version."),
+  ).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Reload manifest" }));
+  expect(await screen.findByText("recovered at same revision")).toBeVisible();
+});
+
 it("keeps loaded manifest and file preview visible when a live refetch fails", async () => {
   let manifestAnswer: Answer = { body: rawPackManifest() };
   mockBackend((pathname) => {

@@ -292,8 +292,8 @@ function ArtifactDetail({
     queryFn: ({ signal }) => fetchEvalArtifact(selected.section, selected.id, signal),
     retry: false,
   });
-  /** Re-read the manifest to pick up a newer revision or updated availability. */
-  const reload = () => void manifest.refetch();
+  /** Re-read the manifest and return its latest revision when the refetch succeeds. */
+  const reload = async (): Promise<string | undefined> => (await manifest.refetch()).data?.revision;
 
   if (manifest.isPending) {
     return (
@@ -319,7 +319,7 @@ function ArtifactDetail({
             Close
           </button>
         </div>
-        <Failure text={message} onRetry={reload} />
+        <Failure text={message} onRetry={() => void reload()} />
       </section>
     );
   }
@@ -350,7 +350,7 @@ function ManifestBody({
   manifest: EvalArtifactManifest;
   isRefetching: boolean;
   refreshFailed: boolean;
-  onReload: () => void;
+  onReload: () => Promise<string | undefined>;
   onClose: () => void;
 }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -391,7 +391,7 @@ function ManifestBody({
         </button>
       </div>
       {refreshFailed ? (
-        <Failure text="Could not refresh this artifact." onRetry={onReload} />
+        <Failure text="Could not refresh this artifact." onRetry={() => void onReload()} />
       ) : null}
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12px] sm:grid-cols-3 lg:grid-cols-5">
@@ -525,7 +525,7 @@ function FilePreview({
   revision: string;
   entry: EvalArtifactFileEntry | undefined;
   isReloadingManifest: boolean;
-  onReloadManifest: () => void;
+  onReloadManifest: () => Promise<string | undefined>;
 }) {
   const preview = useQuery({
     queryKey: entry
@@ -536,6 +536,12 @@ function FilePreview({
     staleTime: Infinity,
     retry: false,
   });
+
+  /** Reload the manifest and re-fetch this preview when the revision stays unchanged. */
+  const reloadAndRetry = async () => {
+    const nextRevision = await onReloadManifest();
+    if (nextRevision === revision) await preview.refetch();
+  };
 
   if (!entry) {
     return (
@@ -561,8 +567,8 @@ function FilePreview({
           <button
             type="button"
             className="button-secondary"
-            disabled={isReloadingManifest}
-            onClick={onReloadManifest}
+            disabled={isReloadingManifest || preview.isFetching}
+            onClick={() => void reloadAndRetry()}
           >
             Reload manifest
           </button>
@@ -575,8 +581,8 @@ function FilePreview({
           <button
             type="button"
             className="button-secondary"
-            disabled={isReloadingManifest}
-            onClick={onReloadManifest}
+            disabled={isReloadingManifest || preview.isFetching}
+            onClick={() => void reloadAndRetry()}
           >
             Reload manifest
           </button>
