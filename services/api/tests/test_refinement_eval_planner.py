@@ -95,12 +95,14 @@ def planner(monkeypatch: pytest.MonkeyPatch):
     state = SimpleNamespace(
         calls=[],
         claims=[],
+        commits_at_call=[],
         notices=[],
         response=httpx.Response(200, json={"format": 1}),
     )
 
     def upstream(request: httpx.Request) -> httpx.Response:
         """Verify and retain the upstream request."""
+        state.commits_at_call.append(state.session.commit.await_count)
         state.calls.append(request)
         state.claims.append(
             jwt.decode(
@@ -135,6 +137,34 @@ def planner(monkeypatch: pytest.MonkeyPatch):
     app.dependency_overrides[deps.get_session] = lambda: state.session
     state.app = app
     return state
+
+
+@pytest.mark.parametrize("action", ["traces", "scope"])
+async def test_owned_workflow_releases_session_before_upstream(
+    planner, monkeypatch, action
+) -> None:
+    """Release the ownership lookup before waiting for the service."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import refinement_eval_planner
+
+    monkeypatch.setattr(
+        refinement_eval_planner, "opens_workflow", AsyncMock(return_value=True)
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        if action == "traces":
+            answer = await client.get(
+                "/refinement/eval-planner/traces", params={"workflow_id": WORKFLOW_ID}
+            )
+        else:
+            answer = await client.post(
+                "/refinement/eval-planner/plans/p/scope",
+                json={"workflow_id": WORKFLOW_ID},
+            )
+    assert answer.status_code == 200
+    assert planner.commits_at_call == [1]
 
 
 @pytest.mark.parametrize(
@@ -211,7 +241,7 @@ async def test_traces_sign_owned_workflow(planner, monkeypatch) -> None:
     assert planner.claims[0]["workflows"] == [WORKFLOW_ID]
     assert planner.claims[0]["may_act"] is False
     assert planner.notices == []
-    planner.session.commit.assert_not_awaited()
+    planner.session.commit.assert_awaited_once()
 
 
 @pytest.mark.parametrize("owned", [False, None])
@@ -269,7 +299,7 @@ async def test_scope_names_only_selected_workflow(
     assert planner.claims[0]["may_act"] is True
     assert owned.await_count == (1 if workflow else 0)
     assert planner.notices == ["owner"]
-    planner.session.commit.assert_awaited_once()
+    assert planner.session.commit.await_count == (2 if workflow else 1)
 
 
 @pytest.mark.parametrize("action", ["scope", "convert", "checks"])

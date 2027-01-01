@@ -150,6 +150,7 @@ async def eval_planner_traces(
 ) -> dict[str, Any]:
     """Find imported traces for one owned workflow."""
     claim = await _owned_workflow(workflow_id, principal, session)
+    await session.commit()
     params: dict[str, str | int | list[str]] = {
         "workflow_id": str(workflow_id),
         "q": _search_text(q),
@@ -296,6 +297,7 @@ async def scope_eval_plan(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid workflow"
             ) from None
         claim = await _owned_workflow(workflow_id, principal, session)
+        await session.commit()
         body = {**body, "workflow_id": str(workflow_id)}
     return await _press(
         principal.user_id,
