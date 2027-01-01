@@ -19,7 +19,7 @@ function GatewayCallRecordsPanel({ userId }: { userId: string }) {
 
   return (
     <div className="mx-auto max-w-6xl px-4 pb-4">
-      <section data-docs-target="settings-api-keys-call-records" tabIndex={-1} className="surface-card space-y-2 p-4">
+      <section data-docs-target="settings-api-keys-call-records" tabIndex={-1} className="space-y-2">
         <h2 className="text-[12.5px] font-medium">Call records</h2>
         <p className="max-w-3xl text-[12px] leading-relaxed text-muted">
           Each model call your keys make through the gateway is kept with its full request and response, grouped by

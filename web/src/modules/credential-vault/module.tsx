@@ -289,7 +289,7 @@ export default function CredentialVault({
 
       {usageError ? (
         <p
-          className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-warn"
+          className="border-b border-border-soft px-3 py-2 text-xs text-warn"
           role="alert"
         >
           {usageError}
@@ -297,7 +297,7 @@ export default function CredentialVault({
       ) : null}
       {catalogError ? (
         <p
-          className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-warn"
+          className="border-b border-border-soft px-3 py-2 text-xs text-warn"
           role="alert"
         >
           {catalogError}
@@ -307,7 +307,7 @@ export default function CredentialVault({
         <p
           // Empty status stays text-ok; text-faint is the usage line and would
           // blend into the row, so status keeps its own color.
-          className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-ok"
+          className="border-b border-border-soft px-3 py-2 text-xs text-ok"
           role="status"
         >
           {catalogNote}
@@ -474,7 +474,7 @@ function UsageLine({ usage }: { usage: CredentialUsage }) {
         </Chip>
       ) : null}
       {usage.detail ? (
-        <span className={cn("font-mono text-[10.5px]", tone)}>{usage.detail}</span>
+        <span className={cn("text-xs", tone)}>{usage.detail}</span>
       ) : null}
       <span className="font-mono text-[10.5px] text-faint">
         checked {clock(usage.checkedAt)}
@@ -595,16 +595,18 @@ function CredentialRow({
             </span>
           </div>
           {admin && !revoked ? (
-            <p className="mt-1 font-mono text-[10.5px] text-muted">
+            <p className="mt-1 text-xs text-muted">
               {assignedTo.length > 0
                 ? `Reads spend for ${assignedTo.join(", ")}. Never runs a model.`
                 : "Reads billing only. Assign it to an API key in that key's Edit."}
-              {credential.statedBalance
-                ? ` Entered balance ${credential.statedBalance.amount} USD on ${shortDay(credential.statedBalance.on)}.`
-                : ""}
+              {credential.statedBalance ? (
+                <span className="font-mono tabular-nums">
+                  {` Entered balance ${credential.statedBalance.amount} USD on ${shortDay(credential.statedBalance.on)}.`}
+                </span>
+              ) : null}
             </p>
           ) : credential.unusableReason ? (
-            <p className="mt-1 font-mono text-[10.5px] text-warn">
+            <p className="mt-1 text-xs text-warn">
               {credential.unusableReason}
             </p>
           ) : null}
@@ -614,7 +616,7 @@ function CredentialRow({
               // Empty queue takes warning color rather than success green or
               // usage's text-faint; a queued list stays in ok green.
               className={cn(
-                "mt-1 font-mono text-[10.5px]",
+                "mt-1 text-xs",
                 modelsNote.empty ? "text-warn" : "text-ok",
               )}
               role="status"
@@ -623,13 +625,13 @@ function CredentialRow({
             </p>
           ) : null}
           {modelsError && !revoked ? (
-            <p className="mt-1 font-mono text-[10.5px] text-err" role="alert">
+            <p className="mt-1 text-xs text-err" role="alert">
               {modelsError}
             </p>
           ) : null}
           {credential.gatewayEnv && !revoked ? (
             <details className="mt-1">
-              <summary className="cursor-pointer font-mono text-[10.5px] text-faint">
+              <summary className="cursor-pointer text-xs text-faint">
                 call models on this key with an SE key
               </summary>
               {/* Unquoted on purpose (review 2026-11-10): a placeholder left in place fails in
@@ -645,7 +647,7 @@ function CredentialRow({
             </details>
           ) : null}
           {!usage && checking && !revoked ? (
-            <p className="mt-1 font-mono text-[10.5px] text-faint">Checking…</p>
+            <p className="mt-1 text-xs text-faint">Checking…</p>
           ) : null}
         </div>
 
@@ -725,7 +727,7 @@ function AdminKeyField({
 }) {
   return (
     <label className="grid gap-1">
-      <span className="font-mono text-[10.5px] text-faint">
+      <span className="text-xs text-faint">
         admin key (shows this key&apos;s spend in Check usage)
       </span>
       <select
@@ -845,7 +847,7 @@ function ProxyFields({ url, secret, onUrl, onSecret, network, onNetwork }: {
     <div className="mt-2.5 grid gap-2">
       <div className="flex items-end gap-2">
         <label className="grid flex-1 gap-1">
-          <span className="font-mono text-[10.5px] text-faint">Proxy network</span>
+          <span className="text-xs text-faint">Proxy network</span>
           <select className={FIELD} value={network} onChange={(e) => onNetwork(e.target.value)}>
             <option value="">Public HTTPS</option>
             {network && !networks.some((row) => row.tailnet_id === network) && (
@@ -860,7 +862,7 @@ function ProxyFields({ url, secret, onUrl, onSecret, network, onNetwork }: {
       </div>
       {error && <span className="text-warn">{error}</span>}
       <label className="grid gap-1">
-        <span className="font-mono text-[10.5px] text-faint">Proxy URL</span>
+        <span className="text-xs text-faint">Proxy URL</span>
         <input
           type="url"
           className={FIELD}
@@ -871,7 +873,7 @@ function ProxyFields({ url, secret, onUrl, onSecret, network, onNetwork }: {
         />
       </label>
       <label className="grid gap-1">
-        <span className="font-mono text-[10.5px] text-faint">Proxy API key</span>
+        <span className="text-xs text-faint">Proxy API key</span>
         <input
           type="password"
           autoComplete="new-password"
@@ -1042,7 +1044,7 @@ function EditCredentialForm({
       ) : null}
 
       <label className="grid gap-1">
-        <span className="font-mono text-[10.5px] text-faint">name</span>
+        <span className="text-xs text-faint">name</span>
         <input
           aria-label="credential label"
           className={FIELD}
@@ -1056,7 +1058,7 @@ function EditCredentialForm({
         <ProxyFields network={network} onNetwork={setNetwork} url={proxyUrl} secret={secret} onUrl={setProxyUrl} onSecret={setSecret} />
       ) : (
         <div className="grid gap-1">
-          <span className="font-mono text-[10.5px] text-faint">
+          <span className="text-xs text-faint">
             {descriptor.hint} (leave blank to keep the current one)
           </span>
           {descriptor.entry === "file" ? (
@@ -1305,7 +1307,7 @@ function AddCredentialForm({
     <div className="border-b border-border-soft bg-panel px-3 py-3">
       <div className="grid gap-2.5 sm:grid-cols-2">
         <label className="grid gap-1">
-          <span className="font-mono text-[10.5px] text-faint">provider</span>
+          <span className="text-xs text-faint">provider</span>
           <select
             id={`${instanceId}-provider`}
             className={FIELD}
@@ -1321,7 +1323,7 @@ function AddCredentialForm({
         </label>
 
         <label className="grid gap-1">
-          <span className="font-mono text-[10.5px] text-faint">kind</span>
+          <span className="text-xs text-faint">kind</span>
           <select
             id={`${instanceId}-kind`}
             className={FIELD}
@@ -1365,7 +1367,7 @@ function AddCredentialForm({
       ) : null}
 
       <label className="mt-2.5 grid gap-1">
-        <span className="font-mono text-[10.5px] text-faint">name (lowercase letters, numbers, underscores)</span>
+        <span className="text-xs text-faint">name (lowercase letters, numbers, underscores)</span>
         <input
           id={`${instanceId}-label`}
           className={FIELD}
@@ -1381,7 +1383,7 @@ function AddCredentialForm({
       ) : (
         <div className="mt-2.5 grid gap-1">
           <label
-            className="font-mono text-[10.5px] text-faint"
+            className="text-xs text-faint"
             htmlFor={`${instanceId}-secret`}
           >
             {descriptor.hint}
@@ -1400,7 +1402,7 @@ function AddCredentialForm({
               {sourceFile ? (
                 <Chip tone="ok">{sourceFile} loaded</Chip>
               ) : (
-                <span className="font-mono text-[10.5px] text-faint">
+                <span className="text-xs text-faint">
                   or paste below
                 </span>
               )}

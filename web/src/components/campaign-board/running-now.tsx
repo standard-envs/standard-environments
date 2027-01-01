@@ -33,7 +33,7 @@ function runningByMember(tiles: readonly CampaignTask[]): readonly RunningMember
 export function CampaignRunningNow({ tiles, viewerRef }: { tiles: readonly CampaignTask[]; viewerRef: string | null }) {
   const members = useMemo(() => runningByMember(tiles), [tiles]);
   return (
-    <section aria-label="Running now" className="rounded-lg border border-border-soft bg-panel p-4">
+    <section aria-label="Running now" className="min-w-0">
       <h2 className="section-label mb-2">Running now</h2>
       {members.length === 0 ? (
         <p className="font-mono text-[11.5px] text-faint">Nothing is running right now.</p>

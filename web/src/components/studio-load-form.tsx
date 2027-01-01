@@ -665,7 +665,7 @@ export function StudioLoadForm({
           disabled={loading || submitting}
         />
         {!extraArgsValid ? (
-          <p role="alert" className="font-mono text-[10.5px] text-danger">
+          <p role="alert" className="font-mono text-[10.5px] text-err">
             Extra args: at most {MAX_EXTRA_ARGS} entries of {MAX_EXTRA_ARG_CHARS} characters
             or fewer.
           </p>

@@ -26,8 +26,8 @@ export function RefinementSessions({ userId }: { userId: string }) {
     onSuccess: (stored) => client.setQueryData(key, stored),
   });
   return (
-    <section aria-label="Refinement sessions" className="surface-card mb-4 overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+    <section aria-label="Refinement sessions" className="mb-4">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <span className="section-label">Refinement sessions</span>
         {kept.data ? (
           <label className="ml-auto flex items-center gap-1.5 text-[12px]">
@@ -41,7 +41,7 @@ export function RefinementSessions({ userId }: { userId: string }) {
           </label>
         ) : null}
       </div>
-      <div className="space-y-3 p-4">
+      <div className="space-y-3">
         <p className="text-[12.5px] text-muted">
           While collecting is on, the agents&apos; sessions of everybody&apos;s refinements and evals are kept here for
           admins to read, and nothing here is refined.

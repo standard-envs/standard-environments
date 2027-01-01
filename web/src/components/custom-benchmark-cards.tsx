@@ -50,7 +50,7 @@ export function CustomBenchmarkCards({
   return (
     <>
       {benchmarks.length > 0 ? (
-      <TileGrid as="ul" className="p-3">
+      <TileGrid as="ul">
         {benchmarks.map((benchmark) => (
           <BenchmarkCard
             key={benchmark.benchmarkId}
@@ -70,7 +70,7 @@ export function CustomBenchmarkCards({
       {[...leftovers]
         .filter(([id]) => !listed.has(id))
         .map(([id, { name, note }]) => (
-          <p key={id} role="status" className="px-4 pb-3 font-mono text-[11px] text-muted">
+          <p key={id} role="status" className="mt-3 text-xs text-muted">
             {name}: {note}{" "}
             <Link href={`/benchmarks/custom/${id}`} className="underline">
               Open it to delete again

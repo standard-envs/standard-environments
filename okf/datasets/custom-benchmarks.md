@@ -454,6 +454,7 @@ The fork dialog uses `visibility` because admins can edit a published benchmark 
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
 one domain and one capability select. The count (`N benchmarks`, `N found` under a filter) sits on a line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291). Community and My benchmarks use the same `TileGrid` as the Library.
+In My benchmarks, Shared with me and My organization, each tile has a frame and the grid has none.
 Cards wrap to fit their container and stay within 28rem each. A card, here and under My benchmarks, shows its task count, a
 description clamped to two lines, and its primary domain and capabilities as two chips and a `+N` chip whose title names
 the rest (2026-12-02, STA-290). A chip wider than its row truncates its label and keeps the whole label in its `title`. React keys each chip by its axis and term key, since the registry may list one label on two axes. The detail header lists every domain and capability.

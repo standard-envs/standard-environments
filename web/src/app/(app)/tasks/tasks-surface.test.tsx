@@ -113,6 +113,13 @@ describe("TasksSurface sidebar and category views", () => {
   });
 
   it("switches My benchmarks sub-tabs in place while preserving docs query params", async () => {
+    /** Each benchmark keeps its own card without a second frame around the list. */
+    function expectBenchmarkTile(region: string) {
+      const list = within(screen.getByRole("region", { name: region })).getByRole("list");
+      expect(within(list).getByRole("listitem")).toHaveClass("surface-card");
+      expect(list.closest(".surface-card")).toBeNull();
+    }
+
     window.history.replaceState(null, "", "/tasks?docs=tasks&docsBlock=");
     vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockResolvedValue([
       customBenchmark({ benchmarkId: "b-1", name: "Owned suite" }),
@@ -135,10 +142,12 @@ describe("TasksSurface sidebar and category views", () => {
     const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
     expect(within(tablist).getByRole("tab", { name: /My benchmarks 1/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("link", { name: /Owned suite/ })).toBeVisible();
+    expectBenchmarkTile("My benchmarks");
 
     await user.click(within(tablist).getByRole("tab", { name: /Shared with me 1/ }));
     expect(within(tablist).getByRole("tab", { name: /Shared with me 1/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("link", { name: /Shared suite/ })).toBeVisible();
+    expectBenchmarkTile("Shared with me");
     expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
     expect(screen.queryByText("0 tasks")).toBeNull();
     expect(window.location.search).toBe("?docs=tasks&docsBlock=&tab=shared");
@@ -146,6 +155,7 @@ describe("TasksSurface sidebar and category views", () => {
     await user.click(within(tablist).getByRole("tab", { name: /My organization 1/ }));
     expect(within(tablist).getByRole("tab", { name: /My organization 1/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("link", { name: /Org suite/ })).toBeVisible();
+    expectBenchmarkTile("My organization");
     expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
     expect(screen.queryByText("0 tasks")).toBeNull();
     expect(window.location.search).toBe("?docs=tasks&docsBlock=&tab=organization");
@@ -311,10 +321,14 @@ describe("TasksSurface sidebar and category views", () => {
     expect(within(tablist).queryByRole("tab", { name: /My organization/ })).not.toBeInTheDocument();
 
     await user.click(within(tablist).getByRole("tab", { name: /Drafts 0/ }));
-    expect(await screen.findByText("No drafts yet.")).toBeVisible();
+    const emptyDrafts = await screen.findByText("No drafts yet.");
+    expect(emptyDrafts).toBeVisible();
+    expect(emptyDrafts.closest(".surface-card, .font-mono")).toBeNull();
 
     await user.click(within(tablist).getByRole("tab", { name: /Forks 0/ }));
-    expect(await screen.findByText(/No forks yet\./)).toBeVisible();
+    const emptyForks = await screen.findByText(/No forks yet\./);
+    expect(emptyForks).toBeVisible();
+    expect(emptyForks.closest(".surface-card, .font-mono")).toBeNull();
     expect(screen.getByRole("link", { name: "benchmark" })).toHaveAttribute("href", "/benchmarks");
     emptyView.unmount();
 

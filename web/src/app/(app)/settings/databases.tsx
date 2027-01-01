@@ -92,7 +92,7 @@ function DatabaseRow({
   ];
 
   return (
-    <li className="space-y-2 border-t border-border-soft px-4 py-3 text-[12px] first:border-t-0">
+    <li className="space-y-2 border-t border-border-soft py-3 text-[12px] first:border-t-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-mono text-[11px] font-medium text-text">
           {lane ? `Lane · ${lane}` : "Whole workflow"}
@@ -349,9 +349,8 @@ export function Databases() {
         {grouped.map(([wfId, group]) => {
           const hasWorkflowDefault = group.items.some((each) => each.lane === "");
           return (
-            // eslint-disable-next-line tiles/tile-card -- Each workflow groups its database rows under one heading.
-            <section key={wfId} aria-label={group.name} className="surface-card">
-              <header className="flex items-center justify-between gap-2 rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5">
+            <section key={wfId} aria-label={group.name}>
+              <header className="flex items-center justify-between gap-2 border-b border-border-soft py-2.5">
                 <Link
                   href={`/tasks/workflows/${encodeURIComponent(wfId)}`}
                   className="min-w-0 break-words font-mono text-[12px] font-medium text-text hover:text-accent hover:underline"
@@ -377,7 +376,7 @@ export function Databases() {
     );
   } else if (!databases.isError) {
     listBody = (
-      <p className="rounded-[var(--radius)] border border-border-soft bg-panel/50 p-4 text-[12.5px] text-muted">
+      <p className="text-[12.5px] text-muted">
         No database connections saved yet.
       </p>
     );

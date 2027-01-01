@@ -166,7 +166,7 @@ export function SelectionRun({
         {actions}
       </div>
       {over > 0 ? (
-        <p role="alert" className="font-mono text-[11.5px] text-danger">
+        <p role="alert" className="font-mono text-[11.5px] text-err">
           A run holds at most {MAX_SUBSET_TASKS} tasks; untick {over} to configure it.
         </p>
       ) : null}
@@ -187,7 +187,7 @@ export function SelectionRun({
           />
         </div>
       ) : error ? (
-        <p role="alert" className="font-mono text-[11.5px] text-danger">
+        <p role="alert" className="font-mono text-[11.5px] text-err">
           {error}
         </p>
       ) : null}

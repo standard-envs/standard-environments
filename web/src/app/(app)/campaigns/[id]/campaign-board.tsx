@@ -332,7 +332,7 @@ export function CampaignBoard({
           </>
         )}
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-          <section aria-label="Task grid" className="rounded-lg border border-border-soft bg-panel p-4 lg:col-span-2">
+          <section aria-label="Task grid" className="min-w-0 lg:col-span-2">
             <CampaignTaskGrid
               taskTotal={taskTotal}
               tiles={tiles}

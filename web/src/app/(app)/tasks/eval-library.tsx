@@ -320,7 +320,7 @@ function TaskGroups({ tasks }: { tasks: readonly EvalLibraryTask[] }) {
       {[...groups].map(([day, items]) => (
         <section key={day} aria-label={day} className="grid min-w-0 gap-1.5">
           <h2 className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-faint">{day}</h2>
-          <ul aria-label={`Eval library tasks ${day}`} className="surface-card divide-y divide-border-soft px-4">
+          <ul aria-label={`Eval library tasks ${day}`} className="divide-y divide-border-soft">
             {items.map((task) => (
               <TaskRow key={task.id} task={task} />
             ))}

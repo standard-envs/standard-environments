@@ -41,7 +41,7 @@ export function CampaignTeamPanel({
 }) {
   const team = useMemo(() => teamOf(tiles), [tiles]);
   return (
-    <section aria-label="Contributors" className="rounded-lg border border-border-soft bg-panel p-4">
+    <section aria-label="Contributors" className="min-w-0">
       <h2 className="section-label mb-2">Contributors</h2>
       {team.length === 0 ? (
         <p className="font-mono text-[11.5px] text-faint">Nobody holds a task right now.</p>

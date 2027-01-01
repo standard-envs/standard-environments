@@ -95,7 +95,7 @@ function ConfiguredEvalsList({ userId }: { userId: string }) {
           <Failure text="Could not refresh your evals." onRetry={retry} />
         ) : null}
         {evals.length > 0 ? (
-          <ul aria-label="Evals" className="surface-card divide-y divide-border-soft px-4">
+          <ul aria-label="Evals" className="divide-y divide-border-soft">
             {evals.map((record) => (
               <EvalRow key={record.id} record={record} />
             ))}
