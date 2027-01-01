@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { z } from "zod";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
@@ -107,6 +107,7 @@ function Workspace({ userId }: { userId: string }) {
   useMarkContent(queryView(list, { keepsData: !accessFailure(list.error) }) === "content" && (view === "catalog" || id === null || !!detail));
 
   const [creating, setCreating] = useState(false);
+  const pendingCreates = useRef(new Map<string, CreateEvalPlanInput>());
   const [saves, setSaves] = useState(() => new Map<string, SaveState>());
 
   /** Forget the previous save for this draft. */
@@ -154,6 +155,21 @@ function Workspace({ userId }: { userId: string }) {
     retry: false,
   });
   const deletion = remove.variables?.plan === id ? remove : undefined;
+
+  /** Keep an unanswered create by name even when the owner closes the form. */
+  async function requestDraft(name: string) {
+    const requests = pendingCreates.current;
+    const body = requests.get(name) ?? { name, request_id: crypto.randomUUID() };
+    try {
+      const result = await createEvalPlan(body);
+      requests.delete(name);
+      return result;
+    } catch (error) {
+      if (uncertain(error)) requests.set(name, body);
+      else requests.delete(name);
+      throw error;
+    }
+  }
 
   /** Open the newly created draft without waiting for the list notification. */
   function created(result: EvalPlanDetail, origin: string) {
@@ -209,7 +225,7 @@ function Workspace({ userId }: { userId: string }) {
           </div>
         </div>
         {list.isError && <Failure text={message(list.error)} onRetry={() => void list.refetch()} />}
-        {creating && <NewDraft onCreate={created} onClose={() => setCreating(false)} />}
+        {creating && <NewDraft request={requestDraft} onCreate={created} onClose={() => setCreating(false)} />}
       </div>
       {view === "catalog" && <ConfiguredCatalogBrowser userId={userId} />}
       {view === "plan" && id === null && !!plans?.length && <p className="text-sm text-muted">Choose a draft to inspect it.</p>}
@@ -237,21 +253,21 @@ function Workspace({ userId }: { userId: string }) {
   );
 }
 
-/** Create a blank draft, reusing its request ID if the reply went missing. */
-function NewDraft({ onCreate, onClose }: { onCreate: (value: EvalPlanDetail, origin: string) => void; onClose: () => void }) {
+/** Create a blank draft from the owner's name for it. */
+function NewDraft({ request, onCreate, onClose }: {
+  request: (name: string) => Promise<EvalPlanDetail>;
+  onCreate: (value: EvalPlanDetail, origin: string) => void;
+  onClose: () => void;
+}) {
   const [name, setName] = useState("");
-  const create = useMutation({
-    mutationFn: (input: CreateEvalPlanInput) => createEvalPlan(input), retry: false,
-  });
+  const create = useMutation({ mutationFn: request, retry: false });
 
   /** Submit the trimmed name the owner entered. */
   function submit(event: FormEvent) {
     event.preventDefault();
     if (create.isPending || !name.trim()) return;
-    const previous = create.variables;
-    const replay = previous?.name === name.trim() && create.isError && uncertain(create.error);
     const origin = window.location.search;
-    create.mutate(replay ? previous : { request_id: crypto.randomUUID(), name: name.trim() }, {
+    create.mutate(name.trim(), {
       onSuccess: (result) => onCreate(result, origin),
     });
   }

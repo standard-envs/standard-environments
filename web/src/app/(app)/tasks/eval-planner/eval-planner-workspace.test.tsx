@@ -427,3 +427,58 @@ it("ignores a stale read that arrives after a delete 404", { timeout: 2000 }, as
   expect(await screen.findByText("Retry billing")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("recovers an uncertain create after cancel and reopen without duplicating the draft", async () => {
+  const { routes, writes } = open("", {
+    "POST /eval-planner/plans": () => new Response("?", { status: 200 }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "New draft" }));
+  fireEvent.change(screen.getByLabelText("Draft name"), { target: { value: " Checkout " } });
+  press("Create draft");
+  expect(await screen.findByRole("alert")).toBeVisible();
+  press("Cancel");
+  expect(screen.queryByLabelText("Draft name")).toBeNull();
+  routes.set("POST /eval-planner/plans", () => Response.json(detail(1)));
+  press("New draft");
+  fireEvent.change(screen.getByLabelText("Draft name"), { target: { value: "Checkout" } });
+  press("Create draft");
+  expect(await screen.findByRole("heading", { name: "Checkout" })).toBeVisible();
+  expect(writes[0]?.body).toEqual({ request_id: UUID, name: "Checkout" });
+  expect(writes[1]).toEqual(writes[0]);
+
+  press("New draft");
+  expect(screen.getByLabelText("Draft name")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("Draft name"), { target: { value: "Checkout" } });
+  const second = detail(1, { id: "second", name: "Checkout" });
+  routes.set("POST /eval-planner/plans", () => Response.json(second));
+  routes.set("GET /eval-planner/plans/second", () => Response.json(second));
+  press("Create draft");
+  await waitFor(() => expect(new URLSearchParams(location.search).get("plan")).toBe("second"));
+  expect(writes[2]?.body.request_id).not.toBe(writes[1]?.body.request_id);
+});
+
+it("keeps an uncertain create separate from a different name and a refused request", async () => {
+  const { routes, writes } = open("", {
+    "POST /eval-planner/plans": () => Response.json({}, { status: 503 }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "New draft" }));
+  const name = screen.getByLabelText("Draft name");
+  fireEvent.change(name, { target: { value: "Checkout" } });
+  press("Create draft");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Refinement is unavailable.");
+  routes.set("POST /eval-planner/plans", () => Response.json({ detail: "Invalid name" }, { status: 422 }));
+  fireEvent.change(name, { target: { value: "Other" } });
+  press("Create draft");
+  expect(await screen.findByText("Invalid name")).toBeVisible();
+  expect(writes[1]?.body).toEqual({ request_id: UUID, name: "Other" });
+  expect(writes[1]?.body.request_id).not.toBe(writes[0]?.body.request_id);
+  routes.set("POST /eval-planner/plans", () => Response.json({ detail: "Refused again" }, { status: 422 }));
+  press("Create draft");
+  expect(await screen.findByText("Refused again")).toBeVisible();
+  expect(writes[2]?.body.request_id).not.toBe(writes[1]?.body.request_id);
+  routes.set("POST /eval-planner/plans", () => Response.json(detail(1)));
+  fireEvent.change(name, { target: { value: "Checkout" } });
+  press("Create draft");
+  expect(await screen.findByRole("heading", { name: "Checkout" })).toBeVisible();
+  expect(writes[3]).toEqual(writes[0]);
+});
