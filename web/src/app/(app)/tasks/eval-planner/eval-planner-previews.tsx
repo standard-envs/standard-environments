@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Markdown } from "@/components/ui/markdown";
@@ -111,7 +111,10 @@ function Failure({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   );
 }
 
-/** Read-only brief, scaffold and gym previews for one owned plan. */
+/**
+ * Read-only brief, scaffold and gym previews for one owned plan.
+ * Nothing mounts it yet: the Hub section that will is a separate ticket.
+ */
 export function EvalPlannerPreviews({ userId, planId, planVersion }: { userId: string; planId: string; planVersion?: number }) {
   const [mode, setMode] = useState<(typeof MODES)[number]>("brief");
   const [stage, setStage] = useState<typeof evalPlanBriefStageSchema._output>("scaffold_gaps");
@@ -123,21 +126,25 @@ export function EvalPlannerPreviews({ userId, planId, planVersion }: { userId: s
     planError = error instanceof Error ? error.message : "invalid plan id";
   }
   const open = planError === "";
+  // A file choice is keyed by the same key as the preview it was made in, so no other preview can show it.
+  const scope = ["eval-plan-preview", userId, planId, version];
+  const scaffoldKey = [...scope, "scaffold"];
+  const gymKey = [...scope, "gym"];
   const options = (signal: AbortSignal): EvalPlannerOptions => ({ signal });
   const briefQuery = useQuery({
-    queryKey: ["eval-plan-preview", userId, planId, version, "brief", stage],
+    queryKey: [...scope, "brief", stage],
     enabled: open && mode === "brief",
     ...ON_DEMAND,
     queryFn: ({ signal }) => previewEvalPlanBrief(planId, { stage }, options(signal)),
   });
   const scaffoldQuery = useQuery({
-    queryKey: ["eval-plan-preview", userId, planId, version, "scaffold"],
+    queryKey: scaffoldKey,
     enabled: open && mode === "scaffold",
     ...ON_DEMAND,
     queryFn: ({ signal }) => previewEvalPlanScaffold(planId, undefined, options(signal)),
   });
   const gymQuery = useQuery({
-    queryKey: ["eval-plan-preview", userId, planId, version, "gym"],
+    queryKey: gymKey,
     enabled: open && mode === "gym",
     ...ON_DEMAND,
     queryFn: ({ signal }) => previewEvalPlanGym(planId, undefined, options(signal)),
@@ -165,11 +172,12 @@ export function EvalPlannerPreviews({ userId, planId, planVersion }: { userId: s
       {active && active.data ? (
         <button type="button" onClick={() => void active.refetch()} className="text-accent">Refresh</button>
       ) : null}
+      {/* A retried first load is pending again; `isFetching` would also hide this notice while offline. */}
       {active && active.isPending && active.fetchStatus !== "idle" ? <p className="text-faint">Loading preview.</p> : null}
-      {active && active.isError ? <Failure error={active.error} onRetry={() => void active.refetch()} /> : null}
+      {active && active.isError && !active.isFetching ? <Failure error={active.error} onRetry={() => void active.refetch()} /> : null}
       {mode === "brief" && briefQuery.data ? <BriefView data={briefQuery.data} /> : null}
-      {mode === "scaffold" && scaffoldQuery.data ? <FilesView preview={scaffoldQuery.data} /> : null}
-      {mode === "gym" && gymQuery.data ? <FilesView preview={gymQuery.data} /> : null}
+      {mode === "scaffold" && scaffoldQuery.data ? <FilesView key={hashKey(scaffoldKey)} preview={scaffoldQuery.data} /> : null}
+      {mode === "gym" && gymQuery.data ? <FilesView key={hashKey(gymKey)} preview={gymQuery.data} /> : null}
     </section>
   );
 }

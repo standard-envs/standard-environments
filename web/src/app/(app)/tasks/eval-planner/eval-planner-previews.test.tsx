@@ -77,6 +77,33 @@ describe("EvalPlannerPreviews", () => {
     expect(screen.queryByText("bee")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["plan", { planId: "plan-2" }],
+    ["plan version", { planVersion: 4 }],
+    ["viewer", { userId: "u2" }],
+  ])("does not carry a chosen file back to a cached preview of another %s", async (_scope, change) => {
+    const first = { userId: "u1", planId: "plan-1", planVersion: 3 };
+    const { rerender } = render(<EvalPlannerPreviews {...first} />, { wrapper: StableFrame });
+    await userEvent.click(screen.getByRole("button", { name: "Scaffold preview" }));
+    expect(await screen.findByText("ay")).toBeInTheDocument();
+    rerender(<EvalPlannerPreviews {...first} {...change} />);
+    await userEvent.click(await screen.findByRole("button", { name: "b.txt 3 B" }));
+    expect(screen.getByText("bee")).toBeInTheDocument();
+    rerender(<EvalPlannerPreviews {...first} />);
+    expect(screen.getByText("ay")).toBeInTheDocument();
+    expect(scaffold).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a file chosen in the scaffold out of the cached gym preview", async () => {
+    render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
+    await userEvent.click(screen.getByRole("button", { name: "Gym preview" }));
+    expect(await screen.findByText("ay")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Scaffold preview" }));
+    await userEvent.click(await screen.findByRole("button", { name: "b.txt 3 B" }));
+    await userEvent.click(screen.getByRole("button", { name: "Gym preview" }));
+    expect(screen.getByText("ay")).toBeInTheDocument();
+  });
+
   it("reads the gym preview through its own query", async () => {
     render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
     await userEvent.click(screen.getByRole("button", { name: "Gym preview" }));
@@ -92,9 +119,26 @@ describe("EvalPlannerPreviews", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeInTheDocument();
     expect(screen.getByText("body")).toBeInTheDocument();
-    brief.mockResolvedValueOnce({ ...BRIEF, brief: { ...BRIEF.brief, markdown: "# Next" } });
+    const retry = Promise.withResolvers<typeof BRIEF>();
+    brief.mockReturnValueOnce(retry.promise);
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.queryByText("Refinement is unavailable. Try again later.")).not.toBeInTheDocument();
+    expect(screen.getByText("body")).toBeInTheDocument();
+    retry.resolve({ ...BRIEF, brief: { ...BRIEF.brief, markdown: "# Next" } });
     expect(await screen.findByRole("heading", { name: "Next" })).toBeInTheDocument();
+  });
+
+  it("shows the loading notice in place of the error while a failed first load is retried", async () => {
+    brief.mockRejectedValueOnce(new DatasetRequestError("down", 503));
+    render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
+    expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeInTheDocument();
+    const retry = Promise.withResolvers<typeof BRIEF>();
+    brief.mockReturnValueOnce(retry.promise);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByText("Loading preview.")).toBeInTheDocument();
+    expect(screen.queryByText("Refinement is unavailable. Try again later.")).not.toBeInTheDocument();
+    retry.resolve(BRIEF);
+    expect(await screen.findByText("body")).toBeInTheDocument();
   });
 
   it("rereads the preview when the plan version changes and keeps it across a mode switch", async () => {
