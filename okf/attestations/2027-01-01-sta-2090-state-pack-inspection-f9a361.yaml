@@ -33,3 +33,24 @@
   status: pass
   method: "Re-read the saved-artifacts paragraphs after resolving the rebase onto 36aa3a361; both keep the manifest-reload wording and the state-pack overview wording"
   details: "Rebase conflict kept both wordings"
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:27:48.479153Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts sections after rebasing onto main dd3362a0f; kept STA-2084 save/delete wording and the state-pack overview wording together"
+  details: "Rebase onto main after STA-2073 merged"
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:27:48.479153Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts sections after rebasing onto main dd3362a0f; kept STA-2084 save/delete wording and the state-pack overview wording together"
+  details: "Rebase onto main after STA-2073 merged"
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:27:48.479153Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts sections after rebasing onto main dd3362a0f; kept STA-2084 save/delete wording and the state-pack overview wording together"
+  details: "Rebase onto main after STA-2073 merged"
