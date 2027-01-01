@@ -307,6 +307,8 @@ it("shows separate files and scenario_files tables, previews text/binary/truncat
   expect(await within(preview).findByText(/withheld/i)).toBeVisible();
 });
 
+const NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again.";
+
 it("offers one-click Reload manifest on 409 file preview conflict and updates revision", async () => {
   let manifestCalls = 0;
   mockBackend((pathname, params) => {
@@ -319,7 +321,7 @@ it("offers one-click Reload manifest on 409 file preview conflict and updates re
     }
     if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack/file") {
       if (params.get("revision") === REV_ONE) {
-        return { status: 409, body: { detail: "revision_changed" } };
+        return { status: 409, body: { detail: NOT_ACCEPTED } };
       }
       return {
         body: { section: "state-packs", id: "demo-pack", revision: REV_TWO, path: "initial_state/board.json", size: 12, binary: false, truncated: false, withheld: false, text: "updated text" },
@@ -333,11 +335,55 @@ it("offers one-click Reload manifest on 409 file preview conflict and updates re
 
   const filesSection = await screen.findByRole("region", { name: "Files" });
   await user.click(within(filesSection).getByRole("button", { name: /initial_state\/board\.json/ }));
-  expect(await screen.findByText("Revision changed. Reload the manifest to view the latest files.")).toBeVisible();
+  expect(
+    await screen.findByText("This artifact changed or is unavailable. Reload the manifest to view the latest version."),
+  ).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "Reload manifest" }));
   expect(await screen.findByText(`se eval pull state-packs demo-pack --revision ${REV_TWO}`)).toBeVisible();
   expect(await screen.findByText("updated text")).toBeVisible();
+});
+
+it("keeps loaded manifest and file preview visible when a live refetch fails", async () => {
+  let manifestAnswer: Answer = { body: rawPackManifest() };
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      return { body: rawListPage([rawSummary()]) };
+    }
+    if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack") {
+      return manifestAnswer;
+    }
+    if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack/file") {
+      return {
+        body: {
+          section: "state-packs",
+          id: "demo-pack",
+          revision: REV_ONE,
+          path: "initial_state/board.json",
+          size: 12,
+          binary: false,
+          truncated: false,
+          withheld: false,
+          text: "kept preview",
+        },
+      };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  const user = userEvent.setup();
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifact=state-packs/demo-pack");
+
+  const filesSection = await screen.findByRole("region", { name: "Files" });
+  await user.click(within(filesSection).getByRole("button", { name: /initial_state\/board\.json/ }));
+  expect(await screen.findByText("kept preview")).toBeVisible();
+
+  manifestAnswer = { status: 503, body: { detail: UNAVAILABLE } };
+  act(() => emitChange([NOTICE]));
+
+  expect(await screen.findByText("Could not refresh this artifact.")).toBeVisible();
+  expect(screen.getByText("kept preview")).toBeVisible();
+  expect(screen.getByRole("region", { name: "Scenario files" })).toBeVisible();
 });
 
 it("recovers from 503 and 404 errors and refreshes live on refinement_evals events", async () => {

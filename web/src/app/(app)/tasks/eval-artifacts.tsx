@@ -37,15 +37,14 @@ export interface SelectedArtifact {
   readonly id: string;
 }
 
-/** Human-readable conflict copy for a 409 response from the artifact API. */
+const NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again.";
+
+/** Human-readable conflict copy for a 409 response from the artifact API proxy. */
 function conflictMessage(error: DatasetRequestError): string {
-  if (error.message.includes("revision_changed")) {
-    return "Revision changed. Reload the manifest to view the latest files.";
+  if (!error.message || error.message === NOT_ACCEPTED) {
+    return "This artifact changed or is unavailable. Reload the manifest to view the latest version.";
   }
-  if (error.message.includes("artifact_unavailable")) {
-    return "This artifact is currently unavailable. Reload the manifest to check its status.";
-  }
-  return error.message || "Artifact changed. Reload the manifest to continue.";
+  return error.message;
 }
 
 /** Keep only non-empty filters accepted by the artifact list endpoint. */
@@ -303,7 +302,7 @@ function ArtifactDetail({
       </section>
     );
   }
-  if (manifest.isError || !manifest.data) {
+  if (!manifest.data && manifest.isError) {
     const error = manifest.error;
     const status = error instanceof DatasetRequestError ? error.status : undefined;
     let message = "Could not load this artifact.";
@@ -324,12 +323,14 @@ function ArtifactDetail({
       </section>
     );
   }
+  if (!manifest.data) return null;
 
   return (
     <ManifestBody
       userId={userId}
       manifest={manifest.data}
       isRefetching={manifest.isFetching}
+      refreshFailed={manifest.isError}
       onReload={reload}
       onClose={onClose}
     />
@@ -341,12 +342,14 @@ function ManifestBody({
   userId,
   manifest,
   isRefetching,
+  refreshFailed,
   onReload,
   onClose,
 }: {
   userId: string;
   manifest: EvalArtifactManifest;
   isRefetching: boolean;
+  refreshFailed: boolean;
   onReload: () => void;
   onClose: () => void;
 }) {
@@ -387,6 +390,9 @@ function ManifestBody({
           Close
         </button>
       </div>
+      {refreshFailed ? (
+        <Failure text="Could not refresh this artifact." onRetry={onReload} />
+      ) : null}
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12px] sm:grid-cols-3 lg:grid-cols-5">
         <MetaField label="Section" value={manifest.section} mono />
