@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2111-sandboxes-launch-guide"
+  at: "2027-01-01T11:22:30.504630Z"
+  kind: reread
+  status: pass
+  method: "Compared the launch form coverage and target count at lines 121 and 1013\u20131025 with sandboxes.json lines 31\u201356 and its 47 bindings in docs-targets.ts lines 42\u201388. Other guide sections were not reverified."
+  details: "The guide now follows Source, Prompt, Compute and Access. The description of the launch form and the target count remain accurate."
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "codex/sta-2111-sandboxes-launch-guide"
+  at: "2027-01-01T11:22:34.312515Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for sandboxes and launch and read the local Docker grant decision. Its sources include sandboxes.json. The CLI implementation and grant tests were not reread."
+  details: "The launch form copy leaves local Docker GitHub grants unchanged."
