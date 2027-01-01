@@ -165,6 +165,7 @@ export function EvalPlannerPreviews({ userId, planId, planVersion }: { userId: s
       {active && active.data ? (
         <button type="button" onClick={() => void active.refetch()} className="text-accent">Refresh</button>
       ) : null}
+      {active && active.isPending ? <p className="text-faint">Loading preview.</p> : null}
       {active && active.isError ? <Failure error={active.error} onRetry={() => void active.refetch()} /> : null}
       {mode === "brief" && briefQuery.data ? <BriefView data={briefQuery.data} /> : null}
       {mode === "scaffold" && scaffoldQuery.data ? <FilesView preview={scaffoldQuery.data} /> : null}

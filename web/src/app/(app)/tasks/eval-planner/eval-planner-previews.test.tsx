@@ -48,6 +48,7 @@ beforeEach(() => {
 describe("EvalPlannerPreviews", () => {
   it("switches the brief stage and forwards the abort signal", async () => {
     render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
+    expect(screen.getByText("Loading preview.")).toBeInTheDocument();
     expect(await screen.findByText("body")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "seed capture" }));
     expect(brief).toHaveBeenLastCalledWith("plan-1", { stage: "seed_capture" }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
