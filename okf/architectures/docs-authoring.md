@@ -315,10 +315,12 @@ per-role sign-ins and keys, machine cost and how to recover a lost response (`ta
 Its Eval library section (`tasks-eval-library`, STA-1872) describes the owner task list grouped
 by local date, search and project/status/publication/file filters, task links to eval anchors,
 Show more, empty/error/retry states and live refresh.
-The saved artifact paragraph (`tasks-eval-library-artifacts-p`, STA-2067, STA-2073) covers the
+The saved artifact paragraph (`tasks-eval-library-artifacts-p`, STA-2067, STA-2073, STA-2090) covers the
 Eval library **Saved artifacts** view (`view=artifacts`), section pills with available
 unfiltered counts, search, Show more,
-manifest detail with separate pack tables, preview states, **Reload manifest** on an
+manifest detail with separate pack tables, the state-pack inspection overview (privacy
+badges, **Browse & pull only**, opening fields, content counts and path indicators),
+preview states, **Reload manifest** on an
 initial 409 or 404, preview retry after a successful manifest reload, **Retry** for a
 failed preview refresh, retry of the requested next page, and pinned `se eval pull` copy
 from a matching manifest with a valid revision,

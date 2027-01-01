@@ -113,8 +113,8 @@ export function EvalArtifactPackOverview({ manifest }: { manifest: EvalArtifactM
       {method ? <p className="min-w-0 break-all font-mono text-[11px] text-muted">Sanitized by {method}</p> : null}
       {reasons.length > 0 ? (
         <ul className="grid min-w-0 gap-1">
-          {reasons.map((reason) => (
-            <li key={reason} className="min-w-0 break-words font-mono text-[11px] text-warn">
+          {reasons.map((reason, index) => (
+            <li key={`${index}-${reason}`} className="min-w-0 break-words font-mono text-[11px] text-warn">
               {reason}
             </li>
           ))}

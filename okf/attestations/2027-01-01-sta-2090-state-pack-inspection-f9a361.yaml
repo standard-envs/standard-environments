@@ -12,3 +12,10 @@
   status: pass
   method: "Read both notes against refinement-client.ts statePackOverviewOf and eval-artifact-pack-overview.tsx; did not re-read the rest of trace-data.md beyond the saved-artifacts section"
   details: "State pack overview fields and Browse & pull only label"
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T04:36:56.694210Z"
+  kind: reread
+  status: pass
+  method: "Read the saved-artifact paragraph at lines 316-322 against tasks.json tasks-eval-library-artifacts-p; did not re-read the rest of docs-authoring.md"
+  details: "Paragraph now names the state-pack inspection overview"
