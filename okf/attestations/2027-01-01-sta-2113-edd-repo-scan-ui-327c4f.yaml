@@ -33,3 +33,17 @@
   status: pass
   method: "Read the amended conflict wording against the EDD repository mutation, its pending state, workspace write controls and Tasks guide. Other sections were outside this reread."
   details: "The 404 and 409 recovery reads finish before the affected board releases its repository write lock. The guide asks readers to wait for a refresh before retrying a conflict."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T17:44:08.934062Z"
+  kind: reread
+  status: pass
+  method: "Read the generation consent and draft wording against the repository panel, connected-source lookup, workspace guard, iteration comparison, and Tasks guide. Other sections were outside this reread."
+  details: "Generation confirms each connected GitHub selection and requires another review if selections change. Restoring the displayed iteration values clears that draft guard."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T17:44:08.934062Z"
+  kind: reread
+  status: pass
+  method: "Read the generation consent and draft wording against the repository panel, connected-source lookup, workspace guard, iteration comparison, and Tasks guide. Other sections were outside this reread."
+  details: "Generation confirms each connected GitHub selection and requires another review if selections change. Restoring the displayed iteration values clears that draft guard."

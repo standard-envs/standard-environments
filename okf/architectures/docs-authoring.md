@@ -72,8 +72,9 @@ The Hub guide describes the owner-only EDD whiteboard API: its reads, previews, 
 changes and refusals (STA-2071). It also covers scanning a connected GitHub
 repository, generating a board and detaching a repository (STA-2089).
 The EDD section explains how to do those three operations in the browser, when
-an attachment blocks generation, how to save or discard drafts before changing
-repositories, and when to retry after a conflict (STA-2113).
+an attachment blocks generation, which GitHub selections to confirm, how to
+clear drafts before changing repositories, and when to retry after a conflict
+(STA-2113).
 The Hub guide describes the owner-only Eval Planner catalog and draft API, its
 search filters, draft actions, version conflicts and live notice (STA-2072).
 It also describes workflow trace search, scope, checks, conversion and the

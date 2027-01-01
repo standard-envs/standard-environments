@@ -74,6 +74,7 @@ export function useEddRepoWrites(userId: string, boardId: string | null) {
         const status = error instanceof DatasetRequestError ? error.status : undefined;
         if (status === 404 || status === 409) {
           await client.cancelQueries(detail);
+          // The workspace renders recovery errors from the detail query.
           await Promise.allSettled([
             client.fetchQuery({
               ...detail, staleTime: 0, retry: false,
@@ -99,6 +100,14 @@ export function useEddRepoWrites(userId: string, boardId: string | null) {
   };
 }
 
+/** A repository to scan, named by the owner's connection. */
+type GenerationRepo = { id: string; name: string; selection: ScanEddRepoInput };
+
+/** The action and values shown to the user before a write. */
+type RepoConfirmation =
+  | { action: "generate"; repos: GenerationRepo[] }
+  | { action: "remove"; id: string; label: string };
+
 /** Attached repo metadata and the selected board's GitHub controls. */
 export function EddReposPanel({ board, canWrite, guard, writes }: {
   board: EddBoard; canWrite: boolean; guard?: string; writes: ReturnType<typeof useEddRepoWrites>;
@@ -106,14 +115,22 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
   const sources = useRepoSources(canWrite);
   const [sourceId, setSourceId] = useState("");
   const [branch, setBranch] = useState("");
-  const [confirming, setConfirming] = useState<"generate" | { id: string; label: string }>();
+  const [confirming, setConfirming] = useState<RepoConfirmation>();
   const repos = attachedRepos(board);
-  const selections = repos.flatMap(({ selection }) => selection ? [selection] : []);
-  const incompleteShelf = Array.isArray(board.repos) && selections.length !== board.repos.length;
+  const connected = new Map(sources.data?.map((source) => [source.source_id, source.full_name]));
+  const generationRepos = repos.flatMap(({ id, selection }) => {
+    if (!selection) return [];
+    const name = connected.get(selection.repo_source_id);
+    return name ? [{ id, name, selection }] : [];
+  });
+  const incompleteShelf = Array.isArray(board.repos)
+    && (repos.length !== board.repos.length || repos.some(({ selection }) => !selection));
+  const missingConnection = !incompleteShelf && generationRepos.length !== repos.length;
   const disabled = writes.busy || Boolean(guard);
-  const sourceAvailable = sources.data?.some((source) => source.source_id === sourceId);
-  const generateDisabled = disabled || !repos.length || incompleteShelf;
-  const generating = confirming === "generate";
+  const sourceAvailable = connected.has(sourceId);
+  const generateDisabled = disabled || !repos.length || incompleteShelf || missingConnection;
+  const generating = confirming?.action === "generate";
+  const generationChanged = generating && JSON.stringify(confirming.repos) !== JSON.stringify(generationRepos);
   const dialogTitle = generating ? "Generate board from repos" : "Remove repository";
 
   /** Scan the selected owner connection at the named branch or GitHub's default. */
@@ -130,9 +147,10 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
   /** Apply the confirmed whole-shelf generation or single-row removal. */
   function confirm() {
     if (!canWrite || disabled || !confirming) return;
-    if (confirming === "generate") {
-      if (generateDisabled) return;
-      writes.submit(() => generateEddBoard(board.id, { repos: selections }), "Could not generate the board.");
+    if (confirming.action === "generate") {
+      if (generateDisabled || generationChanged) return;
+      const repos = confirming.repos.map(({ selection }) => selection);
+      writes.submit(() => generateEddBoard(board.id, { repos }), "Could not generate the board.");
     } else {
       writes.submit(() => removeEddRepo(board.id, confirming.id), "Could not remove the repository.");
     }
@@ -153,7 +171,7 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
                 <span className="tabular-nums text-muted">{repo.count} discovered {repo.count === 1 ? "item" : "items"}</span>
               </div>
               {canWrite && (
-                <Button type="button" variant="danger-soft" disabled={disabled} aria-label={`Remove repo ${repo.label}`} onClick={() => setConfirming(repo)}>Remove repo</Button>
+                <Button type="button" variant="danger-soft" disabled={disabled} aria-label={`Remove repo ${repo.label}`} onClick={() => setConfirming({ action: "remove", id: repo.id, label: repo.label })}>Remove repo</Button>
               )}
             </li>
           ))}
@@ -174,7 +192,7 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
               <input className="input min-w-0 text-[12px]" value={branch} placeholder="Default branch" disabled={disabled} onChange={(e) => setBranch(e.target.value)} />
             </label>
             <Button type="submit" variant="secondary" disabled={disabled || !sourceAvailable}>Scan GitHub repo</Button>
-            <Button type="button" variant="secondary" disabled={generateDisabled} onClick={() => setConfirming("generate")}>Generate board from repos</Button>
+            <Button type="button" variant="secondary" disabled={generateDisabled} onClick={() => setConfirming({ action: "generate", repos: generationRepos })}>Generate board from repos</Button>
           </form>
           {sources.isPending ? <p role="status" className="text-[12px] text-muted">Loading GitHub repositories…</p> : null}
           {sources.isError ? <Failure text={eddErrorMessage(sources.error, "Could not load GitHub repositories.")} onRetry={() => void sources.refetch()} /> : null}
@@ -182,19 +200,32 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
             <p className="text-[12px] text-muted">Connect a GitHub repository in <Link className="text-accent underline" href={settingsSectionHref("repositories")}>Settings → Repositories</Link> to scan it.</p>
           ) : null}
           {incompleteShelf && <p className="text-[12px] text-warn">Generation requires a GitHub scan selection for each attached repository.</p>}
+          {missingConnection && sources.data && <p className="text-[12px] text-warn">Reconnect or remove attachments without a GitHub connection before generating.</p>}
           {guard && <p className="text-[12px] text-warn">{guard}</p>}
           {writes.busy && <p role="status" className="text-[12px] text-muted">Updating repositories…</p>}
           {writes.error && <Failure text={writes.error} />}
           {confirming && (
             <div role="dialog" aria-modal="true" aria-label={dialogTitle} className={EDD_DIALOG}>
-              <div className="surface-card grid w-full max-w-md min-w-0 gap-3 p-5">
+              <div className="surface-card grid max-h-[90vh] w-full max-w-md min-w-0 gap-3 overflow-y-auto p-5">
                 <h3 className="text-[15px] font-semibold text-text">{dialogTitle}</h3>
                 <p className="break-words text-[12.5px] text-muted">
-                  {confirming === "generate" ? "Scan the attached repositories again and update the board’s nodes and paths?" : `Remove ${confirming.label} from this board?`}
+                  {generating ? "Scan these GitHub selections again and update the board's nodes and paths?" : `Remove ${confirming.label} from this board?`}
                 </p>
+                {generating && (
+                  <ul aria-label="GitHub selections to scan" className="divide-y divide-border-soft text-[12.5px]">
+                    {confirming.repos.map(({ id, name, selection }) => (
+                      <li key={id} className="grid min-w-0 gap-1 break-all py-2">
+                        <strong className="text-text">{name}</strong>
+                        <span className="font-mono text-muted">{selection.ref ?? "Default branch"}</span>
+                        <span className="font-mono text-muted">{selection.folder ?? "Repository root"}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {generationChanged && <p role="status" className="text-[12px] text-warn">The GitHub selections changed. Cancel and review them again.</p>}
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="ghost" onClick={() => setConfirming(undefined)}>Cancel</Button>
-                  <Button type="button" variant={generating ? "primary" : "danger"} disabled={generating ? generateDisabled : disabled} onClick={confirm}>
+                  <Button type="button" variant={generating ? "primary" : "danger"} disabled={generating ? generateDisabled || generationChanged : disabled} onClick={confirm}>
                     {generating ? "Confirm generation" : "Confirm removal"}
                   </Button>
                 </div>

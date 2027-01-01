@@ -11,7 +11,7 @@ import type { EddBoard, EddBriefStage } from "@/data/edd-client";
 import type { EddLogDraft, EddSaveStatus } from "./edd-drafts";
 import {
   boardIterations, boardPaths, BRIEF_STAGES, EDD_LABEL,
-  humanToken, ITERATION_PHASES, PATH_RESULT_VALUES, toneForStatus,
+  DEFAULT_PATH_RESULT, humanToken, ITERATION_PHASES, PATH_RESULT_VALUES, toneForStatus,
 } from "./edd-types";
 
 /** Stage briefs, iteration logging form, and reverse-chronological journal for an EDD board. */
@@ -73,7 +73,7 @@ export function EddAgentLoopView({
                 {paths.map((path) => (
                   <label key={path.id} className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted">
                     <span className="min-w-0 break-words">{path.name || path.id}</span>
-                    <select aria-label={`Outcome for ${path.name || path.id}`} className="input text-[12px]" value={draft.path_results[path.id] ?? "untested"} disabled={!canWrite || busy} onChange={(e) => onEdit({ path_results: { ...draft.path_results, [path.id]: e.target.value } })}>
+                    <select aria-label={`Outcome for ${path.name || path.id}`} className="input text-[12px]" value={draft.path_results[path.id] ?? DEFAULT_PATH_RESULT} disabled={!canWrite || busy} onChange={(e) => onEdit({ path_results: { ...draft.path_results, [path.id]: e.target.value } })}>
                       {PATH_RESULT_VALUES.map((val) => <option key={val} value={val}>{val}</option>)}
                     </select>
                   </label>

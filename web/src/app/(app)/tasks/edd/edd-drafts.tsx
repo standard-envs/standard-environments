@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 import { Failure } from "@/components/workflow-refinement";
 import type { EddBoard, EddBoardUpdateInput } from "@/data/edd-client";
 
-import { asRecord, eddErrorMessage } from "./edd-types";
+import { asRecord, DEFAULT_PATH_RESULT, eddErrorMessage } from "./edd-types";
 
 /** Edits by record id, holding only changed fields. `null` deletes; a patch with its own `id` adds a record. */
 export type EddEdits = Record<string, Record<string, unknown> | null>;
@@ -37,9 +37,15 @@ const EMPTY_DRAFT: EddDraft = {
   status: { nodes: {}, paths: {}, log: {} },
 };
 
-/** Whether the iteration form changed since its last successful submission or discard. */
+/** Compare the iteration form's displayed values to its last saved or initial values. */
 export function logDraftIsDirty(draft: EddDraft): boolean {
-  return draft.log !== (draft.savedLog ?? EMPTY_DRAFT.log);
+  const saved = draft.savedLog ?? EMPTY_DRAFT.log;
+  if (draft.log === saved) return false;
+  const { path_results: outcomes, ...values } = draft.log;
+  const { path_results: savedOutcomes, ...savedValues } = saved;
+  const paths = new Set([...Object.keys(outcomes), ...Object.keys(savedOutcomes)]);
+  return Object.entries(values).some(([field, value]) => value !== savedValues[field as keyof typeof savedValues])
+    || Array.from(paths).some((id) => (outcomes[id] ?? DEFAULT_PATH_RESULT) !== (savedOutcomes[id] ?? DEFAULT_PATH_RESULT));
 }
 
 /** Lay *edits* over the raw records, leaving every record without an edit exactly as it arrived. */

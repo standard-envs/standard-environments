@@ -14,6 +14,7 @@ sources:
   - "web/src/app/(app)/tasks/edd/edd-agent-loop-view.tsx"
   - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
   - "web/src/app/(app)/tasks/edd/edd-repos-panel.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-types.ts"
   - "web/src/app/(app)/tasks/edd/edd-workspace.tsx"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
@@ -81,13 +82,16 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    In Hub, the Repositories panel lists saved attachments for readers and writers.
    Writers scan their GitHub connections through the shared repository source query.
    Generation reuses the source ID, branch and folder in each attachment's stored logical path.
-   An attachment without a replayable scan selection blocks whole-board generation and can still be removed.
-   Generation and removal ask for confirmation. Local path, seed and iteration edits and
+   Generation requires a replayable scan selection and a connected GitHub source for every
+   attachment. The confirmation shows each connected repository's name, branch and folder.
+   If those selections change, the writer must review them again before confirming.
+   Writers confirm removal separately. Local path, seed and iteration edits and
    in-progress board changes block repository writes. A repository write suspends the selected
    board's edit controls until it answers. Success publishes the returned board and refreshes
    the detail and list. On a 404 or 409 the write keeps the board locked until both
    reads settle, even if the viewer switches boards. Refusals appear in the panel
    while the board remains open.
+   Restoring the iteration form's saved values clears its draft guard.
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
    refinement write. They return 429 if the owner or process is busy and 503

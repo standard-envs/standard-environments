@@ -230,6 +230,49 @@ describe("EddWorkspace", () => {
     ] }));
   });
 
+  it("confirms the connected repository and exact branch and folder before generation", async () => {
+    const stored = { ...ATTACHED_REPO, name: "example/old-name", path: ATTACHED_REPO.path + "/old%20scope" };
+    const root = { ...ATTACHED_REPO, id: "payments-root", path: REPO_SOURCE_ID + "/default" };
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [stored, root] }));
+    const generate = vi.spyOn(eddClient, "generateEddBoard").mockResolvedValue(sampleBoard());
+    const { client } = renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
+
+    const confirm = within(screen.getByRole("dialog", { name: "Generate board from repos" }));
+    expect(confirm.getAllByText("example/payments")).toHaveLength(2);
+    expect(confirm.getByText("topic/ui")).toBeVisible();
+    expect(confirm.getByText("old scope")).toBeVisible();
+    expect(confirm.getByText("Default branch")).toBeVisible();
+    expect(confirm.getByText("Repository root")).toBeVisible();
+    act(() => client.setQueryData(eddKeys.board(USER_ID, "payments-eval"), sampleBoard({
+      repos: [{ ...stored, path: ATTACHED_REPO.path + "/new%20scope" }, root],
+    })));
+    expect(await confirm.findByText("The GitHub selections changed. Cancel and review them again.")).toBeVisible();
+    expect(confirm.getByRole("button", { name: "Confirm generation" })).toBeDisabled();
+    expect(generate).not.toHaveBeenCalled();
+
+    fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
+    const revised = within(screen.getByRole("dialog", { name: "Generate board from repos" }));
+    expect(revised.getByText("new scope")).toBeVisible();
+    fireEvent.click(revised.getByRole("button", { name: "Confirm generation" }));
+    await waitFor(() => expect(generate).toHaveBeenCalledExactlyOnceWith("payments-eval", { repos: [
+      { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui", folder: "new scope" },
+      { repo_source_id: REPO_SOURCE_ID },
+    ] }));
+  });
+
+  it("leaves a disconnected attachment removable while generation is unavailable", async () => {
+    useRepoSources.mockReturnValue({ data: [] });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+
+    expect(panel.getByRole("button", { name: "Generate board from repos" })).toBeDisabled();
+    expect(panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" })).toBeEnabled();
+  });
+
   it.each([
     [404, "Repository source not found", /Repository source not found/],
     [409, "Refinement did not accept the request.", /Review the board and repository selection/],
@@ -351,6 +394,27 @@ describe("EddWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Discard iteration draft" }));
     expect(model).toHaveValue("Reusable harness");
     expect(generate).toBeEnabled();
+  });
+
+  it.each(["Model / Harness", "Outcome for Primary checkout"])("allows generation after restoring %s to its saved value", async (field) => {
+    const board = sampleBoard({ repos: [ATTACHED_REPO] });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(board);
+    vi.spyOn(eddClient, "logEddIteration").mockResolvedValue(board);
+    renderWorkspace({ view: "agent" });
+    const model = await screen.findByLabelText("Model / Harness");
+    const generate = screen.getByRole("button", { name: "Generate board from repos" });
+    fireEvent.change(model, { target: { value: "Submitted harness" } });
+    fireEvent.change(screen.getByLabelText("Summary"), { target: { value: "First iteration" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log iteration" }));
+    await waitFor(() => expect(generate).toBeEnabled());
+
+    const input = screen.getByLabelText(field) as HTMLInputElement | HTMLSelectElement;
+    const saved = input.value;
+    fireEvent.change(input, { target: { value: field === "Model / Harness" ? "Temporary harness" : "pass" } });
+    expect(generate).toBeDisabled();
+    fireEvent.change(input, { target: { value: saved } });
+    expect(generate).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Discard iteration draft" })).not.toBeInTheDocument();
   });
 
   it("keeps the request and write lock on the submitted board when switching boards", { timeout: 1000 }, async () => {

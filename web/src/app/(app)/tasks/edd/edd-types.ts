@@ -112,7 +112,8 @@ export const ITERATION_PHASES = [
   { id: "distill", label: "Distill (open-source model)" },
 ] as const;
 
-export const PATH_RESULT_VALUES = ["untested", "pass", "partial", "fail"] as const;
+export const DEFAULT_PATH_RESULT = "untested";
+export const PATH_RESULT_VALUES = [DEFAULT_PATH_RESULT, "pass", "partial", "fail"] as const;
 
 export const STARTER_PATHS = [
   { label: "Core Workflow", name: "Core workflow path", category: "core_workflow", trigger: "Primary user prompt or API request enters the system", expected_behavior: "Target agent inspects repo state/tools, completes the task end-to-end, and passes verifier checks", failure_probes: "Ambiguous input; missing optional fields; partial tool failure" },

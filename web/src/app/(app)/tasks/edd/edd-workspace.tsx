@@ -161,9 +161,12 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const boardBusy = Object.values(draft.status).some((status) => status.busy)
     || (board && library.saveOf(board).busy) || (deleting?.id === activeBoardId && deleting.busy);
   const boardCanWrite = canWrite && !repoWrites.busy;
-  const repoGuard = boardBusy ? "Wait for the current board change to finish."
-    : pathsDirty || nodesDirty || logDirty ? "Save or discard unsaved board edits before changing repositories."
-    : undefined;
+  let repoGuard: string | undefined;
+  if (boardBusy) {
+    repoGuard = "Wait for the current board change to finish.";
+  } else if (pathsDirty || nodesDirty || logDirty) {
+    repoGuard = "Save or discard unsaved board edits before changing repositories.";
+  }
 
   return (
     <div className="grid min-w-0 gap-3">
