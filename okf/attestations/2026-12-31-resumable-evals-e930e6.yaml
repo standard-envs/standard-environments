@@ -76,3 +76,16 @@
   kind: reread
   status: pass
   method: "Re-read both notes against the branch head: EventServer and its shutdown in model_proxy.py, the reap thread with exited.wait(10) in mcp_proxy.py, the wake event with on_diverge, on_live and one deadline in orchestrator.py, the one container-start check in environments.py, the waiter's pidfd and inotify modes with the Linux and Python 3.9 refusal, RESUMABLE_EVALS_TIMEOUT and RESUMABLE_EVALS_WAITER, --idle-wait with not_idle in settle_timeouts, and pytest --collect-only (88 tests, 15 in test_docker.py). Fixed the note saying the Docker tests use the pids mode; they use the file mode. The image builds, DESIGN.md's record and rebuild semantics, and rebuild behaviour beyond the tests were not checked."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:27:33.273035Z"
+  kind: reread
+  status: pass
+  method: "Re-read the signer rollback paragraphs against restore_signer in infra/runner-builder/provision.sh: the replay still reads signer-rollback line by line (link, unit file, activity, InvocationID, then symlinks), now with a while-read loop instead of mapfile so bash 3.2 runs it; ran services/orchestrator/tests/test_runner_signer_provision.py (17 passed, 46 Linux-only skips). The rest of the note and the live VM were not checked."
+  details: "provision.sh reads the rollback record without mapfile; no behaviour the note states changed."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:27:35.695754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: provision.sh's restore_signer reads its rollback record with a while-read loop instead of mapfile, same fields in the same order. Searched the note for mapfile, rollback and restore_signer: none appear; it names provision.sh only as a source. Did not re-read the note."
