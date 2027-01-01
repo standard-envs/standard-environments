@@ -1,0 +1,46 @@
+---
+type: adr
+title: "ADR-0132: Read saved Eval library artifacts through the owner's account"
+description: "The app signs owner reads and streams the selected revision through the refinement service."
+tags: [adr, evals, authorization, storage]
+timestamp: "2027-01-01"
+status: stable
+sources:
+  - "services/api/src/ge_api/routers/refinement.py"
+  - "services/api/src/ge_api/services/refinement_service.py"
+  - "services/api/tests/test_refinement_eval_artifacts.py"
+related:
+  - "okf/adrs/adr-0086-refinement-service.md"
+  - "okf/adrs/adr-0121-committed-eval-reads.md"
+  - "okf/architectures/trace-data.md"
+  - "okf/architectures/run-submission.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-2048"
+  - "https://linear.app/standard-environments/issue/STA-2067"
+---
+
+# ADR-0132: Read saved Eval library artifacts through the owner's account
+
+## Context
+
+A person can edit a saved eval after downloading it. The download must match the
+manifest they opened, even when a newer revision appears during that work.
+
+## Decision
+
+Use the [refinement service](adr-0086-refinement-service.md) for the owner's saved
+copies. Keep their files in that owner's part of the refinement bucket. Give clients
+a section and artifact ID to select a copy. The app signs each read for the caller
+with an empty workflow list. Sharing a workflow grants no access to these copies.
+
+The [artifact API](../architectures/trace-data.md#routes-and-access)
+returns the current manifest. Clients pass its revision for previews and downloads.
+On a revision conflict, fetch the manifest again before choosing what to download.
+Stream the gzip tar through the app and close the service connection when the
+reader leaves. Clients must discard interrupted downloads.
+
+## Consequences
+
+Each download uses an app connection for the duration of the transfer.
+The reader needs no bucket credentials or separate download link.
+[Committed eval files](adr-0121-committed-eval-reads.md) keep their own Git revision rules.

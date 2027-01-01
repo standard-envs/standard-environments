@@ -1,0 +1,66 @@
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:53:27.236646Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved artifact sections and ADR against the four GET routes in routers/refinement.py, the signed claim and the service client stream and refusal paths. The local FastAPI rehearsal used simulated identity and storage. No live storage or unrelated sections verified."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:53:27.236646Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved artifact sections and ADR against the four GET routes in routers/refinement.py, the signed claim and the service client stream and refusal paths. The local FastAPI rehearsal used simulated identity and storage. No live storage or unrelated sections verified."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:53:27.236646Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved artifact sections and ADR against the four GET routes in routers/refinement.py, the signed claim and the service client stream and refusal paths. The local FastAPI rehearsal used simulated identity and storage. No live storage or unrelated sections verified."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:53:27.236646Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved artifact sections and ADR against the four GET routes in routers/refinement.py, the signed claim and the service client stream and refusal paths. The local FastAPI rehearsal used simulated identity and storage. No live storage or unrelated sections verified."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:54:57.201465Z"
+  kind: reread
+  status: pass
+  method: "Compared the new saved artifact paragraph with tasks-eval-library-artifacts-p and the four GET inventory classifications with generated web/rest-inventory.json. Other sections were outside this check."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:54:57.201465Z"
+  kind: reread
+  status: pass
+  method: "Compared the new saved artifact paragraph with tasks-eval-library-artifacts-p and the four GET inventory classifications with generated web/rest-inventory.json. Other sections were outside this check."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:54:59.182685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these run-submission dependents for eval.artifacts, eval library and saved eval case-insensitively. No matches. Did not reread their bodies."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:54:59.182685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these run-submission dependents for eval.artifacts, eval library and saved eval case-insensitively. No matches. Did not reread their bodies."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:54:59.182685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these run-submission dependents for eval.artifacts, eval library and saved eval case-insensitively. No matches. Did not reread their bodies."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:54:59.182685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these run-submission dependents for eval.artifacts, eval library and saved eval case-insensitively. No matches. Did not reread their bodies."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T01:54:59.182685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these run-submission dependents for eval.artifacts, eval library and saved eval case-insensitively. No matches. Did not reread their bodies."

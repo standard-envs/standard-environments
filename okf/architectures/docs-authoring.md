@@ -313,6 +313,8 @@ per-role sign-ins and keys, machine cost and how to recover a lost response (`ta
 Its Eval library section (`tasks-eval-library`, STA-1872) describes the owner task list grouped
 by local date, search and project/status/publication/file filters, task links to eval anchors,
 Show more, empty/error/retry states and live refresh.
+The saved artifact paragraph (`tasks-eval-library-artifacts-p`, STA-2067) explains how
+to list the owner's copies, open a manifest and use its revision for a preview or download.
 The Make variation paragraph (`tasks-evals-variation-p`, STA-1897) covers source links,
 owner access, saved settings, fresh role choices and separate drafts.
 Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) is bound as target `tasks-refinements` in `docs_seed/tasks.json` and listed in `NEW_TASKS_KEYS` (STA-1947), and documents the visible list and per-card plan counts,
