@@ -81,7 +81,8 @@ nested slashes and spaces, and invalid path refusals (STA-2119).
 The Hub guide describes the owner-only Eval Planner catalog and draft API, its
 search filters, draft actions, version conflicts and live notice (STA-2072).
 It also describes workflow trace search, scope, checks, conversion and the
-three stateless Planner previews (STA-2095).
+three stateless Planner previews (STA-2095), plus GitHub source selection,
+scan limits and versioned rescans (STA-2117).
 The Eval planner section (`tasks-eval-planner`, STA-2108) explains catalog search
 and filters, draft selection, creation, saving, retry, reload and confirmed deletion.
 It also describes the Traces, Convert, Seeds and Previews views (STA-2112).

@@ -4320,6 +4320,18 @@
         "title": "BenchmarkShareWrite",
         "type": "object"
       },
+      "BlankPlan": {
+        "additionalProperties": true,
+        "description": "Leave validation of blank draft metadata to the service.",
+        "properties": {
+          "sources": {
+            "title": "Sources",
+            "type": "null"
+          }
+        },
+        "title": "BlankPlan",
+        "type": "object"
+      },
       "BlockIn": {
         "description": "One commentable block as the draft page renders it.",
         "properties": {
@@ -6342,6 +6354,92 @@
           }
         },
         "title": "CreateBoard",
+        "type": "object"
+      },
+      "CreateScannedPlan": {
+        "additionalProperties": false,
+        "description": "Initial draft metadata and scope for a repository scan.",
+        "properties": {
+          "auto_convert": {
+            "default": true,
+            "title": "Auto Convert",
+            "type": "boolean"
+          },
+          "base_gym": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Gym"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/PlannerSource"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "sources"
+        ],
+        "title": "CreateScannedPlan",
         "type": "object"
       },
       "CredentialChoiceRead": {
@@ -21944,6 +22042,55 @@
         "title": "PlannedTask",
         "type": "object"
       },
+      "PlannerSource": {
+        "additionalProperties": false,
+        "description": "One repository or folder that the owner wants to scan.",
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "repo_source_id": {
+            "format": "uuid",
+            "title": "Repo Source Id",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "required": [
+          "repo_source_id"
+        ],
+        "title": "PlannerSource",
+        "type": "object"
+      },
       "PluginConversationFile": {
         "description": "One trace a conversation kept: its masked native log or the ATIF made from it.",
         "properties": {
@@ -26836,6 +26983,43 @@
           "source_id"
         ],
         "title": "RepositoryImport",
+        "type": "object"
+      },
+      "RescanPlan": {
+        "additionalProperties": false,
+        "description": "Replace the sources of the draft version the owner read.",
+        "properties": {
+          "auto_convert": {
+            "default": true,
+            "title": "Auto Convert",
+            "type": "boolean"
+          },
+          "expected_version": {
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/PlannerSource"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "sources",
+          "expected_version"
+        ],
+        "title": "RescanPlan",
         "type": "object"
       },
       "ResolveIn": {
@@ -60542,15 +60726,21 @@
         ]
       },
       "post": {
-        "description": "Create a planner draft.",
+        "description": "Create a blank draft or scan connected GitHub repositories.",
         "operationId": "createEvalPlan",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "title": "Body",
-                "type": "object"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BlankPlan"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateScannedPlan"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },
@@ -60568,6 +60758,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "402": {
+            "description": "The refinement service requires payment"
           },
           "404": {
             "description": "Resource not found or refinement is not set up"
@@ -60614,7 +60807,7 @@
                 }
               }
             },
-            "description": "A stale draft version or a conflicting request"
+            "description": "Repository unavailable or draft conflict"
           },
           "422": {
             "content": {
@@ -60670,8 +60863,14 @@
             },
             "description": "Request validation errors or a service refusal"
           },
+          "429": {
+            "description": "The owner or API process is busy scanning repositories"
+          },
+          "502": {
+            "description": "Could not read the repository from GitHub"
+          },
           "503": {
-            "description": "Refinement is unavailable"
+            "description": "GitHub is not configured or refinement is unavailable"
           }
         },
         "summary": "Create Eval Plan",
@@ -61537,6 +61736,164 @@
           }
         },
         "summary": "Gym Eval Plan",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-planner/plans/{plan_id}/rescan": {
+      "post": {
+        "description": "Rescan connected GitHub repositories for a versioned draft.",
+        "operationId": "rescanEvalPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RescanPlan"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rescanevalplan",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "402": {
+            "description": "The refinement service requires payment"
+          },
+          "404": {
+            "description": "Resource not found or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "enum": [
+                                "newer_version",
+                                "different_form"
+                              ],
+                              "type": "string"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "summary"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Repository unavailable or draft conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array"
+                              },
+                              "msg": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Request validation errors or a service refusal"
+          },
+          "429": {
+            "description": "The owner or API process is busy scanning repositories"
+          },
+          "502": {
+            "description": "Could not read the repository from GitHub"
+          },
+          "503": {
+            "description": "GitHub is not configured or refinement is unavailable"
+          }
+        },
+        "summary": "Rescan Eval Plan",
         "tags": [
           "refinement"
         ]

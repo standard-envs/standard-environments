@@ -10,12 +10,14 @@ sources:
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-workspace.tsx"
   - "web/src/data/eval-planner-client.ts"
   - "services/api/src/ge_api/routers/refinement_eval_planner.py"
+  - "services/api/src/ge_api/routers/refinement_repo_scan.py"
   - "services/api/src/ge_api/services/refinement_claim.py"
   - "services/api/src/ge_api/services/refinement_service.py"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/architectures/live-events.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-2117"
   - "https://linear.app/standard-environments/issue/STA-2108"
   - "https://linear.app/standard-environments/issue/STA-2095"
   - "https://linear.app/standard-environments/issue/STA-2072"
@@ -44,6 +46,24 @@ conflicts back with a safe summary and an integer version when supplied.
 The app sends the owner's `refinement_evals` notice when a draft action may have
 changed the service's data. Reads do not send a notice. This uses the existing
 live event stream; the app adds no polling.
+
+## GitHub sources
+
+POST `/refinement/eval-planner/plans` creates a blank draft when `sources` is
+absent or null. With sources, creation and POST `/plans/{plan_id}/rescan` under
+the same prefix require the owner's browser session and use the
+[shared scanner](../architectures/repo-sources.md#repository-scans-for-edd-and-eval-planner).
+Rescan takes the complete selection and `expected_version`.
+
+The service matches a connection and folder across branch changes. The app
+rejects a repeated pair with 422 before scanning, including an omitted folder
+and an empty one. A scan sends the connection UUID, repository name, commit
+SHA, file map, empty symlink list and optional role. The service joins the
+folder to the branch path, so the app sends them separately.
+
+The app holds the scan slot through the write. It replaces service refusal
+text on 402, 409 and 422 to avoid quoting source code. Named version conflicts
+keep their code and any integer version.
 
 ## Workspace
 

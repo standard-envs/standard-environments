@@ -7,18 +7,31 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
 
 from ge_api.deps import (
+    CoreServices,
     CurrentUser,
     DbSession,
+    Github,
+    OptionalGithub,
     Refinement,
     SessionUser,
+    get_github_app,
     require_refinement,
 )
 from ge_api.routers.refinement import _own
+from ge_api.routers.refinement_repo_scan import (
+    MAX_REPOS,
+    SCAN_RESPONSES,
+    RepoSelection,
+    distinct_selections,
+    scanned_repos,
+)
 from ge_api.services.live_changes import notify_refinement
 from ge_api.services.refinement_claim import OwnedWorkflows
 from ge_api.services.refinement_service import VERSION_CONFLICT_CODES
+from ge_api.services.repo_tree_scan import ScannedRepoTree
 from ge_api.services.traces import opens_workflow
 from ge_core.ports.identity import Principal
 
@@ -396,16 +409,127 @@ async def gym_eval_plan(
     )
 
 
-@router.post("/plans", responses=_CONFLICT)
+class PlannerSource(RepoSelection):
+    """One repository or folder that the owner wants to scan."""
+
+    role: str | None = None
+
+    def identity(self) -> tuple[UUID, None, str | None]:
+        """Planner matches a source by connection and folder across branch changes."""
+        return self.repo_source_id, None, self.folder or None
+
+    def payload(self, tree: ScannedRepoTree) -> dict[str, Any]:
+        """The service adds the folder to the logical path and accepts no links."""
+        return {**super().payload(tree), "folder": tree.folder, "symlinks": []}
+
+
+class BlankPlan(BaseModel):
+    """Leave validation of blank draft metadata to the service."""
+
+    model_config = ConfigDict(extra="allow")
+    sources: None = None
+
+
+class PlanScan(BaseModel):
+    """Scan a nonempty set of connected sources for one owner action."""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    sources: Annotated[
+        list[PlannerSource],
+        Field(min_length=1, max_length=MAX_REPOS),
+        AfterValidator(distinct_selections),
+    ]
+    auto_convert: StrictBool = True
+
+
+class CreateScannedPlan(PlanScan):
+    """Initial draft metadata and scope for a repository scan."""
+
+    name: str = ""
+    plan_id: Annotated[str, Field(pattern=f"^{PLAN_ID.pattern}$")] | None = None
+    description: str = ""
+    base_gym: str | None = None
+    goal: str | None = None
+    preset: str | None = None
+
+
+class RescanPlan(PlanScan):
+    """Replace the sources of the draft version the owner read."""
+
+    expected_version: int = Field(strict=True, ge=0)
+
+
+_SCAN_RESPONSES = {
+    **_CONFLICT,
+    **SCAN_RESPONSES,
+    409: {**_CONFLICT[409], "description": "Repository unavailable or draft conflict"},
+}
+
+
+async def _scan_plan(
+    body: PlanScan,
+    principal: SessionUser,
+    session: DbSession,
+    services: CoreServices,
+    github: Github,
+    refinement: Refinement,
+    plan_id: str | None = None,
+) -> dict[str, Any]:
+    """Send the complete set of pinned sources under the acting owner's claim."""
+    path = "/v1/eval-planner/plans"
+    if plan_id is not None:
+        path += f"/{plan_id}/rescan"
+    async with scanned_repos(
+        principal, session, services, github, body.sources
+    ) as sources:
+        data = body.model_dump(mode="json", exclude={"sources"}, exclude_unset=True)
+        return await _press(
+            principal.user_id,
+            session,
+            refinement,
+            path,
+            {**data, "sources": sources},
+            missing=MISSING,
+        )
+
+
+@router.post("/plans", responses=_SCAN_RESPONSES)
 async def create_eval_plan(
-    body: dict[str, Any],
+    body: BlankPlan | CreateScannedPlan,
     principal: SessionUser,
     session: DbSession,
     refinement: Refinement,
+    services: CoreServices,
+    github: OptionalGithub,
 ) -> dict[str, Any]:
-    """Create a planner draft."""
-    return await _press(
-        principal.user_id, session, refinement, "/v1/eval-planner/plans", body
+    """Create a blank draft or scan connected GitHub repositories."""
+    if isinstance(body, BlankPlan):
+        return await _press(
+            principal.user_id,
+            session,
+            refinement,
+            "/v1/eval-planner/plans",
+            body.model_dump(exclude={"sources"}),
+        )
+    return await _scan_plan(
+        body, principal, session, services, await get_github_app(github), refinement
+    )
+
+
+@router.post("/plans/{plan_id}/rescan", responses=_SCAN_RESPONSES)
+async def rescan_eval_plan(
+    plan_id: PlanId,
+    body: RescanPlan,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+    services: CoreServices,
+    github: Github,
+) -> dict[str, Any]:
+    """Rescan connected GitHub repositories for a versioned draft."""
+    return await _scan_plan(
+        body, principal, session, services, github, refinement, plan_id
     )
 
 

@@ -1,0 +1,36 @@
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2117"
+  at: "2027-01-01T22:08:19.666110Z"
+  kind: reread
+  status: pass
+  method: "Compared selection identity, path encoding, scan slot, key prefix and budgets in the repository scan sections with refinement_repo_scan, both routers and repo_tree_scan. Checked Planner folder handling against the service models. Other sections outside scope."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2117"
+  at: "2027-01-01T22:08:19.666110Z"
+  kind: reread
+  status: pass
+  method: "Compared selection identity, path encoding, scan slot, key prefix and budgets in the repository scan sections with refinement_repo_scan, both routers and repo_tree_scan. Checked Planner folder handling against the service models. Other sections outside scope."
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "codex/sta-2117"
+  at: "2027-01-01T22:08:19.666110Z"
+  kind: reread
+  status: pass
+  method: "Compared selection identity, path encoding, scan slot, key prefix and budgets in the repository scan sections with refinement_repo_scan, both routers and repo_tree_scan. Checked Planner folder handling against the service models. Other sections outside scope."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-2117"
+  at: "2027-01-01T22:08:19.666110Z"
+  kind: reread
+  status: pass
+  method: "Compared selection identity, path encoding, scan slot, key prefix and budgets in the repository scan sections with refinement_repo_scan, both routers and repo_tree_scan. Checked Planner folder handling against the service models. Other sections outside scope."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2117"
+  at: "2027-01-01T22:08:21.193343Z"
+  kind: reread
+  status: pass
+  method: "Compared Planner guide coverage with tasks.json and the rescan write with the generated REST inventory and TypeScript client. Other guide sections and inventory entries outside scope."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-2117"
+  at: "2027-01-01T22:08:21.193343Z"
+  kind: reread
+  status: pass
+  method: "Compared Planner guide coverage with tasks.json and the rescan write with the generated REST inventory and TypeScript client. Other guide sections and inventory entries outside scope."

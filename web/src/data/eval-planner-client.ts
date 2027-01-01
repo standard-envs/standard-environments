@@ -5,7 +5,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { DatasetRequestError, errorDetail } from "./dataset-client";
 
 // The hosted Eval Planner's records become front-end types here (ADR-0134).
-// The proxy answers dict[str, Any] and checks only the address, so a record keeps every key it arrived with.
+// The proxy returns open records, so keep every key in a response.
 
 /** What is safe in the proxy's address. How long an id may be is the service's rule. */
 // `$` without the `m` flag matches only the end of the input, so a trailing
@@ -157,17 +157,6 @@ export const evalPlanUpdateInputSchema = z
   .strict();
 export type EvalPlanUpdateInput = z.infer<typeof evalPlanUpdateInputSchema>;
 
-/** A blank draft. Scope and goal text belong to the scope and convert actions. */
-export const createEvalPlanInputSchema = z
-  .object({
-    request_id: z.string(),
-    name: z.string(),
-    description: z.string().optional(),
-    base_gym: z.string().nullable().optional(),
-  })
-  .strict();
-export type CreateEvalPlanInput = z.infer<typeof createEvalPlanInputSchema>;
-
 /** A confirmed deletion of the version the owner read. */
 export const deleteEvalPlanInputSchema = z
   .object({
@@ -208,6 +197,47 @@ const SCOPE_PRESETS = [
   "smart_default",
   "everything",
 ] as const;
+
+/** A GitHub connection and an optional branch, folder and role. */
+export const evalPlanSourceInputSchema = z.strictObject({
+  repo_source_id: z.guid(),
+  ref: z.string().nullish(),
+  folder: z.string().nullish(),
+  role: z.string().nullish(),
+});
+export type EvalPlanSourceInput = z.infer<typeof evalPlanSourceInputSchema>;
+
+const planScanSchema = z.strictObject({
+  request_id: z.guid(),
+  sources: z.array(evalPlanSourceInputSchema).min(1),
+  auto_convert: z.boolean().optional(),
+});
+
+const blankPlanSchema = z.strictObject({
+  request_id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  base_gym: z.string().nullish(),
+});
+
+/** Only a draft created from repositories can specify initial scope. */
+export const createEvalPlanInputSchema = z.union([
+  blankPlanSchema,
+  blankPlanSchema.extend({
+    ...planScanSchema.shape,
+    name: z.string().optional(),
+    plan_id: z.string().regex(PLAN_ID_RE).nullish(),
+    goal: z.string().nullish(),
+    preset: z.enum(SCOPE_PRESETS).nullish(),
+  }),
+]);
+export type CreateEvalPlanInput = z.infer<typeof createEvalPlanInputSchema>;
+
+/** The complete set of sources for the selected version. */
+export const rescanEvalPlanInputSchema = planScanSchema.extend({
+  expected_version: z.number().int().nonnegative(),
+});
+export type RescanEvalPlanInput = z.infer<typeof rescanEvalPlanInputSchema>;
 
 /** How far a node runs. `in_scope` and `out_of_scope` are scope choices, not fidelity. */
 const NODE_OVERRIDES = ["in_scope", "out_of_scope", "off", "simplified", "extended"] as const;
@@ -350,6 +380,18 @@ export async function createEvalPlan(
   const body = createEvalPlanInputSchema.parse(input);
   return evalPlanDetailSchema.parse(
     await plannerJson("/refinement/eval-planner/plans", "POST", body, options?.signal),
+  );
+}
+
+/** Scan the selected repositories again and return the updated draft. */
+export async function rescanEvalPlan(
+  planId: string,
+  input: RescanEvalPlanInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlanDetail> {
+  const body = rescanEvalPlanInputSchema.parse(input);
+  return evalPlanDetailSchema.parse(
+    await plannerJson(planPath(planId, "/rescan"), "POST", body, options?.signal),
   );
 }
 

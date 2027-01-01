@@ -134,6 +134,9 @@ STA-2098 calls all seven (`GET /refinement/eval-planner/traces` and POST
 `/gym-preview` on `/refinement/eval-planner/plans/{plan_id}`) from
 `web/src/data/eval-planner-client.ts`, so the trace search and the three
 previews are `page-read` and scope, convert and checks stay `write`.
+STA-2117 adds POST `/refinement/eval-planner/plans/{plan_id}/rescan` as a
+`write` called by the same client. Creation from repositories uses the existing
+POST `/refinement/eval-planner/plans` row.
 
 STA-1898 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/evals/{eval_id}/resume-form` (`page-read`) and `POST /refinement/evals/{eval_id}/resume` (`write`). The form supplies the workflow and lane for the existing credentials read, and the write accepts optional credential IDs by role.
 

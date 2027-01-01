@@ -13,6 +13,7 @@ import {
   previewEvalPlanGym,
   previewEvalPlanScaffold,
   recordEvalPlanCheck,
+  rescanEvalPlan,
   scopeEvalPlan,
   searchEvalPlannerCatalog,
   searchEvalPlannerTraces,
@@ -137,6 +138,48 @@ describe("eval planner client", () => {
       name: "Draft",
       base_gym: null,
     });
+  });
+
+  const scan = {
+    request_id: "0b076ca4-6a46-47bc-aefa-a66e7458d103",
+    sources: [
+      { repo_source_id: "00000000-0000-0000-0000-000000000001" },
+      { repo_source_id: "00000000-0000-0000-0000-000000000001", ref: "topic/ui", folder: "app", role: "backend" },
+    ],
+    auto_convert: false,
+  };
+
+  it("creates from ordered selections with initial scope and metadata", async () => {
+    answer(200, detail(1));
+    const input = {
+      ...scan, name: "Draft", plan_id: "plan-1", description: "demo", base_gym: "shop",
+      goal: "test", preset: "smart_default" as const,
+    };
+    const result = await createEvalPlan(input);
+    expect(result.version).toBe(1);
+    const [call] = calls();
+    expect(call).toMatchObject({ method: "POST", url: "/api/ge/refinement/eval-planner/plans" });
+    expect(JSON.parse(call.body ?? "")).toEqual(input);
+  });
+
+  it("rescans the version read, keeping the signal and returned draft", async () => {
+    const signal = new AbortController().signal;
+    answer(200, detail(5));
+    const input = { ...scan, expected_version: 4 };
+    const result = await rescanEvalPlan("plan-1", input, { signal });
+    expect(result.version).toBe(5);
+    const [call] = calls();
+    expect(call).toMatchObject({ method: "POST", url: "/api/ge/refinement/eval-planner/plans/plan-1/rescan" });
+    expect(call.signal).toBe(signal);
+    expect(JSON.parse(call.body ?? "")).toEqual(input);
+  });
+
+  it("refuses empty scans and client-supplied file maps before fetch", async () => {
+    answer(200, detail());
+    await expect(createEvalPlan({ ...scan, name: "Draft", sources: [] })).rejects.toThrow();
+    const sources = [{ ...scan.sources[0], files: { "main.py": "pass" } }];
+    await expect(rescanEvalPlan("p", { ...scan, sources, expected_version: 4 })).rejects.toThrow();
+    expect(calls()).toHaveLength(0);
   });
 
   it("updates a plan with only the fields it was given", async () => {

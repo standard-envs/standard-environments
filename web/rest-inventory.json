@@ -277,6 +277,7 @@
     {"method":"POST","path":"/refinement/eval-planner/plans/{plan_id}/convert","tag":"refinement","summary":"Convert Eval Plan","kind":"write","files":["src/data/eval-planner-client.ts"]},
     {"method":"POST","path":"/refinement/eval-planner/plans/{plan_id}/delete","tag":"refinement","summary":"Delete Eval Plan","kind":"write","files":["src/data/eval-planner-client.ts"]},
     {"method":"POST","path":"/refinement/eval-planner/plans/{plan_id}/gym-preview","tag":"refinement","summary":"Gym Eval Plan","kind":"page-read","files":["src/data/eval-planner-client.ts"]},
+    {"method":"POST","path":"/refinement/eval-planner/plans/{plan_id}/rescan","tag":"refinement","summary":"Rescan Eval Plan","kind":"write","files":["src/data/eval-planner-client.ts"]},
     {"method":"POST","path":"/refinement/eval-planner/plans/{plan_id}/scaffold-preview","tag":"refinement","summary":"Scaffold Eval Plan","kind":"page-read","files":["src/data/eval-planner-client.ts"]},
     {"method":"POST","path":"/refinement/eval-planner/plans/{plan_id}/scope","tag":"refinement","summary":"Scope Eval Plan","kind":"write","files":["src/data/eval-planner-client.ts"]},
     {"method":"POST","path":"/refinement/eval-planner/plans/{plan_id}/update","tag":"refinement","summary":"Update Eval Plan","kind":"write","files":["src/data/eval-planner-client.ts"]},

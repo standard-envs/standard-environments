@@ -28,7 +28,7 @@ from test_repo_tree_scan import _ACCESS, _ARCHIVE, _SHA, _archive, _GitHub
 
 from ge_api import deps
 from ge_api.db.tables import RepoSource
-from ge_api.routers import refinement_edd
+from ge_api.routers import refinement_edd, refinement_repo_scan
 from ge_api.services import refinement_service
 from ge_api.services.refinement_service import RefinementService
 from ge_api.settings import ApiSettings
@@ -831,8 +831,8 @@ async def test_generation_stops_inside_the_second_archive(
     chars: int,
 ) -> None:
     """After tool.py, x.py exceeds the remaining file or character budget."""
-    monkeypatch.setattr(refinement_edd, "_MAX_FILES", files)
-    monkeypatch.setattr(refinement_edd, "_MAX_CHARS", chars)
+    monkeypatch.setattr(refinement_repo_scan, "_MAX_FILES", files)
+    monkeypatch.setattr(refinement_repo_scan, "_MAX_CHARS", chars)
     connected.routes[_ARCHIVE] = (
         200,
         _archive({"app/x.py": "é".encode(), "app/later.py": b"next"}),
@@ -909,8 +909,8 @@ async def test_overlapping_folders_charge_each_copy(
     status: int,
 ) -> None:
     """Count app/x.py and x.py separately even though the archive stores one file."""
-    monkeypatch.setattr(refinement_edd, "_MAX_FILES", files)
-    monkeypatch.setattr(refinement_edd, "_MAX_CHARS", chars)
+    monkeypatch.setattr(refinement_repo_scan, "_MAX_FILES", files)
+    monkeypatch.setattr(refinement_repo_scan, "_MAX_CHARS", chars)
     connected.routes[_ARCHIVE] = (200, _archive({"app/x.py": "é".encode()}))
     sent = {"repos": [SELECTOR, {**SELECTOR, "folder": ""}]}
     answer = await boards.ask("POST", GENERATE, sent)
@@ -992,7 +992,7 @@ async def test_notes_share_the_scan_character_budget(
     scans: int,
 ) -> None:
     """Reserve notes before GitHub and count characters alongside paths and text."""
-    monkeypatch.setattr(refinement_edd, "_MAX_CHARS", limit)
+    monkeypatch.setattr(refinement_repo_scan, "_MAX_CHARS", limit)
     connected.routes[_ARCHIVE] = (200, _archive({"app/x.py": "é".encode()}))
     first = {**SELECTOR, "notes": "éé"}
     second = {"repo_source_id": SECOND, "notes": "abc"}
@@ -1107,8 +1107,8 @@ async def test_generation_charges_each_alias_copy(
     status: int,
 ) -> None:
     """Two aliases of one folder spend the file and text allowance twice."""
-    monkeypatch.setattr(refinement_edd, "_MAX_FILES", files)
-    monkeypatch.setattr(refinement_edd, "_MAX_CHARS", chars)
+    monkeypatch.setattr(refinement_repo_scan, "_MAX_FILES", files)
+    monkeypatch.setattr(refinement_repo_scan, "_MAX_CHARS", chars)
     connected.routes[_ARCHIVE] = (200, _archive({"app/x.py": "é".encode()}))
     sent = {"repos": [SELECTOR, {**SELECTOR, "ref": "main"}]}
     answer = await boards.ask("POST", GENERATE, sent)
