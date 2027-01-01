@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Plus, Trash2, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useState } from "react";
@@ -28,7 +28,7 @@ import { EddScaffoldModal } from "./edd-scaffold-modal";
 import { EddSeedView } from "./edd-seed-view";
 import {
   boardEdges, boardNodes, boardPaths, BRIEF_STAGES, copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL,
-  EDD_VIEWS, eddErrorMessage, eddKeys, eddPreviewKeys, eddTemplateKeys, eddUrl,
+  EDD_VIEWS, eddErrorMessage, eddKeys, eddPreviewKeys, eddRepoWriteFilter, eddTemplateKeys, eddUrl,
   type EddView, eddViewFrom, humanToken, isEddNotFound,
 } from "./edd-types";
 
@@ -70,6 +70,8 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   if (deletedId && urlId !== deletedId) setDeletedId(null);
   const activeBoardId = (urlId === deletedId ? null : urlId) || defaultId;
   const repoWrites = useEddRepoWrites(userId, activeBoardId);
+  const deleteRepoFilter = eddRepoWriteFilter(userId, deleting?.id ?? null);
+  const deleteRepoBusy = useIsMutating(deleteRepoFilter) > 0;
   const boardQuery = useQuery({
     queryKey: eddKeys.board(userId, activeBoardId ?? ""),
     queryFn: ({ signal }) => fetchEddBoard(activeBoardId!, signal),
@@ -111,7 +113,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   }
 
   /** Delete the board the dialog was opened for and show the next one. */
-  async function confirmDelete(id: string) {
+  async function confirmDelete() {
+    if (!deleting || deleting.busy || queryClient.isMutating(deleteRepoFilter)) return;
+    const { id } = deleting;
     setDeleting({ id, busy: true });
     try {
       await deleteEddBoard(id);
@@ -159,7 +163,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const nodesDirty = Object.keys(draft.nodes).length > 0;
   const logDirty = logDraftIsDirty(draft);
   const boardBusy = Object.values(draft.status).some((status) => status.busy)
-    || (board && library.saveOf(board).busy) || (deleting?.id === activeBoardId && deleting.busy);
+    || (board && library.saveOf(board).busy) || deleting?.id === activeBoardId;
   const boardCanWrite = canWrite && !repoWrites.busy;
   let repoGuard: string | undefined;
   if (boardBusy) {
@@ -250,9 +254,10 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             <h2 className="text-[15px] font-semibold text-text">Delete board?</h2>
             <p className="text-[12.5px] text-muted">This permanently removes <span className="font-mono text-text">{deleting.id}</span>.</p>
             {deleting.error ? <Failure text={deleting.error} /> : null}
+            {deleteRepoBusy ? <p role="status" className="text-[12px] text-muted">Wait for the repository update to finish.</p> : null}
             <div className="flex justify-end gap-2">
               <button type="button" className="button-secondary" disabled={deleting.busy} onClick={() => setDeleting(null)}>Cancel</button>
-              <button type="button" className="button-secondary text-err" disabled={deleting.busy} onClick={() => void confirmDelete(deleting.id)}>{deleting.busy ? "Deleting…" : "Confirm delete"}</button>
+              <button type="button" className="button-secondary text-err" disabled={deleting.busy || deleteRepoBusy} onClick={() => void confirmDelete()}>{deleting.busy ? "Deleting…" : "Confirm delete"}</button>
             </div>
           </div>
         </div>

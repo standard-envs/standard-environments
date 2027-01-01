@@ -45,6 +45,11 @@ export const eddKeys = {
   board: (userId: string, boardId: string) => ["edd", userId, "board", boardId] as const,
 };
 
+/** Match repository writes for one board and viewer. */
+export function eddRepoWriteFilter(userId: string, boardId: string | null) {
+  return { mutationKey: ["edd-repos", userId, boardId], exact: true };
+}
+
 /** Separate static template cache key outside the live-invalidated boards prefix. */
 export const eddTemplateKeys = { all: /** The service's templates. */ (userId: string) => ["edd-templates", userId] as const };
 

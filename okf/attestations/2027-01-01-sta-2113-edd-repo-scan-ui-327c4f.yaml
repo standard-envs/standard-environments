@@ -75,3 +75,17 @@
   status: pass
   method: "Read the ADR repository paragraph and docs-authoring EDD guide summary against the Tasks guide, the source-error priority in edd-repos-panel.tsx, and the shared source query in repo-imports.tsx. Other sections were outside this reread."
   details: "A failed GitHub source refresh pauses generation and offers Retry even when the query keeps its cached connections visible."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T19:03:54.475741Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR repository paragraph, docs-authoring EDD summary and Workspace guide against eddRepoWriteFilter, the workspace delete target and both submit guards, and the repository panel. Other sections were outside this reread."
+  details: "Open delete confirmation blocks repository writes for its own board, and a pending write for that target blocks Confirm delete even after selecting another board."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T19:03:54.475741Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR repository paragraph, docs-authoring EDD summary and Workspace guide against eddRepoWriteFilter, the workspace delete target and both submit guards, and the repository panel. Other sections were outside this reread."
+  details: "Open delete confirmation blocks repository writes for its own board, and a pending write for that target blocks Confirm delete even after selecting another board."

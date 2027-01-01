@@ -15,7 +15,7 @@ import {
 } from "@/data/edd-client";
 import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 
-import { asRecord, EDD_DIALOG, EDD_LABEL, eddErrorMessage, eddKeys } from "./edd-types";
+import { asRecord, EDD_DIALOG, EDD_LABEL, eddErrorMessage, eddKeys, eddRepoWriteFilter } from "./edd-types";
 
 /** Recover a scan selection from the proxy's stored source ID and logical path (ADR-0133). */
 function scanSelection(repo: Record<string, unknown>): ScanEddRepoInput | undefined {
@@ -55,11 +55,10 @@ type RepoWrite = { boardId: string; send: () => Promise<EddBoard>; refusal: stri
 /** Track a board's repository writes in the query client across workspace and view changes. */
 export function useEddRepoWrites(userId: string, boardId: string | null) {
   const client = useQueryClient();
-  const mutationKey = ["edd-repos", userId, boardId];
-  const filters = { mutationKey, exact: true };
+  const filters = eddRepoWriteFilter(userId, boardId);
   const states = useMutationState({ filters });
   const { mutate } = useMutation({
-    mutationKey,
+    mutationKey: filters.mutationKey,
     retry: false,
     /** Publish the saved detail and reconcile it and the list with the service. */
     mutationFn: async ({ boardId: submittedId, send, refusal }: RepoWrite) => {

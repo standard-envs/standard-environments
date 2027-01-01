@@ -88,8 +88,10 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    While the connection list is unavailable, the dialog keeps the reviewed selections visible.
    A lookup failure offers Retry and blocks confirmation even when cached connections are available.
    Writers confirm removal separately. Local path, seed and iteration edits and
-   in-progress board changes block repository writes. A repository write suspends the selected
-   board's edit controls and library submission until it answers. Success publishes the returned
+   in-progress board changes block repository writes. An open Delete board confirmation blocks
+   repository writes for its target board. A repository write also blocks Confirm delete for that
+   board until it finishes, even if the viewer has switched boards. A repository write suspends
+   the selected board's edit controls and library submission until it answers. Success publishes the returned
    board and refreshes the detail and list. On a 404 or 409 the write keeps the board locked until both
    reads settle, even if the viewer switches boards. Refusals appear in the panel
    while the board remains open.

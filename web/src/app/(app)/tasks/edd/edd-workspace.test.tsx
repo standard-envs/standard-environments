@@ -14,7 +14,7 @@ import { createQueryClient } from "@/lib/query-client";
 import { loads, loadsSent, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 
-import { eddKeys, eddPreviewKeys } from "./edd-types";
+import { eddKeys, eddPreviewKeys, eddRepoWriteFilter } from "./edd-types";
 import { EddWorkspace } from "./edd-workspace";
 
 // Next re-renders `useSearchParams` readers when page code calls history.replaceState, as here.
@@ -929,6 +929,68 @@ describe("EddWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(screen.getByLabelText("Path name")).toHaveValue("Primary checkout");
     expect(screen.queryByText("board is too large")).not.toBeInTheDocument();
+  });
+
+  it("blocks repository writes while delete confirmation is open", { timeout: 1000 }, async () => {
+    const user = userEvent.setup();
+    const write = Promise.withResolvers<EddBoard>();
+    const scanRepo = vi.spyOn(eddClient, "scanEddRepo").mockReturnValue(write.promise);
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    const scan = panel.getByRole("button", { name: "Scan GitHub repo" });
+
+    const opener = screen.getByRole("button", { name: "Delete board" });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    const dialog = within(screen.getByRole("dialog", { name: "Delete board confirmation" }));
+    try {
+      for (let move = 0; move < 7; move += 1) await user.tab();
+      if (document.activeElement === scan) await user.keyboard("{Enter}");
+      expect(scanRepo).not.toHaveBeenCalled();
+      expect(scan).toBeDisabled();
+    } finally {
+      await act(async () => write.resolve(sampleBoard()));
+    }
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(scan).toBeEnabled();
+  });
+
+  it("blocks deletion while the dialog's board has a pending repository write", { timeout: 1000 }, async () => {
+    const user = userEvent.setup();
+    const write = Promise.withResolvers<EddBoard>();
+    const deleteBoard = vi.spyOn(eddClient, "deleteEddBoard").mockResolvedValue({ deleted: "payments-eval" });
+    vi.mocked(eddClient.fetchEddBoard).mockImplementation(async (id) => sampleBoard({ id }));
+    const { client } = renderWorkspace({ board: "payments-eval", client: createQueryClient() });
+    await user.click(await screen.findByRole("button", { name: "Delete board" }));
+    act(() => window.history.replaceState(null, "", "/tasks?section=edd&board=alerts-eval"));
+    await screen.findByDisplayValue("Primary checkout");
+    const dialog = within(screen.getByRole("dialog", { name: "Delete board confirmation" }));
+    expect(dialog.getByText("payments-eval")).toBeVisible();
+
+    const confirmDelete = dialog.getByRole("button", { name: "Confirm delete" });
+    const mutation = client.getMutationCache().build(client, {
+      mutationKey: eddRepoWriteFilter(USER_ID, "payments-eval").mutationKey,
+      mutationFn: () => write.promise,
+    });
+    try {
+      await act(async () => {
+        void mutation.execute(undefined);
+        fireEvent.click(confirmDelete);
+      });
+      expect(deleteBoard).not.toHaveBeenCalled();
+      await waitFor(() => expect(confirmDelete).toBeDisabled());
+      expect(dialog.getByRole("button", { name: "Cancel" })).toBeEnabled();
+
+      const panel = within(screen.getByRole("region", { name: "Repositories" }));
+      fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+      expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeEnabled();
+    } finally {
+      await act(async () => write.resolve(sampleBoard()));
+    }
+    await waitFor(() => expect(confirmDelete).toBeEnabled());
+    await user.click(confirmDelete);
+    expect(deleteBoard).toHaveBeenCalledExactlyOnceWith("payments-eval");
   });
 
   it("stays on the same board, and deletes the one confirmed, when a save elsewhere reorders the list", async () => {
