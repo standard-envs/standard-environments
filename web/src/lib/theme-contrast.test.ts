@@ -120,12 +120,15 @@ it("writes accent and danger text in the readable ink and keeps their fills soli
 it("marks every white paper and docs surface as a light theme, so HeroUI recomputes its colors there", () => {
   const files = readdirSync("src", { recursive: true, encoding: "utf8" }).filter((path) => /(?<!\.test)\.tsx$/.test(path));
   const surfaces = files.flatMap((path) => [...readFileSync(join("src", path), "utf8")
-    .matchAll(/<\w+(?:[^<>]|=>)*?(?:className="paper |\.docsSurface)(?:[^<>]|=>)*>/g)].map((match) => `${path}: ${match[0]}`));
+    .matchAll(/<\w+(?:[^<>]|=>)*?className=(?:[^<>]|=>)*?(?:(?<=["'`\s])paper(?=["'`\s])|\.docsSurface)(?:[^<>]|=>)*>/g)].map((match) => `${path}: ${match[0]}`));
   expect(surfaces.length).toBeGreaterThanOrEqual(9);
   expect(surfaces.filter((tag) => !tag.includes('data-theme="light"'))).toEqual([]);
 });
 
-it("turns the docs page white whichever stylesheet loads first", () => {
-  const module = readFileSync("src/components/docs/docs-surface.module.css", "utf8");
-  expect(module).toMatch(/\.docsSurface\[data-theme\] \{[^}]*--bg: var\(--white\)/);
+it("turns the docs page white whichever stylesheet loads first, and keeps its hover fill off its panels", () => {
+  const sheet = readFileSync("src/components/docs/docs-surface.module.css", "utf8");
+  const surface = sheet.match(/\.docsSurface\[data-theme\] \{[^}]*\}/)?.[0].replace(".docsSurface", "") ?? "";
+  const tokens = { ...declared(heroui, "light"), ...declared(css, "light"), ...declared(surface, "light") };
+  expect(tokens.bg).toBe("var(--white)");
+  expect(resolve(tokens, "var(--elev)")).not.toEqual(resolve(tokens, "var(--panel)"));
 });

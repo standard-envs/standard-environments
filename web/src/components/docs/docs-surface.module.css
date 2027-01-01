@@ -4,6 +4,7 @@
   --bg: var(--white);
   --background: var(--white);
   --panel: var(--surface-secondary);
+  --elev: var(--default);
 
   color: var(--text);
   background-color: var(--bg);

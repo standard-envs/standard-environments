@@ -38,10 +38,8 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* ─────────────────────────────────────────────────────────────────────────
-   Design tokens — the ONLY place a color literal may appear, so a palette change is one edit here.
-
+   Design tokens — the ONLY place a color literal may appear; components use the utilities (`bg-panel`, `text-muted`…).
    HeroUI's default theme supplies the neutrals (ADR-0131); here are our names for them and the colors we change.
-   Components use the Tailwind utilities (`bg-panel`, `text-muted`, `border-border`…).
    ───────────────────────────────────────────────────────────────────────── */
 /* On every theme element, not only the root, so a nested `data-theme="light"` recomputes them. */
 :root,
