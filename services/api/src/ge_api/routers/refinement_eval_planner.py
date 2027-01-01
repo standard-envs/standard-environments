@@ -16,6 +16,7 @@ from ge_api.deps import (
 )
 from ge_api.routers.refinement import _own
 from ge_api.services.live_changes import notify_refinement
+from ge_api.services.refinement_service import VERSION_CONFLICT_CODES
 
 router = APIRouter(
     prefix="/refinement/eval-planner",
@@ -28,6 +29,38 @@ router = APIRouter(
 )
 PLAN_ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 MISSING = "Plan not found"
+_CONFLICT: dict[int | str, dict[str, Any]] = {
+    409: {
+        "description": "A stale draft version or a conflicting request",
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "required": ["detail"],
+                    "properties": {
+                        "detail": {
+                            "oneOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "required": ["error", "summary"],
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": list(VERSION_CONFLICT_CODES),
+                                        },
+                                        "summary": {"type": "string"},
+                                        "version": {"type": "integer"},
+                                    },
+                                },
+                            ]
+                        }
+                    },
+                }
+            }
+        },
+    }
+}
 
 
 def _plan_id(plan_id: str) -> str:
@@ -157,7 +190,7 @@ async def _press(
     return document
 
 
-@router.post("/plans")
+@router.post("/plans", responses=_CONFLICT)
 async def create_eval_plan(
     body: dict[str, Any],
     principal: SessionUser,
@@ -170,7 +203,7 @@ async def create_eval_plan(
     )
 
 
-@router.post("/plans/{plan_id}/update")
+@router.post("/plans/{plan_id}/update", responses=_CONFLICT)
 async def update_eval_plan(
     plan_id: PlanId,
     body: dict[str, Any],
@@ -189,7 +222,7 @@ async def update_eval_plan(
     )
 
 
-@router.post("/plans/{plan_id}/delete")
+@router.post("/plans/{plan_id}/delete", responses=_CONFLICT)
 async def delete_eval_plan(
     plan_id: PlanId,
     body: dict[str, Any],

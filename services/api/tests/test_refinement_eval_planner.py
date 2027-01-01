@@ -432,3 +432,29 @@ async def test_unreadable_success_with_change_header_notifies_once(planner) -> N
     assert answer.status_code == 503
     assert planner.notices == ["owner"]
     planner.session.commit.assert_awaited_once()
+
+
+def test_openapi_describes_planner_conflicts() -> None:
+    """Draft writes advertise both structured conflicts and other refusals."""
+    from ge_api.routers.refinement_eval_planner import router
+
+    app = FastAPI()
+    app.include_router(router)
+    paths = app.openapi()["paths"]
+    for path in (
+        "/refinement/eval-planner/plans",
+        "/refinement/eval-planner/plans/{plan_id}/update",
+        "/refinement/eval-planner/plans/{plan_id}/delete",
+    ):
+        assert "409" in paths[path]["post"]["responses"]
+        schema = paths[path]["post"]["responses"]["409"]["content"]["application/json"][
+            "schema"
+        ]
+        detail = schema["properties"]["detail"]["oneOf"]
+        assert {choice["type"] for choice in detail} == {"string", "object"}
+        structured = next(choice for choice in detail if choice["type"] == "object")
+        assert structured["properties"]["error"]["enum"] == [
+            "newer_version",
+            "different_form",
+        ]
+        assert structured["properties"]["version"]["type"] == "integer"

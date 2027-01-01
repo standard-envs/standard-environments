@@ -41,6 +41,7 @@ _NOT_A_SENTENCE = re.compile(r"[\r\n\\]|Traceback|(?<!\w)(?:~|\.{1,2})?/\S")
 _FILE_GONE = "This file is no longer kept."
 #: What the service calls a claim it refuses: a wrong key, or a wrong clock.
 _CLAIM_CODES = ("claim_refused", "claim_expired")
+VERSION_CONFLICT_CODES = ("newer_version", "different_form")
 _PROBLEM_NAME = re.compile(r"[a-z_]+(?:\.[a-z_]+)?")
 
 
@@ -270,7 +271,7 @@ class RefinementService:
             detail = _public_sentence(said.get("summary"))
             if conflict_version and reply.status_code == httpx.codes.CONFLICT:
                 error = said.get("error")
-                if error in ("newer_version", "different_form"):
+                if error in VERSION_CONFLICT_CODES:
                     conflict: dict[str, Any] = {"error": error, "summary": detail}
                     version = said.get("version")
                     if type(version) is int:
