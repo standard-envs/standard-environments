@@ -8,8 +8,13 @@ import {
   fetchEval,
   fetchEvalBuildForm,
   fetchEvalForm,
+  fetchEvalArtifact,
+  fetchEvalArtifactFile,
+  fetchEvalArtifacts,
   fetchEvalLibrary,
   fetchEvalLibraryTask,
+  evalArtifactPullCommand,
+  isArtifactSection,
   fetchEvalMap,
   fetchEvalVariation,
   fetchEvals,
@@ -2021,4 +2026,92 @@ it("keeps Batch worker details through plan reads and comment replies", async ()
 it.each([{ launch_phase: "DONE" }, { pid: 0 }, { pid: 1.5 }])("rejects an invalid Batch field %j", async (fields) => {
   mockFetch(200, { ...roundPlanDocument(), rounds: [round("run-8", fields)] });
   await expect(fetchRoundPlan(WF, "run-8")).rejects.toThrow();
+});
+
+const ARTIFACT_REV = "a".repeat(64);
+
+it("reads saved eval artifact list, manifest with both pack tables, and file preview", async () => {
+  const listCalls = mockFetch(200, {
+    format: 1,
+    items: [{
+      section: "state-packs",
+      id: "pack.v1",
+      name: "Pack One",
+      description: "Saved pack",
+      source: { kind: "state_pack", id: "pack.v1" },
+      updated_at: "2026-12-30T10:00:00Z",
+      revision: ARTIFACT_REV,
+      file_count: 2,
+      total_bytes: 1024,
+      availability: "saved",
+      actions: ["preview", "archive"],
+    }],
+    counts: { "eval-plans": 0, edd: 0, "state-packs": 1, "eval-builds": 0, total: 1 },
+    next: "cursor-2",
+  });
+
+  const page = await fetchEvalArtifacts({ section: "state-packs", q: "pack", limit: 20 }, "cursor-1");
+  const listUrl = new URL(listCalls[0] ?? "", "http://localhost");
+  expect(listUrl.pathname).toBe("/api/ge/refinement/eval-artifacts");
+  expect(Object.fromEntries(listUrl.searchParams)).toEqual({
+    section: "state-packs",
+    q: "pack",
+    before: "cursor-1",
+    limit: "20",
+  });
+  expect(page.items[0]).toMatchObject({ section: "state-packs", id: "pack.v1", fileCount: 2, totalBytes: 1024 });
+  expect(page.next).toBe("cursor-2");
+
+  const detailCalls = mockFetch(200, {
+    schema_version: 1,
+    section: "state-packs",
+    id: "pack.v1",
+    name: "Pack One",
+    description: "Saved pack",
+    source: { kind: "state_pack", id: "pack.v1" },
+    privacy: { sanitized: true },
+    revision: ARTIFACT_REV,
+    file_count: 2,
+    total_bytes: 1024,
+    created_at: "2026-12-29T10:00:00Z",
+    saved_at: "2026-12-30T09:00:00Z",
+    updated_at: "2026-12-30T10:00:00Z",
+    files: { "initial_state/board.json": { bytes: 512, sha256: "1".repeat(64) } },
+    scenario_files: { "scenario/advance.sh": { bytes: 512, sha256: "2".repeat(64), executable: true } },
+  });
+  const manifest = await fetchEvalArtifact("state-packs", "pack.v1");
+  expect(detailCalls[0]).toBe("/api/ge/refinement/eval-artifacts/state-packs/pack.v1");
+  expect(manifest.files).toEqual([{ path: "initial_state/board.json", bytes: 512, sha256: "1".repeat(64), executable: false }]);
+  expect(manifest.scenarioFiles).toEqual([{ path: "scenario/advance.sh", bytes: 512, sha256: "2".repeat(64), executable: true }]);
+
+  const fileCalls = mockFetch(200, {
+    section: "state-packs",
+    id: "pack.v1",
+    revision: ARTIFACT_REV,
+    path: "initial_state/board.json",
+    size: 12,
+    binary: false,
+    truncated: false,
+    withheld: false,
+    text: "{\"ok\":true}",
+  });
+  const preview = await fetchEvalArtifactFile("state-packs", "pack.v1", ARTIFACT_REV, "initial_state/board.json");
+  const fileUrl = new URL(fileCalls[0] ?? "", "http://localhost");
+  expect(fileUrl.pathname).toBe("/api/ge/refinement/eval-artifacts/state-packs/pack.v1/file");
+  expect(Object.fromEntries(fileUrl.searchParams)).toEqual({ revision: ARTIFACT_REV, path: "initial_state/board.json" });
+  expect(preview.text).toBe("{\"ok\":true}");
+
+  expect(evalArtifactPullCommand("state-packs", "pack.v1", ARTIFACT_REV)).toBe(
+    `se eval pull state-packs pack.v1 --revision ${ARTIFACT_REV}`,
+  );
+  expect(isArtifactSection("eval-builds")).toBe(true);
+  expect(isArtifactSection("bogus")).toBe(false);
+  expect(refinementKeys.evalArtifactsAll("u1")).toEqual(["refinement-eval-artifacts", "u1"]);
+});
+
+it("surfaces 409 conflict status from saved artifact file previews", async () => {
+  mockFetch(409, { detail: "revision_changed" });
+  await expect(
+    fetchEvalArtifactFile("state-packs", "pack.v1", ARTIFACT_REV, "initial_state/board.json"),
+  ).rejects.toMatchObject({ status: 409, message: "revision_changed" });
 });

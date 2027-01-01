@@ -1,0 +1,35 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent4/sta-2073-eval-library-saved-artifacts-ui"
+  at: "2027-01-01T02:45:29.169903Z"
+  kind: reread
+  status: pass
+  method: "Read updated docs-authoring.md lines 295-337 and tasks.json line 63; verified Saved artifacts UI description matches eval-artifacts.tsx and eval-library.tsx"
+  details: "Updated tasks-eval-library-artifacts-p summary for STA-2073 Saved artifacts UI"
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent4/sta-2073-eval-library-saved-artifacts-ui"
+  at: "2027-01-01T02:45:31.334290Z"
+  kind: reread
+  status: pass
+  method: "Read rest-inventory.md lines 80-136 and regenerated web/rest-inventory.json diff; verified 3 JSON GETs are page-read and /archive stays file-or-stream"
+  details: "Recorded STA-2073 page-read classification for /refinement/eval-artifacts list, manifest, and file preview"
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-2073-eval-library-saved-artifacts-ui"
+  at: "2027-01-01T02:45:33.344246Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 1-200 and 955-990; added eval-artifacts.tsx source, eval-artifacts.test.tsx cover, and Saved artifacts UI paragraph"
+  details: "Documented STA-2073 Saved artifacts UI in Eval library"
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "agent4/sta-2073-eval-library-saved-artifacts-ui"
+  at: "2027-01-01T02:45:35.398312Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0072 lines 1-79 in full; updated Eval library bullet for Tasks default and URL-synced Saved artifacts view"
+  details: "Updated Eval library entry for STA-2073 view switcher"
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "agent4/sta-2073-eval-library-saved-artifacts-ui"
+  at: "2027-01-01T02:45:37.191711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read adr-0128 lines 1-48 in full; searched diff for team-check/eval-form changes (none touched); only appended eval-artifacts helpers to refinement-client.ts"
+  details: "Dependency-only impact from shared refinement-client.ts file"

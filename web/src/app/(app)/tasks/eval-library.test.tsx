@@ -13,6 +13,10 @@ import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from 
 
 import { EvalLibrary, libraryTaskHref } from "./eval-library";
 
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
 const USER = identityStore.PRESETS.contributor.userId;
 const NOTICE = `refinement_evals:${USER}`;
 const TASK = "cd14d2fa-f954-5a59-9c54-2d8aba279e27";

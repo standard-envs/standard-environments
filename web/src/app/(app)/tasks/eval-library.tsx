@@ -2,6 +2,7 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { type ReactNode, useState } from "react";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
@@ -10,16 +11,21 @@ import { Chip } from "@/components/ui/chip";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
+  ARTIFACT_ID_PATTERN,
+  type EvalArtifactSection,
   type EvalLibraryFilters,
   type EvalLibraryProject,
   type EvalLibraryTask,
   fetchEvalLibrary,
+  isArtifactSection,
   refinementKeys,
 } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
+import { replaceUrl } from "@/lib/url-view";
 import { cn, formatViewerDate } from "@/lib/utils";
 
+import { EvalArtifacts, type SelectedArtifact } from "./eval-artifacts";
 import { EVAL_TASK_WORDS, EVAL_TYPE_WORDS } from "./eval-words";
 import { plain } from "./evals-list";
 
@@ -76,7 +82,66 @@ function mergeProjectChoices(
   return [...base, ...extra.filter((project) => !seen.has(project.key))];
 }
 
-/** The Eval library section waits for service configuration before reading the caller's tasks. */
+type LibraryView = "tasks" | "artifacts";
+
+/** Validate an artifact ID against the shared grammar and reject path dot-pairs. */
+function safeArtifactId(raw: string | null | undefined): string | null {
+  if (!raw || raw.includes("..") || !ARTIFACT_ID_PATTERN.test(raw)) return null;
+  return raw;
+}
+
+/** Read and validate the Eval library view and optional saved artifact selectors from URL params. */
+function parseLibraryUrl(params: URLSearchParams): {
+  view: LibraryView;
+  section: EvalArtifactSection | undefined;
+  selected: SelectedArtifact | undefined;
+} {
+  const view: LibraryView = params.get("view") === "artifacts" ? "artifacts" : "tasks";
+  const rawSection = params.get("artifactSection");
+  const section = isArtifactSection(rawSection) ? rawSection : undefined;
+  const rawArtifact = params.get("artifact");
+  let selected: SelectedArtifact | undefined;
+  if (rawArtifact) {
+    const slash = rawArtifact.indexOf("/");
+    if (slash > 0 && slash === rawArtifact.lastIndexOf("/")) {
+      const partSection = rawArtifact.slice(0, slash);
+      const partId = safeArtifactId(rawArtifact.slice(slash + 1));
+      if (isArtifactSection(partSection) && partId) {
+        selected = { section: partSection, id: partId };
+      }
+    } else if (section) {
+      const partId = safeArtifactId(rawArtifact);
+      if (partId) selected = { section, id: partId };
+    }
+  }
+  return { view, section, selected };
+}
+
+/** Build the updated URL while keeping unrelated query parameters such as `section` and `docs`. */
+function libraryViewHref(
+  pathname: string,
+  search: string,
+  view: LibraryView,
+  section: EvalArtifactSection | undefined,
+  selected: SelectedArtifact | undefined,
+): string {
+  const params = new URLSearchParams(search);
+  if (view === "tasks") {
+    params.delete("view");
+    params.delete("artifactSection");
+    params.delete("artifact");
+  } else {
+    params.set("view", "artifacts");
+    if (section) params.set("artifactSection", section);
+    else params.delete("artifactSection");
+    if (selected) params.set("artifact", `${selected.section}/${selected.id}`);
+    else params.delete("artifact");
+  }
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
+/** The Eval library section waits for service configuration before reading the caller's tasks or artifacts. */
 export function EvalLibrary({ userId }: { userId: string }) {
   return (
     <section
@@ -86,9 +151,76 @@ export function EvalLibrary({ userId }: { userId: string }) {
       className="grid min-h-0 min-w-0 content-start gap-3"
     >
       <RefinementAvailability userId={userId}>
-        <ConfiguredEvalLibrary userId={userId} />
+        <EvalLibraryViews userId={userId} />
       </RefinementAvailability>
     </section>
+  );
+}
+
+/** Switch between Tasks (default) and Saved artifacts while syncing query parameters. */
+function EvalLibraryViews({ userId }: { userId: string }) {
+  const searchParams = useSearchParams();
+  const urlKey = searchParams.toString();
+  const initial = parseLibraryUrl(searchParams);
+  const [nav, setNav] = useState(initial);
+  const [seenUrl, setSeenUrl] = useState(urlKey);
+  if (seenUrl !== urlKey) {
+    setSeenUrl(urlKey);
+    setNav(initial);
+  }
+
+  /** Apply and mirror view, section filter, and selected artifact in the URL. */
+  function updateNav(
+    nextView: LibraryView,
+    nextSection: EvalArtifactSection | undefined,
+    nextSelected: SelectedArtifact | undefined,
+  ) {
+    if (typeof window !== "undefined") {
+      replaceUrl(
+        libraryViewHref(window.location.pathname, window.location.search, nextView, nextSection, nextSelected),
+      );
+    }
+    setNav({ view: nextView, section: nextSection, selected: nextSelected });
+  }
+
+  const tabClass = "border-b-2 px-1 py-1.5 text-[12.5px] font-medium whitespace-nowrap";
+  const activeTab = "border-accent text-accent";
+  const idleTab = "border-transparent text-muted hover:text-text";
+
+  return (
+    <>
+      <div role="tablist" aria-label="Eval library views" className="flex items-center gap-4 border-b border-border-soft">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={nav.view === "tasks"}
+          className={cn(tabClass, nav.view === "tasks" ? activeTab : idleTab)}
+          onClick={() => updateNav("tasks", undefined, undefined)}
+        >
+          Tasks
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={nav.view === "artifacts"}
+          className={cn(tabClass, nav.view === "artifacts" ? activeTab : idleTab)}
+          onClick={() => updateNav("artifacts", nav.section, nav.selected)}
+        >
+          Saved artifacts
+        </button>
+      </div>
+      {nav.view === "artifacts" ? (
+        <EvalArtifacts
+          userId={userId}
+          section={nav.section}
+          selected={nav.selected}
+          onSectionChange={(next) => updateNav("artifacts", next, nav.selected)}
+          onSelect={(next) => updateNav("artifacts", nav.section, next)}
+        />
+      ) : (
+        <ConfiguredEvalLibrary userId={userId} />
+      )}
+    </>
   );
 }
 

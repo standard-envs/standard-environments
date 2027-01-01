@@ -1058,6 +1058,22 @@ export const refinementKeys = {
   evalLibrary: (userId: string, filters: EvalLibraryFilters = {}) => ["refinement-eval-library", userId, filters] as const,
   /** One Eval library task detail by deterministic UUID. */
   evalLibraryTask: (userId: string, taskId: string) => ["refinement-eval-library-task", userId, taskId] as const,
+  /** The prefix shared by every saved artifact list and manifest read for live notices. */
+  evalArtifactsAll: (userId: string) => ["refinement-eval-artifacts", userId] as const,
+  /** One filtered saved artifact list; a filter change asks again from the top. */
+  evalArtifacts: (userId: string, filters: EvalArtifactFilters = {}) =>
+    ["refinement-eval-artifacts", userId, "list", filters] as const,
+  /** One saved artifact manifest by section and id. */
+  evalArtifact: (userId: string, section: EvalArtifactSection, id: string) =>
+    ["refinement-eval-artifacts", userId, "detail", section, id] as const,
+  /** One saved artifact file preview pinned to a specific revision. */
+  evalArtifactFile: (
+    userId: string,
+    section: EvalArtifactSection,
+    id: string,
+    revision: string,
+    path: string,
+  ) => ["refinement-eval-artifacts", userId, "file", section, id, revision, path] as const,
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
   /** Nested under `eval` so eval live notices refresh the resume offer with its parent. */
   evalResumeForm: (userId: string, evalId: string) => ["refinement-eval", userId, evalId, "resume-form"] as const,
@@ -2155,6 +2171,271 @@ export async function fetchEvalLibrary(
 export async function fetchEvalLibraryTask(taskId: string, signal?: AbortSignal): Promise<EvalLibraryTaskDetail> {
   const path = `/refinement/eval-library/${encodeURIComponent(taskId)}`;
   return evalLibraryTaskDetailOf(await datasetJson(path, signal));
+}
+
+/** The four hosted saved artifact sections, in display order. */
+export const ARTIFACT_SECTIONS = ["eval-plans", "edd", "state-packs", "eval-builds"] as const;
+export type EvalArtifactSection = (typeof ARTIFACT_SECTIONS)[number];
+
+/** Safe artifact ID grammar shared with the API proxy and CLI. */
+export const ARTIFACT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,95}$/;
+
+const artifactSectionSchema = z.enum(ARTIFACT_SECTIONS);
+const artifactFileEntrySchema = z.object({
+  bytes: countSchema,
+  sha256: z.string(),
+  executable: z.boolean().optional(),
+});
+const artifactSummarySchema = z.object({
+  section: artifactSectionSchema,
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  source: z.record(z.string(), z.unknown()).default({}),
+  updated_at: z.string(),
+  revision: z.string(),
+  file_count: countSchema,
+  total_bytes: countSchema,
+  availability: z.string(),
+  actions: z.array(z.string()),
+});
+const artifactCountsSchema = z.object({
+  "eval-plans": countSchema,
+  edd: countSchema,
+  "state-packs": countSchema,
+  "eval-builds": countSchema,
+  total: countSchema,
+});
+const artifactListSchema = z.object({
+  format: z.literal(1),
+  items: z.array(artifactSummarySchema),
+  counts: artifactCountsSchema,
+  next: z.string().nullable(),
+});
+const artifactManifestSchema = z.object({
+  schema_version: z.number(),
+  section: artifactSectionSchema,
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  source: z.record(z.string(), z.unknown()).default({}),
+  privacy: z.record(z.string(), z.unknown()).default({}),
+  revision: z.string(),
+  file_count: countSchema,
+  total_bytes: countSchema,
+  created_at: z.string(),
+  saved_at: z.string(),
+  updated_at: z.string(),
+  files: z.record(z.string(), artifactFileEntrySchema),
+  scenario_files: z.record(z.string(), artifactFileEntrySchema).optional(),
+  gym: z.string().nullable().optional(),
+  project: z.string().nullable().optional(),
+  save_id: z.string().nullable().optional(),
+  captured_at: z.string().nullable().optional(),
+  repo: z.record(z.string(), z.unknown()).optional(),
+});
+const artifactFilePreviewSchema = z.object({
+  section: artifactSectionSchema,
+  id: z.string(),
+  revision: z.string(),
+  path: z.string(),
+  size: countSchema,
+  binary: z.boolean(),
+  truncated: z.boolean(),
+  withheld: z.boolean(),
+  text: z.string().nullable(),
+});
+
+/** One saved artifact row in the Eval library list. */
+export interface EvalArtifactSummary {
+  readonly section: EvalArtifactSection;
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly source: Readonly<Record<string, unknown>>;
+  readonly updatedAt: string;
+  readonly revision: string;
+  readonly fileCount: number;
+  readonly totalBytes: number;
+  readonly availability: string;
+  readonly actions: readonly string[];
+}
+
+/** Per-section and total counts returned by the artifact list endpoint. */
+export interface EvalArtifactCounts {
+  readonly "eval-plans": number;
+  readonly edd: number;
+  readonly "state-packs": number;
+  readonly "eval-builds": number;
+  readonly total: number;
+}
+
+/** One page of the caller's saved Eval library artifacts. */
+export interface EvalArtifactListPage {
+  readonly items: readonly EvalArtifactSummary[];
+  readonly counts: EvalArtifactCounts;
+  readonly next: string | null;
+}
+
+/** Optional filters of the saved artifact list. */
+export interface EvalArtifactFilters {
+  readonly section?: EvalArtifactSection;
+  readonly q?: string;
+  readonly limit?: number;
+}
+
+/** One declared file inside a saved artifact manifest. */
+export interface EvalArtifactFileEntry {
+  readonly path: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  readonly executable: boolean;
+}
+
+/** One owner-scoped saved artifact manifest with separate pack scenario files. */
+export interface EvalArtifactManifest {
+  readonly schemaVersion: number;
+  readonly section: EvalArtifactSection;
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly source: Readonly<Record<string, unknown>>;
+  readonly privacy: Readonly<Record<string, unknown>>;
+  readonly revision: string;
+  readonly fileCount: number;
+  readonly totalBytes: number;
+  readonly createdAt: string;
+  readonly savedAt: string;
+  readonly updatedAt: string;
+  readonly files: readonly EvalArtifactFileEntry[];
+  readonly scenarioFiles: readonly EvalArtifactFileEntry[];
+  readonly gym?: string | null;
+  readonly project?: string | null;
+  readonly saveId?: string | null;
+  readonly capturedAt?: string | null;
+  readonly repo?: Readonly<Record<string, unknown>>;
+}
+
+/** One pinned file preview response from a saved artifact revision. */
+export interface EvalArtifactFilePreview {
+  readonly section: EvalArtifactSection;
+  readonly id: string;
+  readonly revision: string;
+  readonly path: string;
+  readonly size: number;
+  readonly binary: boolean;
+  readonly truncated: boolean;
+  readonly withheld: boolean;
+  readonly text: string | null;
+}
+
+/** Check whether a value is one of the four hosted artifact sections. */
+export function isArtifactSection(value: string | null | undefined): value is EvalArtifactSection {
+  return value !== null && value !== undefined && (ARTIFACT_SECTIONS as readonly string[]).includes(value);
+}
+
+/** Build the revision-pinned CLI pull command for a saved artifact. */
+export function evalArtifactPullCommand(section: EvalArtifactSection, id: string, revision: string): string {
+  return `se eval pull ${section} ${id} --revision ${revision}`;
+}
+
+/** Convert a manifest file map into sorted entries preserving executable flags. */
+function artifactFileEntriesOf(
+  entries: Record<string, z.infer<typeof artifactFileEntrySchema>> | undefined,
+): EvalArtifactFileEntry[] {
+  if (!entries) return [];
+  return Object.entries(entries)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, entry]) => ({
+      path,
+      bytes: entry.bytes,
+      sha256: entry.sha256,
+      executable: entry.executable === true,
+    }));
+}
+
+/** Project one artifact summary record from wire JSON. */
+function artifactSummaryOf(item: z.infer<typeof artifactSummarySchema>): EvalArtifactSummary {
+  return {
+    section: item.section,
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    source: item.source,
+    updatedAt: item.updated_at,
+    revision: item.revision,
+    fileCount: item.file_count,
+    totalBytes: item.total_bytes,
+    availability: item.availability,
+    actions: item.actions,
+  };
+}
+
+/** A page of the caller's saved artifacts, newest first; `next` asks for older items. */
+export async function fetchEvalArtifacts(
+  filters: EvalArtifactFilters = {},
+  before?: string,
+  signal?: AbortSignal,
+): Promise<EvalArtifactListPage> {
+  const query = new URLSearchParams();
+  if (filters.section !== undefined) query.set("section", filters.section);
+  if (filters.q !== undefined && filters.q !== "") query.set("q", filters.q);
+  if (before) query.set("before", before);
+  if (filters.limit !== undefined) query.set("limit", String(filters.limit));
+  const asked = query.toString();
+  const document = artifactListSchema.parse(
+    await datasetJson(asked ? `/refinement/eval-artifacts?${asked}` : "/refinement/eval-artifacts", signal),
+  );
+  return {
+    items: document.items.map(artifactSummaryOf),
+    counts: document.counts,
+    next: document.next,
+  };
+}
+
+/** Read the current manifest for one saved artifact. */
+export async function fetchEvalArtifact(
+  section: EvalArtifactSection,
+  id: string,
+  signal?: AbortSignal,
+): Promise<EvalArtifactManifest> {
+  const path = `/refinement/eval-artifacts/${encodeURIComponent(section)}/${encodeURIComponent(id)}`;
+  const document = artifactManifestSchema.parse(await datasetJson(path, signal));
+  return {
+    schemaVersion: document.schema_version,
+    section: document.section,
+    id: document.id,
+    name: document.name,
+    description: document.description,
+    source: document.source,
+    privacy: document.privacy,
+    revision: document.revision,
+    fileCount: document.file_count,
+    totalBytes: document.total_bytes,
+    createdAt: document.created_at,
+    savedAt: document.saved_at,
+    updatedAt: document.updated_at,
+    files: artifactFileEntriesOf(document.files),
+    scenarioFiles: artifactFileEntriesOf(document.scenario_files),
+    gym: document.gym,
+    project: document.project,
+    saveId: document.save_id,
+    capturedAt: document.captured_at,
+    repo: document.repo,
+  };
+}
+
+/** Preview one file from a specific saved artifact revision. */
+export async function fetchEvalArtifactFile(
+  section: EvalArtifactSection,
+  id: string,
+  revision: string,
+  filePath: string,
+  signal?: AbortSignal,
+): Promise<EvalArtifactFilePreview> {
+  const query = new URLSearchParams({ revision, path: filePath });
+  const path = `/refinement/eval-artifacts/${encodeURIComponent(section)}/${encodeURIComponent(id)}/file?${query.toString()}`;
+  return artifactFilePreviewSchema.parse(await datasetJson(path, signal));
 }
 
 /** Ask an eval to stop. The page reads it again however this is answered, so the answer is not kept. */
