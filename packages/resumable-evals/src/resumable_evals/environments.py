@@ -23,11 +23,13 @@ and host names things have as seen from inside it.
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import subprocess
 import sys
-import tempfile
+import tarfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -215,21 +217,17 @@ class DockerEnvironment:
         # In place before the image's command starts its services: the clock,
         # and the randomness shim's counter directory, writable by every user
         # (Postgres runs as its own).
-        staging = Path(tempfile.mkdtemp())
-        try:
-            run_dir = staging / "resumable-evals"
-            run_dir.mkdir()
-            if self._staged_clock is not None:
-                (run_dir / "clock").write_text(self._staged_clock)
-            (run_dir / os.path.basename(CONTAINER_RANDOM)).mkdir()
-            os.chmod(run_dir / os.path.basename(CONTAINER_RANDOM), 0o777)
-            _docker(
-                "cp",
-                str(run_dir),
-                f"{self.name}:{os.path.dirname(os.path.dirname(CONTAINER_CLOCK))}/",
-            )
-        finally:
-            shutil.rmtree(staging)
+        staged = {"clock": self._staged_clock} if self._staged_clock is not None else {}
+        _docker(
+            "cp",
+            "-",
+            f"{self.name}:{os.path.dirname(os.path.dirname(CONTAINER_CLOCK))}/",
+            input=_tar(
+                os.path.basename(os.path.dirname(CONTAINER_CLOCK)),
+                staged,
+                {os.path.basename(CONTAINER_RANDOM): 0o777},
+            ),
+        )
         _docker("start", self.name)  # returns once the container's process runs
         self._running = True
         if not self.alive():  # it exited already
@@ -368,10 +366,37 @@ def check_mounts(run_args: list[str]) -> None:
                 )
 
 
-def _docker(*args: str, check: bool = True, input: str | None = None) -> str:
+def _docker(*args: str, check: bool = True, input: str | bytes | None = None) -> str:
     """Run a ``docker`` command and return its output, raising on failure if
     ``check``."""
-    p = subprocess.run(["docker", *args], capture_output=True, text=True, input=input)
+    data = input.encode() if isinstance(input, str) else input
+    p = subprocess.run(["docker", *args], capture_output=True, input=data)
     if check and p.returncode != 0:
-        raise RuntimeError(f"docker {args[0]} failed: {p.stderr.strip()}")
-    return p.stdout
+        err = p.stderr.decode(errors="replace").strip()
+        raise RuntimeError(f"docker {args[0]} failed: {err}")
+    return p.stdout.decode(errors="replace")
+
+
+def _tar(top: str, files: dict[str, str], dirs: dict[str, int]) -> bytes:
+    """A tar of directory ``top`` holding ``files`` and ``dirs`` (name to mode), for
+    ``docker cp -``, so staging needs no folder on the host."""
+    out = io.BytesIO()
+    now = time.time()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+
+        def add(name: str, mode: int, data: bytes | None = None) -> None:
+            """Add a directory, or a file when ``data`` is given, owned by root."""
+            info = tarfile.TarInfo(name)
+            info.mode, info.mtime = mode, now
+            if data is None:
+                info.type = tarfile.DIRTYPE
+            else:
+                info.size = len(data)
+            tar.addfile(info, io.BytesIO(data) if data is not None else None)
+
+        add(top, 0o755)
+        for name, text in files.items():
+            add(f"{top}/{name}", 0o644, text.encode())
+        for name, mode in dirs.items():
+            add(f"{top}/{name}", mode)
+    return out.getvalue()

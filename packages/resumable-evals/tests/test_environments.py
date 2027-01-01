@@ -1,3 +1,5 @@
+import io
+import tarfile
 import time
 
 import pytest
@@ -58,3 +60,30 @@ def test_a_container_that_exits_at_once_is_reported_without_waiting(monkeypatch)
     with pytest.raises(RuntimeError, match="did not start: boom"):
         env.start({})
     assert time.monotonic() - started < 1 and calls.count("inspect") == 1
+
+
+def test_a_container_gets_its_clock_and_random_dir_without_a_host_temp_folder(
+    monkeypatch,
+):
+    """``docker cp -`` gets a tar of the staged clock and a random dir all can write."""
+    sent = {}
+
+    def docker(*args, check=True, input=None):
+        """Keep what ``docker cp`` was handed; report the container as running."""
+        if args[0] == "cp":
+            sent["args"], sent["tar"] = args, input
+        return "true\n" if args[0] == "inspect" else ""
+
+    monkeypatch.setattr(environments, "_docker", docker)
+    env = environments.DockerEnvironment("img", "test-stage")
+    env._write_clock("1700000000.0 1.0\n")
+    env.start({})
+    assert sent["args"] == ("cp", "-", "test-stage:/run/")
+    with tarfile.open(fileobj=io.BytesIO(sent["tar"])) as tar:
+        members = {m.name: m for m in tar.getmembers()}
+        clock = tar.extractfile("resumable-evals/clock")
+        assert clock is not None and clock.read() == b"1700000000.0 1.0\n"
+    assert members["resumable-evals"].isdir()
+    assert members["resumable-evals/random"].isdir()
+    assert members["resumable-evals/random"].mode == 0o777
+    assert {m.uid for m in members.values()} == {0}
