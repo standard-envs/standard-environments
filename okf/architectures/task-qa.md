@@ -184,7 +184,7 @@ between rows (`FourRowScroll`), so a fourth row is never clipped; in a table, a 
 counts with the header (2026-10-19), and `grid` mode groups multi-column cards into visual rows
 with the list's vertical padding (`paddingTop`, plus `paddingBottom` when all rows fit). Its default
 four rows are exported as `FOUR_ROW_SCROLL_DEFAULT_ROWS` for callers that prioritize row reads.
-Settings navigation scrolls horizontally on narrow screens, and the plugin content stays within its column.
+Settings navigation lives in the contextual Settings sidebar (inside the navigation drawer on narrow screens), and the plugin content stays within its column.
 Settings passes the `GE_WEB_OPEN_SIGN_UP` flag to People; Plugins does not use it.
 Settings → Activity (owner only, 2026-11-05) counts conversational sessions by `plugin` and status,
 next to run plugins and skill2env. It reads the session rows as they are and writes nothing

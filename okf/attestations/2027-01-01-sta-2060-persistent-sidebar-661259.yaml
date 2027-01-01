@@ -96,3 +96,9 @@
   status: pass
   method: "Read okf/adrs/adr-0112-analytics-consent-choice.md (lines 1-106, in full) against web/src/components/analytics-consent.tsx (lines 180-214, AnalyticsChoicesButton). Other sources listed in adr-0112 were not modified and not re-read."
   details: "Added optional onOpen callback to AnalyticsChoicesButton so mobile Settings drawer closes before reopening the consent bar; consent storage, GTM/PostHog loading, and ConsentBar behavior are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "agent3"
+  at: "2027-01-01T08:13:41.050988Z"
+  kind: reread
+  status: pass
+  method: "Read task-qa.md lines 164-196, 356-370, 1312-1326 against web/src/app/(app)/settings/settings-sections.ts lines 1-45 and web/src/components/app-sidebar.tsx; updated line 187 to reflect the contextual Settings sidebar and mobile drawer. The rest of the 1758-line note was not re-read."
