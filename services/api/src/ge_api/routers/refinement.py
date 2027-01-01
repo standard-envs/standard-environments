@@ -1726,6 +1726,7 @@ _ARTIFACT_RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {"description": "Sign-in required"},
     404: {"description": "Eval artifact not found, or refinement is not set up"},
     409: {"description": "Revision changed or artifact unavailable"},
+    422: _REFUSED[422],
 }
 
 

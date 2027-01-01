@@ -58726,14 +58726,7 @@
             "description": "Revision changed or artifact unavailable"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
           },
           "503": {
             "description": "Refinement is unavailable"
@@ -58799,14 +58792,7 @@
             "description": "Revision changed or artifact unavailable"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
           },
           "503": {
             "description": "Refinement is unavailable"
@@ -58881,14 +58867,7 @@
             "description": "Revision changed or artifact unavailable"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
           },
           "503": {
             "description": "Refinement is unavailable"
@@ -58974,14 +58953,7 @@
             "description": "Revision changed or artifact unavailable"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
           },
           "503": {
             "description": "Refinement is unavailable"

@@ -127,6 +127,7 @@ async def test_bad_selectors_stay_local(world: World, path: str) -> None:
     """An invalid selector must not reach a signed URL."""
     reply = await world.get(OWNER, path)
     assert (reply.status_code, world.calls) == (422, [])
+    assert isinstance(reply.json()["detail"], list)
 
 
 @pytest.mark.parametrize(
@@ -149,6 +150,8 @@ async def test_owner_refusals_make_no_workflow_lookup(
     world.answer = lambda _: httpx.Response(status, json={"error": error})
     reply = await world.get(STRANGER, path)
     assert reply.status_code == status
+    if status == 422:
+        assert isinstance(reply.json()["detail"], str)
     if status == 404:
         assert reply.json() == {"detail": "Eval artifact not found"}
     (call,) = world.calls
@@ -231,3 +234,13 @@ async def test_disconnect_closes_upstream_after_first_bytes(world: World) -> Non
         await app(scope, receive, send)
     assert chunks == [b"first"]
     assert sent.closed
+
+
+def test_artifact_clients_can_receive_refusal_sentences() -> None:
+    """Generated clients must accept a refusal as well as field errors."""
+    app = FastAPI()
+    app.include_router(refinement.router)
+    paths = app.openapi()["paths"]
+    detail = f"{ROOT}/{{section}}/{{id}}"
+    for path in (ROOT, detail, f"{detail}/file", f"{detail}/archive"):
+        assert "content" not in paths[path]["get"]["responses"]["422"]
