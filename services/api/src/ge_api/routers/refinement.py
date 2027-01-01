@@ -1719,7 +1719,7 @@ async def get_refinement_eval_variation(
 
 
 ArtifactSection = Literal["eval-plans", "edd", "state-packs", "eval-builds"]
-ArtifactId = Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9._-]{0,95}$")]
+ArtifactId = Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9._-]*$")]
 ArtifactRevision = Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]
 ArtifactText = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]
 _ARTIFACT_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -1746,7 +1746,7 @@ async def list_eval_artifacts(
     section: ArtifactSection | None = None,
     q: ArtifactText | None = None,
     before: str | None = None,
-    limit: Annotated[int | None, Query(ge=1, le=_LIBRARY_PAGE_MAX)] = None,
+    limit: Annotated[int | None, Query(ge=1)] = None,
 ) -> dict[str, Any]:
     """List the caller's saved artifacts, with counts and the next page cursor."""
     params: dict[str, str | int] = {}

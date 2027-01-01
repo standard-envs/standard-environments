@@ -64,3 +64,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched these run-submission dependents for eval.artifacts, eval library and saved eval case-insensitively. No matches. Did not reread their bodies."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2067"
+  at: "2027-01-01T03:27:56.794368Z"
+  kind: reread
+  status: pass
+  method: "Checked the saved artifact section against the proxy route types and forwarding, the service pagination defaults and both ID validators. Checked service 422 behavior with signed local requests over in-memory rows. Other sections were outside this check."

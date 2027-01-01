@@ -958,10 +958,12 @@ with the same sentence as the other refinement reads.
 
 **Saved Eval library artifacts** ([ADR-0132](../adrs/adr-0132-eval-library-artifacts.md)).
 For every lane, `GET /refinement/eval-artifacts` signs the caller as owner with no
-workflows. It forwards supplied `section`, `q`, `before` and `limit` (1–500). Send
+workflows. It forwards supplied `section`, `q`, `before` and positive `limit` values.
+The service accepts up to 500 items per page and defaults to 50. Send
 `next` back as `before` with the same filters. The section is `eval-plans`, `edd`,
 `state-packs` or `eval-builds`. Append `/{section}/{id}` to read the manifest.
-IDs match `^[a-z0-9][a-z0-9._-]{0,95}$`. Append `/file` with `path` for a preview or
+The app checks IDs against `^[a-z0-9][a-z0-9._-]*$`. The service enforces the
+96-character maximum. Append `/file` with `path` for a preview or
 `/archive` for a streamed gzip tar. Both require the manifest's `revision` as 64
 lowercase hexadecimal digits. A pack lists `files` and `scenario_files` separately.
 

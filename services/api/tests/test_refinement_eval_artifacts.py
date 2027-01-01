@@ -108,13 +108,12 @@ async def test_pack_manifest_and_preview_keep_both_tables_and_file_path(
     "path",
     [
         f"{ROOT}?section=other",
-        f"{ROOT}?limit=501",
+        f"{ROOT}?limit=0",
         f"{ROOT}?q=a%00b",
         f"{ROOT}/other/id",
         f"{ROOT}/edd/_leading",
         f"{ROOT}/edd/UPPER",
         f"{ROOT}/edd/%2E%2E",
-        f"{ROOT}/edd/{'a' * 97}",
         f"{ROOT}/eval-plans/a%3Fquery",
         f"{ROOT}/eval-builds/a%23tag/archive?revision={REV}",
         f"{PACK}/file?revision={REV}",
@@ -124,7 +123,7 @@ async def test_pack_manifest_and_preview_keep_both_tables_and_file_path(
     ],
 )
 async def test_bad_selectors_stay_local(world: World, path: str) -> None:
-    """An invalid selector must not reach a signed URL."""
+    """Unsafe paths and malformed selectors must stay local."""
     reply = await world.get(OWNER, path)
     assert (reply.status_code, world.calls) == (422, [])
     assert isinstance(reply.json()["detail"], list)
@@ -133,6 +132,10 @@ async def test_bad_selectors_stay_local(world: World, path: str) -> None:
 @pytest.mark.parametrize(
     ("path", "status", "error"),
     [
+        (f"{ROOT}?limit=501", 422, "bad_request"),
+        (f"{ROOT}/edd/{'a' * 97}", 422, "bad_request"),
+        (f"{ROOT}/edd/{'a' * 97}/file?path=x&revision={REV}", 422, "bad_request"),
+        (f"{ROOT}/edd/{'a' * 97}/archive?revision={REV}", 422, "bad_request"),
         (f"{ROOT}?before=bad", 422, "bad_request"),
         (f"{ROOT}/eval-plans/p", 404, "not_found"),
         (f"{ROOT}/eval-builds/t", 409, "artifact_unavailable"),
@@ -155,6 +158,11 @@ async def test_owner_refusals_make_no_workflow_lookup(
     if status == 404:
         assert reply.json() == {"detail": "Eval artifact not found"}
     (call,) = world.calls
+    expected = httpx.URL(path.replace(ROOT, "/v1/eval-artifacts"))
+    assert call.url.path == expected.path
+    assert sorted(call.url.params.multi_items()) == sorted(
+        expected.params.multi_items()
+    )
     assert _claim(call)["owner"] == STRANGER.user_id
     assert _claim(call)["workflows"] == []
 
