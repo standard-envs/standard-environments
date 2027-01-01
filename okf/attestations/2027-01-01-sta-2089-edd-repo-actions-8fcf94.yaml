@@ -160,3 +160,15 @@
   kind: reread
   status: pass
   method: "Reread both ADRs. Checked the 20 source and ref pairs, grouping and order against refinement_edd, and branch pins, shared archives, duplicate scopes, copy accounting and cleanup against repo_tree_scan. Checked the related passages of repo-sources, run-submission and tasks.json against those functions and the CR and LF handling in _TemplateScan. Did not reread the remaining architecture or guide sections."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T14:09:00.434256Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Traced both EDD POST routes through CoreServices and repo_scans to platform_key and the path and content checks in repo_tree_scan. Checked the standalone defaults and the repository scan section of repo-sources. Did not reread the rest of repo-sources."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T14:09:00.434256Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Traced both EDD POST routes through CoreServices and repo_scans to platform_key and the path and content checks in repo_tree_scan. Checked the standalone defaults and the repository scan section of repo-sources. Did not reread the rest of repo-sources."

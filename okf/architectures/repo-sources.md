@@ -212,6 +212,8 @@ then fetches one archive per distinct commit in that group. Within each archive,
 the scanner applies the detector rules relative to each selected folder, reads
 matching file text once and charges each copy to the file and character budgets.
 EDD sends the trees in request order. The scanner's omission counts stay local.
+For both EDD routes the scanner uses the deployment's `identity.api_key_prefix`
+to detect platform keys in file paths and contents.
 Generation rejects duplicate selections before scanning, even when their roles
 or notes differ. An empty folder selects the same root as an omitted folder.
 More than 20 distinct source and `ref` pairs return 422 before lookup. A default

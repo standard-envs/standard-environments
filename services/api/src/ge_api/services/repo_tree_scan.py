@@ -86,7 +86,6 @@ _ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
 _LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum"}
 _COMPOSE = re.compile(r"(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml", re.IGNORECASE)
 _REGULAR_TYPES = {tarfile.REGTYPE, tarfile.AREGTYPE}
-_PLATFORM_KEY = platform_key(DEFAULT_KEY_PREFIX)
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,12 +230,15 @@ def _read_text(
     path: str,
     remaining: int | None,
     omitted: Counter[str],
+    *,
+    key_prefix: str = DEFAULT_KEY_PREFIX,
 ) -> str | None:
     """Keep text within budget while checking the whole member for omissions."""
     handle = tar.extractfile(member)
     if handle is None:
         raise ValueError("Repository archive member has no contents")
-    scan = LeakScan(path.lower(), _PLATFORM_KEY)
+    platform = platform_key(key_prefix)
+    scan = LeakScan(path.lower(), platform)
     decoder = codecs.getincrementaldecoder("utf-8")()
     pieces: list[str] = []
     with handle:
@@ -260,7 +262,7 @@ def _read_text(
                     pieces.clear()
                     continue
             pieces.append(text)
-    name = LeakScan("", _PLATFORM_KEY)
+    name = LeakScan("", platform)
     name.feed(path.encode())
     if scan.close() or name.close():
         omitted["credentials"] += 1
@@ -320,6 +322,7 @@ class _Folder:
 def extract_repo_tree(
     data: bytes | IO[bytes],
     *,
+    key_prefix: str = DEFAULT_KEY_PREFIX,
     budget: SourceArchiveBudget | None = None,
     folder: str | None = None,
     max_files: int | None = None,
@@ -330,6 +333,7 @@ def extract_repo_tree(
     _extract_repo_trees(
         data,
         selected=[target],
+        key_prefix=key_prefix,
         budget=budget,
         max_files=max_files,
         max_chars=max_chars,
@@ -341,6 +345,7 @@ def _extract_repo_trees(
     data: bytes | IO[bytes],
     *,
     selected: list[_Folder],
+    key_prefix: str = DEFAULT_KEY_PREFIX,
     budget: SourceArchiveBudget | None,
     max_files: int | None,
     max_chars: int | None,
@@ -387,7 +392,9 @@ def _extract_repo_trees(
             if max_files is not None and len(matches) > max_files:
                 remaining = -1
             omitted: Counter[str] = Counter()
-            text = _read_text(tar, member, "/".join(parts), remaining, omitted)
+            text = _read_text(
+                tar, member, "/".join(parts), remaining, omitted, key_prefix=key_prefix
+            )
             if text is None:
                 for target, _ in matches:
                     target.omitted.update(omitted)
@@ -416,7 +423,11 @@ class RepoScanBusy(RuntimeError):
 
 @contextmanager
 def repo_scans(
-    session: AsyncSession, principal: Principal, github: GithubApp
+    session: AsyncSession,
+    principal: Principal,
+    github: GithubApp,
+    *,
+    key_prefix: str = DEFAULT_KEY_PREFIX,
 ) -> Iterator[RepoScanner]:
     """Share a scan slot and an expansion budget across sequential source reads."""
     owner = principal.user_id
@@ -426,7 +437,12 @@ def repo_scans(
         _SCANNING.add(owner)
     try:
         yield partial(
-            _scan_repo_trees, session, principal, github, SourceArchiveBudget()
+            _scan_repo_trees,
+            session,
+            principal,
+            github,
+            SourceArchiveBudget(),
+            key_prefix=key_prefix,
         )
     finally:
         with _SCAN_LOCK:
@@ -455,12 +471,13 @@ async def scan_repo_tree(
     github: GithubApp,
     source_id: UUID,
     *,
+    key_prefix: str = DEFAULT_KEY_PREFIX,
     folder: str | None = None,
     ref: str | None = None,
     expected_commit: str | None = None,
 ) -> ScannedRepoTree:
     """Authorize the owner and scan one GitHub archive at the selected branch tip."""
-    with repo_scans(session, principal, github) as scanner:
+    with repo_scans(session, principal, github, key_prefix=key_prefix) as scanner:
         (tree,) = await scanner(
             source_id, selections=[(ref, folder)], expected_commit=expected_commit
         )
@@ -475,6 +492,7 @@ async def _scan_repo_trees(
     source_id: UUID,
     *,
     selections: list[tuple[str | None, str | None]],
+    key_prefix: str = DEFAULT_KEY_PREFIX,
     expected_commit: str | None = None,
     max_files: int | None = None,
     max_chars: int | None = None,
@@ -511,6 +529,7 @@ async def _scan_repo_trees(
                 partial(
                     _extract_repo_trees,
                     budget=budget,
+                    key_prefix=key_prefix,
                     selected=folders,
                     max_files=max_files,
                     max_chars=max_chars,

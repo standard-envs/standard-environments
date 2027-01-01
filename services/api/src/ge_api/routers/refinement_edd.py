@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ge_api.deps import (
+    CoreServices,
     CurrentUser,
     DbSession,
     Github,
@@ -374,6 +375,7 @@ async def _tree_body(
 async def _send_trees(
     principal: SessionUser,
     session: DbSession,
+    services: CoreServices,
     refinement: Refinement,
     github: Github,
     path: str,
@@ -381,7 +383,12 @@ async def _send_trees(
 ) -> dict[str, Any]:
     """Hold the scan slot through delivery and keep refusal summaries private."""
     try:
-        with repo_scans(session, principal, github) as scanner:
+        with repo_scans(
+            session,
+            principal,
+            github,
+            key_prefix=services.settings.identity.api_key_prefix,
+        ) as scanner:
             # The scan requires the caller's own connection. Refinement checks board
             # ownership at write time, since a separate lookup could race deletion.
             body = await _tree_body(scanner, sent)
@@ -415,6 +422,7 @@ async def scan_repo(
     sent: ScanRepoRequest,
     principal: SessionUser,
     session: DbSession,
+    services: CoreServices,
     github: Github,
     refinement: Refinement,
 ) -> dict[str, Any]:
@@ -422,6 +430,7 @@ async def scan_repo(
     return await _send_trees(
         principal,
         session,
+        services,
         refinement,
         github,
         f"/v1/edd/boards/{board_id}/repos/scan-tree",
@@ -439,6 +448,7 @@ async def generate_board(
     sent: GenerateBoard,
     principal: SessionUser,
     session: DbSession,
+    services: CoreServices,
     github: Github,
     refinement: Refinement,
 ) -> dict[str, Any]:
@@ -446,6 +456,7 @@ async def generate_board(
     return await _send_trees(
         principal,
         session,
+        services,
         refinement,
         github,
         f"/v1/edd/boards/{board_id}/generate-from-trees",

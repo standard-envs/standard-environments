@@ -1120,3 +1120,30 @@ async def test_generation_charges_each_alias_copy(
         ] * 2
     else:
         assert not boards.calls
+
+
+@pytest.mark.parametrize(
+    ("path", "body"), [(SCAN, SELECTOR), (GENERATE, {"repos": [SELECTOR]})]
+)
+async def test_omits_deployment_keys_from_trees(
+    boards: Boards, connected: _GitHub, path: str, body: dict[str, Any]
+) -> None:
+    """Filter both paths and file contents using the app's configured prefix."""
+    boards.services.settings.identity.api_key_prefix = "acme-sk-"
+    synthetic = "acme-sk-0123456789ab." + "x" * 32
+    connected.routes[_ARCHIVE] = (
+        200,
+        _archive(
+            {
+                "app/main.py": b"pass",
+                "app/settings.py": f"key = '{synthetic}'".encode(),
+                f"app/{synthetic}.py": b"pass",
+            }
+        ),
+    )
+    answer = await boards.ask("POST", path, body)
+    assert answer.status_code == 200
+    (call,) = boards.calls
+    payload = json.loads(call.content)
+    tree = payload if path == SCAN else payload["repos"][0]
+    assert tree["files"] == {"main.py": "pass"}
