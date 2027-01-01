@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-2100-eval-artifact-actions"
+  at: "2027-01-01T07:16:12.007903Z"
+  kind: reread
+  status: pass
+  method: "At rebased 879f56b29, read the changed Eval library sections and the two guide blocks against the authenticated task and matching-manifest render branches, the SessionUser dependency, the revision and UUID handling, artifact write recovery, and the query and URL cleanup code. The inspection overview from the base remains in the seed."
+  details: "Document owner build Save to library and the saved artifact link, the exact-revision Delete confirmation, recovery after refusals or uncertain replies, and saved-list and selection updates."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2100-eval-artifact-actions"
+  at: "2027-01-01T07:16:12.007903Z"
+  kind: reread
+  status: pass
+  method: "At rebased 879f56b29, read the changed Eval library sections and the two guide blocks against the authenticated task and matching-manifest render branches, the SessionUser dependency, the revision and UUID handling, artifact write recovery, and the query and URL cleanup code. The inspection overview from the base remains in the seed."
+  details: "Document owner build Save to library and the saved artifact link, the exact-revision Delete confirmation, recovery after refusals or uncertain replies, and saved-list and selection updates."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2100-eval-artifact-actions"
+  at: "2027-01-01T07:16:12.007903Z"
+  kind: reread
+  status: pass
+  method: "At rebased 879f56b29, read the changed Eval library sections and the two guide blocks against the authenticated task and matching-manifest render branches, the SessionUser dependency, the revision and UUID handling, artifact write recovery, and the query and URL cleanup code. The inspection overview from the base remains in the seed."
+  details: "Document owner build Save to library and the saved artifact link, the exact-revision Delete confirmation, recovery after refusals or uncertain replies, and saved-list and selection updates."

@@ -91,6 +91,7 @@ sources:
   - resource: "web/src/components/refinement-availability.tsx"
   - resource: "web/src/app/(app)/tasks/evals-list.tsx"
   - resource: "web/src/app/(app)/tasks/eval-artifacts.tsx"
+  - resource: "web/src/app/(app)/tasks/eval-artifact-write.ts"
   - resource: "web/src/app/(app)/tasks/evals/[evalId]/eval-files.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/page.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.tsx"
@@ -1040,6 +1041,17 @@ selector as a shell argument.
 the selected file's revision and sits outside that refresh. If an explicit preview refetch
 fails and leaves cached data, the preview stays visible with **Retry**.
 
+On every lane, the owner artifact manifest offers **Delete** once the read validates
+the selected section, ID and revision. The dialog displays a revision prefix and
+pins the full revision and request UUID. **Keep** closes the dialog. **Retry delete**
+resubmits the same request after a network failure, an unreadable success, a 408,
+429 or 5xx response. A revision conflict offers **Reload manifest** and requires
+fresh confirmation after that read succeeds. A failed reload keeps the conflict
+visible. Other refusals keep the selected manifest and dialog open. A successful
+delete evicts the manifest cache entry, invalidates the owner's saved lists and
+counts, clears the matching URL selection and shows **Artifact deleted.** (STA-2100).
+The save and delete controls accept one submission at a time.
+
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
 UUID for owner-only isolation, and refreshes live on `refinement_evals:<user_id>`. Missing
@@ -1052,6 +1064,11 @@ when `has_map`/`map_eval` is present), confirmed/unconfirmed publication history
 `safeHttpsUrl`-filtered PR links, gate rounds via `RoundLine` and `fetchEvalReasons`, and
 original task files via `TaskFilesBrowser` (`eval-files.tsx`) with `All files`/`Tests`
 filtering plus binary, >256 KB truncated, withheld, `still_running` and `files_lost` states.
+On every lane, the owner's task page offers **Save to library** once the task loads.
+**Retry save** reuses the request UUID after the same unconfirmed outcomes as deletion.
+Other write refusals leave the task details open. On success the page invalidates the
+owner's saved artifact queries and **Open saved artifact** opens the manifest with
+`view=artifacts`, `artifactSection=eval-builds` and the returned ID as `artifact` (STA-2100).
 When a confirmed publication receipt names an `evals/<name>` folder and repository ID (or
 legacy repository name), `EvalLibraryFilesSection` (`eval-library-compare.tsx`, STA-1899)
 adds lazy **Original**, **Current (Git)** and **Compare** views over `fetchCommittedEvalTree`

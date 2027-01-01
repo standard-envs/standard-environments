@@ -183,6 +183,14 @@ function EvalLibraryViews({ userId }: { userId: string }) {
     setNav({ view: nextView, section: nextSection, selected: nextSelected });
   }
 
+  /** Clear the deleted selection while preserving any newer filter or navigation. */
+  function clearDeleted(artifact: SelectedArtifact) {
+    const current = parseLibraryUrl(new URLSearchParams(window.location.search));
+    if (current.view === "artifacts" && current.selected?.section === artifact.section && current.selected.id === artifact.id) {
+      updateNav("artifacts", current.section, undefined);
+    }
+  }
+
   const tabClass = "border-b-2 px-1 py-1.5 text-[12.5px] font-medium whitespace-nowrap";
   const activeTab = "border-accent text-accent";
   const idleTab = "border-transparent text-muted hover:text-text";
@@ -214,6 +222,7 @@ function EvalLibraryViews({ userId }: { userId: string }) {
           selected={nav.selected}
           onSectionChange={(next) => updateNav("artifacts", next, nav.selected)}
           onSelect={(next) => updateNav("artifacts", nav.section, next)}
+          onDeleted={clearDeleted}
         />
       ) : (
         <ConfiguredEvalLibrary userId={userId} />

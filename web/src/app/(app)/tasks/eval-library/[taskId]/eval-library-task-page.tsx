@@ -1,8 +1,8 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
 import { safeHttpsUrl } from "@/components/source-browser";
@@ -17,12 +17,14 @@ import {
   fetchEvalLibraryTask,
   fetchEvalReasons,
   refinementKeys,
+  saveEvalBuildArtifact,
 } from "@/data/refinement-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { formatRelative } from "@/lib/utils";
 
+import { artifactWriteFailure } from "../../eval-artifact-write";
 import { builderWords, EvalChip, evalHref, isGoing, plain } from "../../evals-list";
 import { TASK_WORDS } from "../../evals/[evalId]/eval-page";
 import { RoundLine } from "../../evals/[evalId]/eval-round";
@@ -113,16 +115,56 @@ function EvalLibraryTaskView({ userId, taskId }: { readonly userId: string; read
           {data?.task.name ?? "Eval library task"}
         </h1>
         {data ? <TaskStatusChip task={data.task} /> : null}
-        {data ? (
-          <Link className="button-secondary ml-auto" href={evalHref(data.eval.id)}>
-            Open eval
-          </Link>
-        ) : null}
+        {data ? <Link className="button-secondary ml-auto" href={evalHref(data.eval.id)}>Open eval</Link> : null}
+        {data ? <SaveEvalBuildAction userId={userId} taskId={taskId} /> : null}
       </header>
       <div className="space-y-3 p-4">
         {data && read.isError ? <Failure text="Could not refresh this task." onRetry={retry} /> : null}
         {body}
       </div>
+    </>
+  );
+}
+
+/** Save this owned task and link to its artifact in the library. */
+function SaveEvalBuildAction({ userId, taskId }: { readonly userId: string; readonly taskId: string }) {
+  const queryClient = useQueryClient();
+  const submitting = useRef(false);
+  const save = useMutation({
+    mutationFn: /** Submit the selected task with the request UUID for this attempt. */ (requestId: string) =>
+      saveEvalBuildArtifact(taskId, { request_id: requestId }),
+    onSuccess: /** Mark the owner's library queries stale before opening the saved copy. */ () => {
+      void queryClient.invalidateQueries({ queryKey: refinementKeys.evalArtifactsAll(userId) });
+    },
+    onSettled: /** Release the submission guard when the request finishes. */ () => { submitting.current = false; },
+  });
+  const failure = save.error ? artifactWriteFailure(save.error) : undefined;
+  const retry = failure?.recovery === "retry";
+  const target = save.data && new URLSearchParams({
+    section: "eval-library",
+    view: "artifacts",
+    artifactSection: "eval-builds",
+    artifact: save.data.id,
+  });
+
+  /** Reuse the request UUID when the previous write might already have committed. */
+  function submit() {
+    if (submitting.current) return;
+    submitting.current = true;
+    save.mutate((retry ? save.variables : undefined) ?? crypto.randomUUID());
+  }
+
+  return (
+    <>
+      <button type="button" className="button-primary" disabled={save.isPending} onClick={submit}>
+        {save.isPending ? "Saving…" : retry ? "Retry save" : "Save to library"}
+      </button>
+      {failure ? <Failure text={failure.message} /> : null}
+      {target ? (
+        <p role="status" className="flex flex-wrap items-center gap-2 text-xs text-ok">
+          Build saved. <Link className="text-accent underline" href={`/tasks?${target}`}>Open saved artifact</Link>
+        </p>
+      ) : null}
     </>
   );
 }

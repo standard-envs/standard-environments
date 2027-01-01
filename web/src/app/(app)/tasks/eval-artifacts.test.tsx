@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { refinementKeys } from "@/data/refinement-client";
 import * as statusApi from "@/data/refinement-status-client";
@@ -15,6 +15,8 @@ const NOTICE = `refinement_evals:${USER}`;
 const REV_ONE = "a".repeat(64);
 const REV_TWO = "b".repeat(64);
 const UNAVAILABLE = "Refinement is unavailable. Try again later.";
+const PACK_PATH = "/refinement/eval-artifacts/state-packs/demo-pack";
+const PACK_URL = "/tasks?section=eval-library&view=artifacts&artifactSection=state-packs&artifact=demo-pack";
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
@@ -86,18 +88,25 @@ function rawPackManifest(over: Record<string, unknown> = {}) {
   };
 }
 
-function mockBackend(handler: (pathname: string, params: URLSearchParams) => Answer | Promise<Answer>) {
+/** Route artifact reads and optionally handle a confirmed write. */
+function mockBackend(
+  handler: (pathname: string, params: URLSearchParams) => Answer | Promise<Answer>,
+  post?: (pathname: string, body: unknown) => Answer | Promise<Answer>,
+) {
   const calls: { pathname: string; params: URLSearchParams }[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://localhost");
-      if ((init?.method ?? "GET") !== "GET") {
-        throw new Error(`unexpected method ${init?.method} ${url.pathname}`);
-      }
       const pathname = url.pathname.replace(/^\/api\/ge/, "");
-      calls.push({ pathname, params: url.searchParams });
-      const answer = await handler(pathname, url.searchParams);
+      let answer: Answer;
+      if (init?.method === "POST" && post) {
+        answer = await post(pathname, JSON.parse(String(init.body)));
+      } else {
+        if ((init?.method ?? "GET") !== "GET") throw new Error(`unexpected method ${init?.method} ${pathname}`);
+        calls.push({ pathname, params: url.searchParams });
+        answer = await handler(pathname, url.searchParams);
+      }
       return new Response(JSON.stringify(answer.body), {
         status: answer.status ?? 200,
         headers: { "Content-Type": "application/json" },
@@ -107,11 +116,40 @@ function mockBackend(handler: (pathname: string, params: URLSearchParams) => Ans
   return calls;
 }
 
-function renderLibrary(url = "/tasks?section=eval-library", client?: QueryClient) {
+/** Mount the library at the supplied URL as an authenticated owner. */
+function renderLibrary(url = "/tasks?section=eval-library", client?: QueryClient, userId = USER) {
   window.history.replaceState({}, "", url);
   const { client: made, Wrapper } = liveWrapper(client);
-  return { client: made, ...render(<EvalLibrary userId={USER} />, { wrapper: Wrapper }) };
+  return { client: made, ...render(<EvalLibrary userId={userId} />, { wrapper: Wrapper }) };
 }
+
+const dialogPrototype = HTMLDialogElement.prototype;
+const nativeShowModal = Object.getOwnPropertyDescriptor(dialogPrototype, "showModal");
+const nativeClose = Object.getOwnPropertyDescriptor(dialogPrototype, "close");
+
+beforeAll(/** Supply modal open/close in jsdom; the browser handles focus and modality. */ () => {
+  Object.defineProperties(dialogPrototype, {
+    showModal: {
+      configurable: true,
+      value: /** Expose the dialog to accessibility queries. */ function showModal(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value: /** Hide the dismissed dialog. */ function close(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+});
+
+afterAll(/** Restore the dialog prototype. */ () => {
+  if (nativeShowModal) Object.defineProperty(dialogPrototype, "showModal", nativeShowModal);
+  else Reflect.deleteProperty(dialogPrototype, "showModal");
+  if (nativeClose) Object.defineProperty(dialogPrototype, "close", nativeClose);
+  else Reflect.deleteProperty(dialogPrototype, "close");
+});
 
 beforeEach(() => {
   vi.spyOn(statusApi, "fetchRefinementStatus").mockResolvedValue({ configured: true });
@@ -126,7 +164,7 @@ afterEach(() => {
   window.history.replaceState({}, "", "/");
 });
 
-it("keeps Tasks as default, switches to Saved artifacts with URL sync, and has no Save/Delete buttons", async () => {
+it("keeps Tasks as default, switches to Saved artifacts with URL sync, and offers no writes without a selection", async () => {
   const calls = mockBackend((pathname) => {
     if (pathname === "/refinement/eval-library") {
       return { body: { format: 1, library_tasks: [], library_projects: [], total: 0, next: null } };
@@ -602,6 +640,143 @@ it.each([
 
   expect(await screen.findByText("Could not load this artifact.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+});
+
+it("confirms the selected revision and retries the same delete before refreshing lists and closing the manifest", async () => {
+  let deleted = false;
+  const requests: unknown[] = [];
+  mockBackend((pathname) => {
+    if (pathname === PACK_PATH) return { body: rawPackManifest() };
+    if (pathname === "/refinement/eval-artifacts") {
+      return {
+        body: rawListPage(deleted ? [] : [rawSummary()], {
+          counts: { "eval-plans": 0, edd: 0, "state-packs": deleted ? 0 : 1, "eval-builds": 0, total: deleted ? 0 : 1 },
+        }),
+      };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  }, (pathname, body) => {
+    expect(pathname).toBe(`${PACK_PATH}/delete`);
+    requests.push(body);
+    if (requests.length === 1) return { status: 503, body: { detail: UNAVAILABLE } };
+    deleted = true;
+    return { body: { section: "state-packs", id: "demo-pack", revision: REV_ONE } };
+  });
+
+  const user = userEvent.setup();
+  const { client } = renderLibrary(`${PACK_URL}&docs=library`);
+  const open = await screen.findByRole("button", { name: "Delete" }, { timeout: 300 });
+  await user.click(open);
+  const confirm = within(screen.getByRole("dialog", { name: "Delete saved artifact?" }));
+  expect(confirm.getByText("state-packs/demo-pack")).toBeVisible();
+  expect(confirm.getByText(`${REV_ONE.slice(0, 12)}…`)).toBeVisible();
+  expect(requests).toEqual([]);
+  await user.click(confirm.getByRole("button", { name: "Keep" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(requests).toEqual([]);
+
+  await user.click(open);
+  const submit = within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" });
+  act(/** Two activations before the pending state can paint. */ () => {
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+  });
+  expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(screen.getByText("initial_state/board.json")).toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).get("artifact")).toBe("demo-pack");
+  const first = requests[0];
+  expect(first).toEqual({ confirm: true, expected_version: REV_ONE, request_id: expect.stringMatching(/^[\da-f-]{36}$/) });
+
+  await user.click(screen.getByRole("button", { name: "Retry delete" }));
+  expect(await screen.findByText("Artifact deleted.")).toBeVisible();
+  expect(requests).toEqual([first, first]);
+  expect(screen.queryByRole("region", { name: "Artifact detail" })).not.toBeInTheDocument();
+  const remaining = new URLSearchParams(window.location.search);
+  expect(remaining.has("artifact")).toBe(false);
+  expect(remaining.get("artifactSection")).toBe("state-packs");
+  expect(remaining.get("docs")).toBe("library");
+  expect(client.getQueryData(refinementKeys.evalArtifact(USER, "state-packs", "demo-pack"))).toBeUndefined();
+  expect(await screen.findByText("No saved artifacts match.")).toBeVisible();
+  expect(await screen.findByRole("button", { name: /State packs\s*0/ })).toBeVisible();
+});
+
+it("keeps a lab owner's confirmed revision pinned through a live update and requires a new confirmation after reload", async () => {
+  const lab = identityStore.PRESETS.lab;
+  identityStore.setIdentity(lab);
+  let manifest: Answer = { body: rawPackManifest() };
+  let response: Answer = { status: 409, body: { detail: "revision_changed" } };
+  const requests: unknown[] = [];
+  mockBackend((pathname) => {
+    if (pathname === PACK_PATH) return manifest;
+    if (pathname === "/refinement/eval-artifacts") return { body: rawListPage([rawSummary()]) };
+    throw new Error(`unexpected path ${pathname}`);
+  }, (_pathname, body) => {
+    requests.push(body);
+    return response;
+  });
+  const user = userEvent.setup();
+  renderLibrary(PACK_URL, undefined, lab.userId);
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+  const dialog = within(screen.getByRole("dialog"));
+  manifest = { body: rawPackManifest({ revision: REV_TWO }) };
+  act(() => emitChange([`refinement_evals:${lab.userId}`]));
+  expect(await screen.findByText(REV_TWO)).toBeInTheDocument();
+  expect(dialog.getByText(`${REV_ONE.slice(0, 12)}…`)).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Delete" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("This artifact changed.");
+  expect(requests[0]).toMatchObject({ confirm: true, expected_version: REV_ONE });
+  expect(dialog.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+
+  await user.click(dialog.getByRole("button", { name: "Keep" }));
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  expect(dialog.getByRole("button", { name: "Reload manifest" })).toBeVisible();
+  expect(dialog.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+
+  manifest = { status: 503, body: { detail: UNAVAILABLE } };
+  await user.click(dialog.getByRole("button", { name: "Reload manifest" }));
+  expect(await dialog.findByText("Could not refresh this artifact.")).toBeVisible();
+  expect(screen.getByText(REV_TWO)).toBeInTheDocument();
+  expect(requests).toHaveLength(1);
+
+  manifest = { body: rawPackManifest({ revision: REV_TWO }) };
+  await user.click(dialog.getByRole("button", { name: "Reload manifest" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(requests).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  const next = within(screen.getByRole("dialog"));
+  expect(next.getByText(`${REV_TWO.slice(0, 12)}…`)).toBeVisible();
+  response = { body: { section: "state-packs", id: "demo-pack", revision: REV_TWO } };
+  await user.click(next.getByRole("button", { name: "Delete" }));
+  expect(await screen.findByText("Artifact deleted.")).toBeVisible();
+  expect(requests[1]).toMatchObject({ confirm: true, expected_version: REV_TWO });
+  expect(requests[1]).not.toMatchObject({ request_id: (requests[0] as { request_id: string }).request_id });
+});
+
+it.each([
+  [403, "Add your first and last name in Settings → Profile to contribute.", "Add your first and last name"],
+  [404, "Eval artifact not found", "The item could not be found."],
+  [409, "artifact_in_use", "This artifact is in use."],
+  [409, "artifact_unavailable", "This artifact is unavailable."],
+  [409, "request_conflict", "This request conflicts with an earlier change."],
+])("keeps the selected manifest and dialog when delete returns %i %s", async (status, detail, message) => {
+  mockBackend((pathname) => {
+    if (pathname === PACK_PATH) return { body: rawPackManifest() };
+    if (pathname === "/refinement/eval-artifacts") return { body: rawListPage([rawSummary()]) };
+    throw new Error(`unexpected path ${pathname}`);
+  }, () => ({ status, body: { detail } }));
+  const user = userEvent.setup();
+  renderLibrary(PACK_URL);
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+  const dialog = within(screen.getByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "Delete" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(message);
+  expect(dialog.queryByRole("button", { name: "Retry delete" })).not.toBeInTheDocument();
+  expect(dialog.queryByRole("button", { name: "Reload manifest" })).not.toBeInTheDocument();
+  await user.click(dialog.getByRole("button", { name: "Keep" }));
+  expect(screen.getByText("initial_state/board.json")).toBeVisible();
+  expect(new URLSearchParams(window.location.search).get("artifact")).toBe("demo-pack");
 });
 
 it("ignores invalid artifact URL parameters safely", async () => {
