@@ -122,15 +122,11 @@ and three `write` routes. STA-2091 calls all seven from
 STA-2095 adds trace search and three stateless preview POSTs as `api-read`,
 plus scope, convert and checks as `write`. The preview marks are in
 `web/scripts/rest-inventory.marks.json`.
-STA-2098 calls all seven from `web/src/data/eval-planner-client.ts`, so the
-trace search and the three previews are `page-read` and scope, convert and
-checks stay `write`.
-
-STA-2098 calls seven more from the same file: `GET /refinement/eval-planner/traces`
-and POST `/scope`, `/convert`, `/checks`, `/brief`, `/scaffold-preview` and
-`/gym-preview` on a plan. The generator lists the traces query as an unmatched
-template. The seven operations arrive in `services/api/openapi.json` with
-STA-2095, so none of them has a row here yet.
+STA-2098 calls all seven (`GET /refinement/eval-planner/traces` and POST
+`/scope`, `/convert`, `/checks`, `/brief`, `/scaffold-preview` and
+`/gym-preview` on `/refinement/eval-planner/plans/{plan_id}`) from
+`web/src/data/eval-planner-client.ts`, so the trace search and the three
+previews are `page-read` and scope, convert and checks stay `write`.
 
 STA-1898 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/evals/{eval_id}/resume-form` (`page-read`) and `POST /refinement/evals/{eval_id}/resume` (`write`). The form supplies the workflow and lane for the existing credentials read, and the write accepts optional credential IDs by role.
 

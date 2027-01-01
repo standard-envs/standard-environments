@@ -1,7 +1,7 @@
 - note: "okf/architectures/rest-inventory.md"
-  by: "agent9/sta-2098"
-  at: "2027-01-01T07:15:30.178978Z"
+  by: "agent4/sta-2098"
+  at: "2027-01-01T07:19:42.918804Z"
   kind: reread
   status: pass
-  method: "Read the STA-2095 and STA-2098 paragraphs at lines 117-126 against web/rest-inventory.json rows for the fourteen eval-planner paths and the generator output. Did not re-read the rest of the note."
-  details: "STA-2098 calls the seven STA-2095 routes, so traces and the three previews are page-read."
+  method: "Read the STA-2072/STA-2095/STA-2098 paragraphs at lines 119-129 against web/rest-inventory.json lines 265-278 and refinement_eval_planner.py route decorators; did not re-read the rest of the note."
+  details: "Removed stale pre-rebase STA-2098 paragraph contradicting the merged STA-2095 inventory rows; listed all seven paths as page-read (traces, brief, scaffold-preview, gym-preview) or write (scope, convert, checks)."
