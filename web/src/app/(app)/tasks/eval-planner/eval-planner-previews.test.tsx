@@ -114,6 +114,7 @@ describe("EvalPlannerPreviews", () => {
   it("refuses an invalid plan id before any request", () => {
     render(frame(<EvalPlannerPreviews userId="u1" planId="Bad Id" />));
     expect(screen.getByText(/invalid plan id/)).toBeInTheDocument();
+    expect(screen.queryByText("Loading preview.")).not.toBeInTheDocument();
     expect(brief).not.toHaveBeenCalled();
     expect(scaffold).not.toHaveBeenCalled();
     expect(gym).not.toHaveBeenCalled();
