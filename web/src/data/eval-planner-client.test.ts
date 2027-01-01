@@ -199,6 +199,16 @@ describe("eval planner client", () => {
     expect(conflict.conflict).toEqual({ error: "newer_version", summary: "stale", version: 7 });
   });
 
+  it("keeps an extra key on a structured 409", async () => {
+    answer(409, { detail: { error: "newer_version", summary: "stale", version: 7, extra: "x" } });
+    const error = await updateEvalPlan("plan-1", {
+      request_id: "req-8",
+      expected_version: 4,
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(EvalPlannerConflictError);
+    expect((error as EvalPlannerConflictError).conflict.version).toBe(7);
+  });
+
   it("keeps a string 409 as a plain DatasetRequestError", async () => {
     answer(409, { detail: "repeated request" });
     const error = await createEvalPlan({ request_id: "req-7", name: "Draft" }).catch(
