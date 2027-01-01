@@ -18,6 +18,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2048"
   - "https://linear.app/standard-environments/issue/STA-2067"
   - "https://linear.app/standard-environments/issue/STA-2084"
+  - "https://linear.app/standard-environments/issue/STA-2090"
 ---
 
 # ADR-0132: Read and manage Eval library artifacts through the owner's account
@@ -40,10 +41,12 @@ On a revision conflict, fetch the manifest again before choosing what to downloa
 Stream the gzip tar through the app and close the service connection when the
 reader leaves. Clients must discard interrupted downloads.
 
-Require the owner's browser session for saves and deletions. Send a request
-UUID with each change so the owner can retry it after a lost response. Pin a
-plan save to the draft version and a deletion to the manifest revision.
-A build save selects the task by UUID.
+A state-pack manifest adds the pack's opening fields: `gym`, `project`,
+`save_id`, `captured_at`, `repo` and `scenario_files`. `privacy` lists `tier`,
+`sanitized`, `redacted`, `contains_db_dump` and `excluded_count`. The Saved
+artifacts view shows those fields for a state pack and labels the copy
+**Browse & pull only**. That label is not permission to run the pack.
+
 
 ## Consequences
 

@@ -9,6 +9,7 @@ import {
   fetchEvalBuildForm,
   fetchEvalForm,
   fetchEvalArtifact,
+  statePackOverviewOf,
   fetchEvalArtifactFile,
   fetchEvalArtifacts,
   fetchEvalLibrary,
@@ -2107,6 +2108,106 @@ it("reads saved eval artifact list, manifest with both pack tables, and file pre
   expect(isArtifactSection("eval-builds")).toBe(true);
   expect(isArtifactSection("bogus")).toBe(false);
   expect(refinementKeys.evalArtifactsAll("u1")).toEqual(["refinement-eval-artifacts", "u1"]);
+});
+
+it("projects a hosted state-pack manifest and tolerates missing pack fields", async () => {
+  mockFetch(200, {
+    schema_version: 1,
+    section: "state-packs",
+    id: "pack.v1",
+    name: "Pack One",
+    description: "Saved pack",
+    source: { kind: "state_pack", id: "pack.v1", gym: "shop", work_repo: "example/shop", base_sha: "abc1234" },
+    privacy: { tier: "shared", sanitized: true, redacted: true, contains_db_dump: false, excluded_count: 2 },
+    revision: ARTIFACT_REV,
+    file_count: 4,
+    total_bytes: 2048,
+    created_at: "2026-12-29T10:00:00Z",
+    saved_at: "2026-12-30T09:00:00Z",
+    updated_at: "2026-12-30T10:00:00Z",
+    gym: "shop",
+    project: "checkout",
+    save_id: "save-1",
+    captured_at: "2026-12-29T09:00:00Z",
+    repo: { work_repo: "example/shop", base_ref: "main", base_sha: "abc1234", issue_count: 4 },
+    files: {
+      "initial_state/board.json": { bytes: 10, sha256: "1".repeat(64) },
+      "initial_state/application.dump": { bytes: 20, sha256: "2".repeat(64) },
+      "initial_state/prior-job.json": { bytes: 30, sha256: "3".repeat(64) },
+      "initial_state/notes.bundle": { bytes: 40, sha256: "4".repeat(64) },
+    },
+    scenario_files: {
+      "scenario/advance.sh": { bytes: 50, sha256: "5".repeat(64), executable: true },
+      "scenario/readme.txt": { bytes: 60, sha256: "6".repeat(64), executable: false },
+    },
+    prod_ready: { ready: false, reasons: ["dump present", 7] },
+  });
+  const full = statePackOverviewOf(await fetchEvalArtifact("state-packs", "pack.v1"));
+  expect(full.privacy).toEqual({
+    tier: "shared",
+    sanitized: true,
+    redacted: true,
+    containsDbDump: false,
+    excludedCount: 2,
+    sanitizedBy: undefined,
+  });
+  expect(full.readiness).toEqual({ ready: false, reasons: ["dump present"] });
+  expect(full).toMatchObject({
+    gym: "shop",
+    project: "checkout",
+    repository: "example/shop",
+    baseRef: "main",
+    baseSha: "abc1234",
+    sourceKind: "state_pack",
+    sourceId: "pack.v1",
+  });
+  expect(full.content).toEqual({
+    initialStateFiles: 4,
+    scenarioFiles: 2,
+    executableScenarios: 1,
+    hasDump: true,
+    hasPriorJob: true,
+    attachmentCount: 1,
+    issueCount: 4,
+  });
+
+  mockFetch(200, {
+    schema_version: 1,
+    section: "state-packs",
+    id: "pack.v1",
+    name: "Pack One",
+    description: "",
+    source: { note: { nested: true } },
+    privacy: { tier: 3, sanitized: "yes", contains_db_dump: 1 },
+    revision: ARTIFACT_REV,
+    file_count: 0,
+    total_bytes: 0,
+    created_at: "",
+    saved_at: "",
+    updated_at: "",
+    files: {},
+    prod_ready: { reasons: ["no ready flag"] },
+  });
+  const sparse = statePackOverviewOf(await fetchEvalArtifact("state-packs", "pack.v1"));
+  expect(sparse.privacy).toEqual({
+    tier: undefined,
+    sanitized: undefined,
+    redacted: undefined,
+    containsDbDump: undefined,
+    excludedCount: undefined,
+    sanitizedBy: undefined,
+  });
+  expect(sparse.readiness).toBeUndefined();
+  expect(sparse.gym).toBeUndefined();
+  expect(sparse.repository).toBeUndefined();
+  expect(sparse.content).toMatchObject({
+    initialStateFiles: 0,
+    scenarioFiles: 0,
+    hasDump: false,
+    hasPriorJob: false,
+    attachmentCount: 0,
+    issueCount: undefined,
+  });
 });
 
 it("surfaces 409 conflict status from saved artifact file previews", async () => {

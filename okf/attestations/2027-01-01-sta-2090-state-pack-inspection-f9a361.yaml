@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T04:33:24.035531Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against refinement-client.ts statePackOverviewOf and eval-artifact-pack-overview.tsx; did not re-read the rest of trace-data.md beyond the saved-artifacts section"
+  details: "State pack overview fields and Browse & pull only label"
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T04:33:24.035531Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against refinement-client.ts statePackOverviewOf and eval-artifact-pack-overview.tsx; did not re-read the rest of trace-data.md beyond the saved-artifacts section"
+  details: "State pack overview fields and Browse & pull only label"

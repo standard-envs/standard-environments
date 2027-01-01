@@ -2234,6 +2234,8 @@ const artifactManifestSchema = z.object({
   save_id: z.string().nullable().optional(),
   captured_at: z.string().nullable().optional(),
   repo: z.record(z.string(), z.unknown()).optional(),
+  // Not in the hosted projection today; kept when a later service adds it.
+  prod_ready: z.record(z.string(), z.unknown()).optional(),
 });
 const artifactFilePreviewSchema = z.object({
   section: artifactSectionSchema,
@@ -2315,6 +2317,52 @@ export interface EvalArtifactManifest {
   readonly saveId?: string | null;
   readonly capturedAt?: string | null;
   readonly repo?: Readonly<Record<string, unknown>>;
+  /** Present only when the service sends it; the hosted projection omits it today. */
+  readonly prodReady?: StatePackReadiness;
+}
+
+/** Privacy fields the hosted state-pack projection is allowed to emit. */
+export interface StatePackPrivacy {
+  readonly tier?: string;
+  readonly sanitized?: boolean;
+  readonly redacted?: boolean;
+  readonly containsDbDump?: boolean;
+  readonly excludedCount?: number;
+  /** Absent from the hosted projection; shown only when a manifest carries it. */
+  readonly sanitizedBy?: string;
+}
+
+/** Readiness the local inspector computes; the hosted read does not send it. */
+export interface StatePackReadiness {
+  readonly ready: boolean;
+  readonly reasons: readonly string[];
+}
+
+/** Counts derived from the hosted state-pack manifest, not a second request. */
+export interface StatePackContent {
+  readonly initialStateFiles: number;
+  readonly scenarioFiles: number;
+  readonly executableScenarios: number;
+  readonly hasDump: boolean;
+  readonly hasPriorJob: boolean;
+  readonly attachmentCount: number;
+  readonly issueCount?: number;
+}
+
+/** Structured read of one state-pack manifest for the inspection overview. */
+export interface StatePackOverview {
+  readonly privacy: StatePackPrivacy;
+  readonly readiness?: StatePackReadiness;
+  readonly gym?: string;
+  readonly project?: string;
+  readonly repository?: string;
+  readonly baseRef?: string;
+  readonly baseSha?: string;
+  readonly createdAt?: string;
+  readonly capturedAt?: string;
+  readonly sourceKind?: string;
+  readonly sourceId?: string;
+  readonly content: StatePackContent;
 }
 
 /** One pinned file preview response from a saved artifact revision. */
@@ -2428,6 +2476,71 @@ export async function fetchEvalArtifact(
     saveId: document.save_id,
     capturedAt: document.captured_at,
     repo: document.repo,
+    prodReady: readinessOf(document.prod_ready),
+  };
+}
+
+/** Read one optional string, dropping empty and non-string values. */
+function packText(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** Read one optional boolean only when the wire value is a real boolean. */
+function packFlag(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/** Read one optional non-negative count, dropping anything else. */
+function packCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Project readiness only when `ready` is a boolean; reasons stay strings. */
+function readinessOf(value: Readonly<Record<string, unknown>> | undefined): StatePackReadiness | undefined {
+  if (!value || typeof value.ready !== "boolean") return undefined;
+  const reasons = Array.isArray(value.reasons)
+    ? value.reasons.filter((reason): reason is string => typeof reason === "string" && reason !== "")
+    : [];
+  return { ready: value.ready, reasons };
+}
+
+/**
+ * Project the state-pack inspection fields from one manifest.
+ * Missing and mistyped keys are omitted so a partial document still renders.
+ */
+export function statePackOverviewOf(manifest: EvalArtifactManifest): StatePackOverview {
+  const privacy = manifest.privacy;
+  const repo = manifest.repo ?? {};
+  const source = manifest.source;
+  const files = manifest.files.map((entry) => entry.path);
+  return {
+    privacy: {
+      tier: packText(privacy.tier),
+      sanitized: packFlag(privacy.sanitized),
+      redacted: packFlag(privacy.redacted),
+      containsDbDump: packFlag(privacy.contains_db_dump),
+      excludedCount: packCount(privacy.excluded_count),
+      sanitizedBy: packText(privacy.sanitized_by),
+    },
+    readiness: manifest.prodReady,
+    gym: packText(manifest.gym),
+    project: packText(manifest.project),
+    repository: packText(repo.work_repo),
+    baseRef: packText(repo.base_ref),
+    baseSha: packText(repo.base_sha),
+    createdAt: packText(manifest.createdAt),
+    capturedAt: packText(manifest.capturedAt),
+    sourceKind: packText(source.kind),
+    sourceId: packText(source.id),
+    content: {
+      initialStateFiles: files.filter((path) => path.startsWith("initial_state/")).length,
+      scenarioFiles: manifest.scenarioFiles.length,
+      executableScenarios: manifest.scenarioFiles.filter((entry) => entry.executable).length,
+      hasDump: files.includes("initial_state/application.dump"),
+      hasPriorJob: files.includes("initial_state/prior-job.json"),
+      attachmentCount: files.filter((path) => path.endsWith(".bundle")).length,
+      issueCount: packCount(repo.issue_count),
+    },
   };
 }
 
