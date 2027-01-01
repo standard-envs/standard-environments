@@ -65,8 +65,9 @@ it.each([
   expect(within(nav).getByRole("link", { name: "My benchmarks" })).not.toHaveTextContent(/\d/);
   expect(within(nav).getByRole("link", { name: "Tasks" })).not.toHaveTextContent(/\d/);
   expect(within(nav).getByRole("link", { name: "Eval library" })).toHaveAttribute("data-docs-follow-target", "tasks-eval-library");
+  expect(within(nav).getByRole("link", { name: "EDD" })).toHaveAttribute("data-docs-follow-target", "tasks-edd");
   expect(within(nav).getByRole("link", { name: "Workflows" })).toHaveAttribute("data-docs-follow-target", "tasks-agent-traces");
-  expect(within(nav).getAllByRole("link")).toHaveLength(6 + EXTRA_TASKS_SECTIONS.length);
+  expect(within(nav).getAllByRole("link")).toHaveLength(7 + EXTRA_TASKS_SECTIONS.length);
   expect(screen.getByTestId("child")).toHaveTextContent("page");
 });
 

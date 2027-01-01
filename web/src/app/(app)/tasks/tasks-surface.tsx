@@ -33,6 +33,7 @@ import type { ModuleCapabilities } from "@/modules/types";
 import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
 import { sectionVisibleTo } from "../settings/settings-sections";
 import { BenchmarksPane } from "./benchmarks-pane";
+import { EddWorkspace } from "./edd/edd-workspace";
 import { EvalLibrary } from "./eval-library";
 import { EvalsList } from "./evals-list";
 import { SelectionRun } from "./selection-run";
@@ -77,9 +78,13 @@ function forkCount(total: number | undefined): string {
 export function TasksSurface({
   section = DEFAULT_TASKS_SECTION,
   tab,
+  board,
+  view,
 }: {
   section?: TasksSection;
   tab?: string;
+  board?: string;
+  view?: string;
 }) {
   const { identity, capabilities } = useIdentity();
   return (
@@ -89,6 +94,8 @@ export function TasksSurface({
       capabilities={capabilities}
       section={section}
       tab={tab}
+      board={board}
+      view={view}
     />
   );
 }
@@ -99,11 +106,15 @@ function IdentityTasksSurface({
   capabilities,
   section,
   tab,
+  board,
+  view,
 }: {
   identity: Identity;
   capabilities: ModuleCapabilities;
   section: TasksSection;
   tab?: string;
+  board?: string;
+  view?: string;
 }) {
   const router = useRouter();
   const builder = useChatAccess(BUILDER.name);
@@ -277,6 +288,7 @@ function IdentityTasksSurface({
     tasks: needsTasks ? tasksQuery.data?.total : undefined,
     evals: undefined,
     "eval-library": undefined,
+    edd: undefined,
     workflows: undefined,
     refinements: undefined,
   };
@@ -431,6 +443,15 @@ function IdentityTasksSurface({
         return <EvalsList userId={identity.userId} />;
       case "eval-library":
         return <EvalLibrary userId={identity.userId} />;
+      case "edd":
+        return (
+          <EddWorkspace
+            userId={identity.userId}
+            canWrite={capabilities.canWrite}
+            initialBoardId={board}
+            initialView={view}
+          />
+        );
       case "workflows":
         return (
           <section aria-label="Workflows" className="min-h-0">

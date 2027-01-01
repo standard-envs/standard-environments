@@ -22,6 +22,7 @@ const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
   tasks: "tasks-table",
   evals: "tasks-evals",
   "eval-library": "tasks-eval-library",
+  edd: "tasks-edd",
   workflows: "tasks-agent-traces",
   refinements: "tasks-refinements",
 };

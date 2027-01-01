@@ -58,15 +58,18 @@ describe("TasksSurface sidebar and category views", () => {
       "/tasks?section=tasks",
       "/tasks?section=evals",
       "/tasks?section=eval-library",
+      "/tasks?section=edd",
       "/tasks?section=workflows",
       "/tasks?section=refinements",
     ]);
-    const [benchmarksLink, tasksLink, evalsLink, evalLibraryLink, workflowsLink, refinementsLink] = links;
+    const [benchmarksLink, tasksLink, evalsLink, evalLibraryLink, eddLink, workflowsLink, refinementsLink] = links;
     expect(benchmarksLink).toHaveAttribute("aria-current", "page");
     expect(tasksLink).not.toHaveAttribute("aria-current");
     expect(evalsLink).toHaveTextContent(/^Evals$/);
     expect(evalLibraryLink).toHaveTextContent(/^Eval library$/);
     expect(evalLibraryLink).toHaveAttribute("data-docs-follow-target", "tasks-eval-library");
+    expect(eddLink).toHaveTextContent(/^EDD$/);
+    expect(eddLink).toHaveAttribute("data-docs-follow-target", "tasks-edd");
     expect(workflowsLink).toHaveTextContent(/^Workflows$/);
     expect(refinementsLink).toHaveTextContent(/^Refinements$/);
     expect(await within(benchmarksLink!).findByText("2")).toBeVisible();
@@ -647,7 +650,7 @@ describe("TasksSurface sidebar and category views", () => {
     }
   });
 
-  it.each(["evals", "eval-library", "workflows", "refinements"] as const)(
+  it.each(["evals", "eval-library", "edd", "workflows", "refinements"] as const)(
     "skips task, fork, and custom benchmark reads on cold %s loads",
     async (section) => {
       const tasksSpy = mockTaskLists(() => EMPTY_PAGE);

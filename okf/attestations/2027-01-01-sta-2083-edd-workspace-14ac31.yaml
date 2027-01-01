@@ -1,0 +1,37 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "antigravity/sta-2083-edd-workspace"
+  at: "2027-01-01T04:14:36.926202Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0072 in full (lines 1-81) after adding EDD section, tasks-edd target, and edd inactive-section scope; matched tasks-sections.ts, tasks-nav-shell.tsx, tasks-surface.tsx, and docs-targets.ts."
+  details: "Added EDD (?section=edd) entry to Hub sidebar list, sources, and inactive-section list."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-2083-edd-workspace"
+  at: "2027-01-01T04:14:39.363255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Flagged by ge-okf impact only because shared Hub navigation/docs files changed (tasks-sections.ts, tasks/page.tsx, docs-targets.ts, tasks.json, workflows-nav-shell.test.tsx); did not re-read these 5 notes and verified diff adds only the EDD section, docs target, board/view props, tasks.json blocks, and link-count assertion without changing authoring/rendering/task-qa/sandboxes/trace behavior."
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/sta-2083-edd-workspace"
+  at: "2027-01-01T04:14:39.363255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Flagged by ge-okf impact only because shared Hub navigation/docs files changed (tasks-sections.ts, tasks/page.tsx, docs-targets.ts, tasks.json, workflows-nav-shell.test.tsx); did not re-read these 5 notes and verified diff adds only the EDD section, docs target, board/view props, tasks.json blocks, and link-count assertion without changing authoring/rendering/task-qa/sandboxes/trace behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-2083-edd-workspace"
+  at: "2027-01-01T04:14:39.363255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Flagged by ge-okf impact only because shared Hub navigation/docs files changed (tasks-sections.ts, tasks/page.tsx, docs-targets.ts, tasks.json, workflows-nav-shell.test.tsx); did not re-read these 5 notes and verified diff adds only the EDD section, docs target, board/view props, tasks.json blocks, and link-count assertion without changing authoring/rendering/task-qa/sandboxes/trace behavior."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "antigravity/sta-2083-edd-workspace"
+  at: "2027-01-01T04:14:39.363255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Flagged by ge-okf impact only because shared Hub navigation/docs files changed (tasks-sections.ts, tasks/page.tsx, docs-targets.ts, tasks.json, workflows-nav-shell.test.tsx); did not re-read these 5 notes and verified diff adds only the EDD section, docs target, board/view props, tasks.json blocks, and link-count assertion without changing authoring/rendering/task-qa/sandboxes/trace behavior."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-2083-edd-workspace"
+  at: "2027-01-01T04:14:39.363255Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Flagged by ge-okf impact only because shared Hub navigation/docs files changed (tasks-sections.ts, tasks/page.tsx, docs-targets.ts, tasks.json, workflows-nav-shell.test.tsx); did not re-read these 5 notes and verified diff adds only the EDD section, docs target, board/view props, tasks.json blocks, and link-count assertion without changing authoring/rendering/task-qa/sandboxes/trace behavior."

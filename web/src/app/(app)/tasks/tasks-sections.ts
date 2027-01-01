@@ -18,6 +18,7 @@ export const CORE_TASKS_SECTIONS = [
   { id: "tasks", label: "Tasks" },
   { id: "evals", label: "Evals" },
   { id: "eval-library", label: "Eval library" },
+  { id: "edd", label: "EDD" },
   { id: "workflows", label: "Workflows" },
   { id: "refinements", label: "Refinements" },
 ] as const satisfies readonly TasksSectionMeta[];

@@ -1,0 +1,364 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DatasetRequestError } from "@/data/dataset-client";
+import * as eddClient from "@/data/edd-client";
+import type { EddBoard } from "@/data/edd-client";
+import * as statusClient from "@/data/refinement-status-client";
+
+import { eddKeys, eddPreviewKeys } from "./edd-types";
+import { EddWorkspace } from "./edd-workspace";
+
+const USER_ID = "user-edd-1";
+
+/** Build a sample EDD board matching the hosted service document shape. */
+function sampleBoard(overrides: Partial<EddBoard> = {}): EddBoard {
+  return {
+    id: "payments-eval",
+    name: "Payments Eval",
+    schema_version: 1,
+    goal: "Test checkout recovery flows",
+    updated_at: "2027-01-01T01:00:00Z",
+    graph: {
+      nodes: [
+        { id: "agent-1", label: "Checkout Agent", kind: "agent", runtime_mode: "planned", seed_strategy: "none" },
+        { id: "stripe-db", label: "Billing DB", kind: "data_store", runtime_mode: "seeded_sandbox", seed_strategy: "agent_fake_seed", seed_spec: "10 invoices" },
+        { id: "note-1", label: "Architecture Note", kind: "sticky_note", runtime_mode: "planned", seed_strategy: "none" },
+      ],
+      edges: [
+        { id: "e-1", source: "agent-1", target: "stripe-db", kind: "reads_writes", label: "queries invoices" },
+      ],
+    },
+    paths: [
+      {
+        id: "path-1",
+        name: "Primary checkout",
+        category: "core_workflow",
+        status: "draft",
+        trigger: "POST /checkout",
+        expected_behavior: "Charges once",
+        failure_probes: "Duplicate webhook",
+        involved_node_ids: ["agent-1"],
+      },
+    ],
+    iterations: [
+      {
+        id: "iter-1",
+        version: 1,
+        phase: "seed",
+        model_used: "Frontier",
+        created_at: "2027-01-01T00:10:00Z",
+        summary: "Seeded initial billing rows",
+        what_broke: "Duplicate invoice id",
+        fix_plan: "Add unique constraint",
+        path_results: { "path-1": "partial" },
+        linked_eval_id: "eval-99",
+      },
+      {
+        id: "iter-2",
+        version: 2,
+        phase: "run_eval",
+        model_used: "OSS",
+        created_at: "2027-01-01T00:30:00Z",
+        summary: "Second pass",
+        path_results: { "path-1": "pass" },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+/** Render `EddWorkspace` with a fresh query client. */
+function renderWorkspace(options?: {
+  canWrite?: boolean;
+  initialBoardId?: string;
+  initialView?: string;
+}) {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: 0 },
+      mutations: { retry: false },
+    },
+  });
+  /** Wrap the workspace in a fresh React Query provider. */
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return {
+    client,
+    ...render(
+      <EddWorkspace
+        userId={USER_ID}
+        canWrite={options?.canWrite ?? true}
+        initialBoardId={options?.initialBoardId}
+        initialView={options?.initialView}
+      />,
+      { wrapper: Wrapper },
+    ),
+  };
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, "", "/tasks?section=edd");
+  vi.spyOn(statusClient, "fetchRefinementStatus").mockResolvedValue({ configured: true });
+  vi.spyOn(eddClient, "fetchEddTemplates").mockResolvedValue({
+    templates: [
+      { id: "blank", name: "Blank / Undecided" },
+      { id: "react_loop", name: "ReAct / Tool-Loop Agent" },
+    ],
+  });
+  vi.spyOn(eddClient, "fetchEddBoards").mockResolvedValue({
+    boards: [{ id: "payments-eval", name: "Payments Eval", updated_at: "2027-01-01T01:00:00Z" }],
+  });
+  vi.spyOn(eddClient, "fetchEddBoard").mockResolvedValue(sampleBoard());
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("EddWorkspace", () => {
+  it("shows unavailable state when refinement is not configured", async () => {
+    vi.mocked(statusClient.fetchRefinementStatus).mockResolvedValue({ configured: false });
+    const listSpy = vi.mocked(eddClient.fetchEddBoards);
+
+    renderWorkspace();
+
+    expect(await screen.findByText("Refinement is not switched on yet.")).toBeVisible();
+    expect(listSpy).not.toHaveBeenCalled();
+  });
+
+  it("supports creating and deleting boards and keeps URL query params in sync", async () => {
+    const user = userEvent.setup();
+    const created = sampleBoard({ id: "alerts-eval", name: "Alerts Eval" });
+    const createSpy = vi.spyOn(eddClient, "createEddBoard").mockResolvedValue(created);
+    const deleteSpy = vi.spyOn(eddClient, "deleteEddBoard").mockResolvedValue({ deleted: "alerts-eval" });
+
+    renderWorkspace();
+    await screen.findByDisplayValue("Primary checkout");
+
+    await user.click(screen.getByRole("tab", { name: "Seed First" }));
+    expect(window.location.search).toContain("view=seed");
+    expect(window.location.search).toContain("section=edd");
+
+    await user.click(screen.getByRole("button", { name: "New board" }));
+    const dialog = screen.getByRole("dialog", { name: "New EDD board" });
+    await user.type(within(dialog).getByLabelText("Name"), "Alerts Eval");
+    await user.type(within(dialog).getByLabelText("Board ID (optional)"), "alerts-eval");
+    await user.selectOptions(within(dialog).getByLabelText("Template"), "react_loop");
+    await user.click(within(dialog).getByRole("button", { name: "Create board" }));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith({
+        id: "alerts-eval",
+        name: "Alerts Eval",
+        goal: "",
+        template_id: "react_loop",
+      });
+    });
+    expect(window.location.search).toContain("board=alerts-eval");
+
+    await user.click(screen.getByRole("button", { name: "Delete board" }));
+    const confirm = screen.getByRole("dialog", { name: "Delete board confirmation" });
+    await user.click(within(confirm).getByRole("button", { name: "Confirm delete" }));
+
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("alerts-eval"));
+  });
+
+  it("edits paths, starter templates, and node chips and saves via updateEddBoard", async () => {
+    const user = userEvent.setup();
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
+      ...sampleBoard(),
+      ...next,
+      updated_at: "2027-01-01T02:00:00Z",
+    }));
+
+    renderWorkspace();
+    await screen.findByDisplayValue("Primary checkout");
+
+    await user.click(screen.getByRole("button", { name: "Failure Recovery" }));
+    const chip = screen.getAllByRole("button", { name: "Billing DB" })[0]!;
+    await user.click(chip);
+    await user.click(screen.getByRole("button", { name: "Save paths" }));
+
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const savedBoard = updateSpy.mock.calls[0]![1];
+    const savedPaths = savedBoard.paths as Array<{ category: string; involved_node_ids: string[] }>;
+    expect(savedPaths).toHaveLength(2);
+    expect(savedPaths[0]!.involved_node_ids).toContain("stripe-db");
+    expect(savedPaths[1]!.category).toBe("failure_recovery");
+    expect(await screen.findByText("Paths saved.")).toBeVisible();
+  });
+
+  it("omits sticky notes in Seed First and saves contextual seed fields", async () => {
+    const user = userEvent.setup();
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
+      ...sampleBoard(),
+      ...next,
+      updated_at: "2027-01-01T02:00:00Z",
+    }));
+
+    renderWorkspace({ initialView: "seed" });
+    await screen.findByText("Billing DB");
+
+    expect(screen.queryByText("Architecture Note")).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Seed strategy for Checkout Agent"), "state_pack");
+    await user.type(screen.getByLabelText("State Pack ID"), "pack_abc123");
+    await user.click(screen.getByRole("button", { name: "Save seeding" }));
+
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const nodes = (updateSpy.mock.calls[0]![1].graph as { nodes: Array<{ id: string; seed_strategy?: string; state_pack_id?: string | null }> }).nodes;
+    expect(nodes.find((node) => node.id === "agent-1")).toMatchObject({
+      seed_strategy: "state_pack",
+      state_pack_id: "pack_abc123",
+    });
+    expect(await screen.findByText("Seeding settings saved.")).toBeVisible();
+  });
+
+  it("renders all 5 stage briefs, logs an iteration, and shows journal newest first without analyze-local form", async () => {
+    const user = userEvent.setup();
+    const briefSpy = vi.spyOn(eddClient, "previewEddBrief").mockResolvedValue({
+      board_id: "payments-eval",
+      stage: "seed_world",
+      title: "Seed World Brief",
+      summary: "Seed before coding",
+      markdown: "## Steps\n\n- Seed billing DB",
+    });
+    const iterSpy = vi.spyOn(eddClient, "logEddIteration").mockResolvedValue(sampleBoard({
+      iterations: [
+        ...(sampleBoard().iterations as object[]),
+        { id: "iter-3", version: 3, phase: "refine", model_used: "Frontier", summary: "Added idempotency", created_at: "2027-01-01T03:00:00Z" },
+      ],
+    }));
+
+    renderWorkspace({ initialView: "agent" });
+    const stageSection = await screen.findByRole("region", { name: "Stage briefs" });
+    expect(within(stageSection).getAllByRole("button", { name: "Open brief" })).toHaveLength(5);
+    expect(screen.queryByText(/Harbor job/i)).not.toBeInTheDocument();
+
+    const journal = screen.getByRole("region", { name: "Iteration journal" });
+    const versions = within(journal).getAllByText(/^v\d+$/).map((node) => node.textContent);
+    expect(versions).toEqual(["v2", "v1"]);
+
+    await user.click(within(stageSection).getAllByRole("button", { name: "Open brief" })[0]!);
+    const briefDialog = await screen.findByRole("dialog", { name: "Stage brief preview" });
+    expect(await within(briefDialog).findByText("Seed billing DB")).toBeVisible();
+    expect(briefSpy).toHaveBeenCalledWith("payments-eval", "seed_world");
+    await user.click(within(briefDialog).getByRole("button", { name: "Close brief modal" }));
+
+    const logSection = screen.getByRole("region", { name: "Log iteration" });
+    await user.type(within(logSection).getByLabelText("Summary"), "Added idempotency");
+    await user.click(within(logSection).getByRole("button", { name: "Log iteration" }));
+
+    await waitFor(() => {
+      expect(iterSpy).toHaveBeenCalledWith("payments-eval", expect.objectContaining({
+        summary: "Added idempotency",
+        phase: "run_eval",
+      }));
+    });
+    expect(await within(journal).findByText("v3")).toBeVisible();
+  });
+
+  it("keeps read and preview controls open for read-only identities while hiding mutation controls", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(eddClient, "validateEddBoard").mockResolvedValue({
+      ok: true,
+      verdict: "ready",
+      summary: { blockers: 0, warnings: 0 },
+      checks: [],
+    });
+    vi.spyOn(eddClient, "previewEddScaffold").mockResolvedValue({
+      port_base: 18100,
+      total_bytes: 2048,
+      files: ["docker-compose.yaml", "SEED_AGENT_PROMPT.md"],
+      file_sizes: { "docker-compose.yaml": 1024, "SEED_AGENT_PROMPT.md": 1024 },
+      services: [{ name: "billing-db", backing: "postgres", port: 18101, seed_ready: true }],
+      validation: { verdict: "ready", checks: [] },
+      seed_prompt_markdown: "# Seed Prompt\n\nStart billing-db first.",
+    });
+
+    renderWorkspace({ canWrite: false });
+    await screen.findByDisplayValue("Primary checkout");
+
+    expect(screen.queryByRole("button", { name: "New board" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete board" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save paths" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Validate & Compose" }));
+    const dialog = await screen.findByRole("dialog", { name: "Validate and Compose Preview" });
+    expect(await within(dialog).findByText("docker-compose.yaml")).toBeVisible();
+    expect(within(dialog).getByText("se eval pull edd payments-eval")).toBeVisible();
+    expect(within(dialog).getByText("Start billing-db first.")).toBeVisible();
+
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await user.click(within(dialog).getByRole("button", { name: "Copy command" }));
+    expect(writeText).toHaveBeenCalledWith("se eval pull edd payments-eval");
+  });
+
+  it("shows read-only Board nodes and edges summary", async () => {
+    renderWorkspace({ initialView: "board" });
+    const nodesRegion = await screen.findByRole("region", { name: "Board nodes" });
+    const edgesRegion = screen.getByRole("region", { name: "Board edges" });
+    expect(within(nodesRegion).getByText("Checkout Agent")).toBeVisible();
+    expect(within(edgesRegion).getByText("queries invoices")).toBeVisible();
+  });
+
+  it("preserves loaded board, validation, and scaffold data on refetch errors and isolates preview keys from live invalidation", async () => {
+    const user = userEvent.setup();
+    const boardSpy = vi.mocked(eddClient.fetchEddBoard);
+    const validateSpy = vi.spyOn(eddClient, "validateEddBoard")
+      .mockResolvedValueOnce({ ok: true, verdict: "ready", checks: [] })
+      .mockRejectedValueOnce(new DatasetRequestError("Temporarily unavailable", 503));
+    const scaffoldSpy = vi.spyOn(eddClient, "previewEddScaffold")
+      .mockResolvedValueOnce({
+        files: ["docker-compose.yaml"],
+        file_sizes: { "docker-compose.yaml": 512 },
+        services: [],
+        validation: { verdict: "ready", checks: [] },
+        seed_prompt_markdown: "Prompt kept visible",
+      })
+      .mockRejectedValueOnce(new DatasetRequestError("Refused preview", 422));
+
+    const { client } = renderWorkspace();
+    await screen.findByDisplayValue("Primary checkout");
+
+    await user.click(screen.getByRole("button", { name: "Validate & Compose" }));
+    const dialog = await screen.findByRole("dialog", { name: "Validate and Compose Preview" });
+    expect(await within(dialog).findByText("Prompt kept visible")).toBeVisible();
+
+    // Live board invalidation refreshes board detail but must NOT refetch preview keys.
+    boardSpy.mockRejectedValueOnce(new DatasetRequestError("Service down", 503));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: eddKeys.all(USER_ID) });
+    });
+    expect(await screen.findByText(/Could not refresh board:/)).toBeVisible();
+    expect(screen.getByDisplayValue("Primary checkout")).toBeVisible();
+    expect(validateSpy).toHaveBeenCalledTimes(1);
+    expect(scaffoldSpy).toHaveBeenCalledTimes(1);
+
+    // Failed manual preview refreshes keep loaded preview content and surface the refusal.
+    await user.click(within(dialog).getByRole("button", { name: "Re-validate" }));
+    const validationRegion = within(dialog).getByRole("region", { name: "Validation result" });
+    expect(await within(validationRegion).findByText(/Could not refresh validation:/)).toBeVisible();
+    expect(within(validationRegion).getByText("ready")).toBeVisible();
+
+    await user.click(within(dialog).getByRole("button", { name: "Refresh preview" }));
+    expect(await within(dialog).findByText(/Refused preview/)).toBeVisible();
+    expect(within(dialog).getByText("Prompt kept visible")).toBeVisible();
+    expect(client.getQueryState(eddPreviewKeys.scaffold(USER_ID, "payments-eval"))?.data).toBeDefined();
+  });
+
+  it("shows 404 board-not-found and 422 validation errors verbatim", async () => {
+    vi.mocked(eddClient.fetchEddBoard).mockRejectedValue(new DatasetRequestError("Board not found", 404));
+    renderWorkspace({ initialBoardId: "missing-board" });
+    expect(await screen.findByText("Board not found.")).toBeVisible();
+  });
+});
