@@ -293,7 +293,10 @@ function ArtifactDetail({
     retry: false,
   });
   /** Re-read the manifest and return its latest revision when the refetch succeeds. */
-  const reload = async (): Promise<string | undefined> => (await manifest.refetch()).data?.revision;
+  const reload = async (): Promise<string | undefined> => {
+    const result = await manifest.refetch();
+    return result.isSuccess ? result.data.revision : undefined;
+  };
 
   if (manifest.isPending) {
     return (

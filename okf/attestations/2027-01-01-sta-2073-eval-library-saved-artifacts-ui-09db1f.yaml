@@ -47,3 +47,17 @@
   status: pass
   method: "Read the changed Eval library sections and tasks guide against the Saved artifacts list, manifest, preview and query keys. Compared selector rules in the proxy and refinement service."
   details: "Document live list and manifest refresh, revision-pinned preview caching, and Retry when a loaded preview cannot refresh."
+- note: "okf/architectures/trace-data.md"
+  by: "agent7/sta-2073-eval-library-saved-artifacts-ui"
+  at: "2027-01-01T05:07:33.089048Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Saved artifacts sections and tasks guide against ArtifactDetail.reload, the preview retry callback, and both alert branches. Other sections were not reread."
+  details: "Document successful manifest reload as the prerequisite for a preview retry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/sta-2073-eval-library-saved-artifacts-ui"
+  at: "2027-01-01T05:07:33.089048Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Saved artifacts sections and tasks guide against ArtifactDetail.reload, the preview retry callback, and both alert branches. Other sections were not reread."
+  details: "Document successful manifest reload as the prerequisite for a preview retry."

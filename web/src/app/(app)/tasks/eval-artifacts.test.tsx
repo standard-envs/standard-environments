@@ -347,12 +347,13 @@ it("offers one-click Reload manifest on 409 file preview conflict and updates re
 
 it("refetches the active preview on Reload manifest when the revision is unchanged", async () => {
   let fileCalls = 0;
+  let manifestAnswer: Answer = { body: rawPackManifest({ revision: REV_ONE }) };
   mockBackend((pathname) => {
     if (pathname === "/refinement/eval-artifacts") {
       return { body: rawListPage([rawSummary()]) };
     }
     if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack") {
-      return { body: rawPackManifest({ revision: REV_ONE }) };
+      return manifestAnswer;
     }
     if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack/file") {
       fileCalls += 1;
@@ -385,6 +386,12 @@ it("refetches the active preview on Reload manifest when the revision is unchang
     await screen.findByText("This artifact changed or is unavailable. Reload the manifest to view the latest version."),
   ).toBeVisible();
 
+  manifestAnswer = { status: 503, body: { detail: UNAVAILABLE } };
+  await user.click(screen.getByRole("button", { name: "Reload manifest" }));
+  expect(await screen.findByText("Could not refresh this artifact.")).toBeVisible();
+  expect(fileCalls).toBe(1);
+
+  manifestAnswer = { body: rawPackManifest({ revision: REV_ONE }) };
   await user.click(screen.getByRole("button", { name: "Reload manifest" }));
   expect(await screen.findByText("recovered at same revision")).toBeVisible();
 });

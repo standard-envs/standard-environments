@@ -1001,7 +1001,9 @@ Inside `/tasks?section=eval-library`, `EvalLibrary` (`eval-library.tsx`, STA-207
 unfiltered counts while narrowed, manifest detail renders `files` and `scenario_files`
 separately for `state-packs` with a copyable `se eval pull <section> <id> --revision <revision>`
 command, and inline previews render API-returned text or `binary`/`truncated`/`withheld`
-states with **Reload manifest** when an initial preview returns 409 or 404.
+states with **Reload manifest** when an initial preview returns 409 or 404. A failed
+manifest reload leaves the preview as it was. A successful reload with the same revision
+retries the selected preview.
 `refinement_evals:<user_id>` refreshes the list and open manifest. The preview key includes
 the selected file's revision and sits outside that refresh. If an explicit preview refetch
 fails and leaves cached data, the preview stays visible with **Retry**.
