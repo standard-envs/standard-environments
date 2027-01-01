@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import threading
 import time
@@ -495,3 +496,30 @@ def test_episodes_with_the_same_folder_name_get_different_containers(
         argv = ["--episode", str(tmp_path / parent / "ep"), "--image", "img"]
         orchestrator.main([*argv, "--", "harness"])
     assert seen[0] != seen[1] and seen[0] == seen[2], seen
+
+
+def test_observers_draw_no_pinned_randomness(tmp_path, base, upstream):
+    """Listings, waits, idle checks and probes run more often in a replay, so they pass
+    through the randomness shim; the boot's ready check keeps its seed."""
+    from resumable_evals.environments import Runtime
+
+    seen = []
+
+    def command(argv, env):
+        """Record the env; run a command that prints an empty process list."""
+        seen.append(env)
+        return [sys.executable, "-c", "print('[]')"], dict(os.environ), None
+
+    rt = Runtime(str(tmp_path), "host", [sys.executable], command, lambda n, c: n)
+    ep = episode(tmp_path, base, upstream, idle=["true"], idle_wait=["true"])
+    ep.state_probes = {"db": ["true"]}
+    pinned = {"RESUMABLE_EVALS_SEED": "7", "RESUMABLE_EVALS_WAITER": "w.py"}
+    ep._process_table(rt)
+    ep._wait_exits(rt, pinned, {"job": 1}, 1)
+    ep._idle(rt, pinned)
+    ep._idle_wait(rt, pinned, 1)
+    ep._probe(rt, pinned)
+    observed = [env.get("RESUMABLE_EVALS_SEED") for env in seen]
+    ep.ready = ["true"]
+    ep._wait_ready(rt, pinned)
+    assert observed == [""] * 6 and seen[-1]["RESUMABLE_EVALS_SEED"] == "7", seen

@@ -150,6 +150,7 @@ Rollout steps 1–3 are built (status and usage in the README). Building them re
   - **Not pinned:**
     - Node's `crypto` and `Math.random`: same seed, different values, even though `node` draws from the shim. The cause is not established.
     - Debian bookworm's `mktemp`, which binds no random source, only `clock_gettime`.
+    - The orchestrator's own observers (process listings, the waiter, idle checks, idle waits, state probes), on purpose: a replay runs them more often, so they take no counter the harness's processes would then miss. They run with an empty `RESUMABLE_EVALS_SEED`.
 
     These show up as divergences.
   - **Boot is kept apart.** Draws made while the environment boots are counted separately from the harness's. `--ready` holds the harness until the environment's services are up. Together these stop a boot of varying length from shifting the harness's random values.

@@ -67,6 +67,9 @@ from .recording import Recording
 # Zombies and kernel threads have none. Ports in rewritten titles (a Postgres backend's
 # "127.0.0.1(54321)") differ between runs and are masked.
 WAITER = "evals-waiter.py"  # its file name inside the environment
+# Observers (listings, waits, idle checks, probes) run more often in a replay, so they
+# take no pinned random counter: an empty seed makes the shim pass through.
+UNPINNED = {"RESUMABLE_EVALS_SEED": ""}
 PROCESS_LIST = (
     f"WAITER = {WAITER!r}\n"
     + r"""
@@ -263,10 +266,7 @@ class Episode:
         # for, so it does nothing; refusing it would be a new run refusal (Code rule
         # 14).
         if self.idle_wait:
-            idle_wait = self.idle_wait
-            proxy.idle_wait = lambda timeout: self._run_blocking(
-                rt, wait_env, idle_wait, timeout
-            )
+            proxy.idle_wait = lambda timeout: self._idle_wait(rt, wait_env, timeout)
         wake = threading.Event()  # an attempt's loop re-checks only when this is set
         proxy.on_diverge = proxy.on_live = wake.set
         httpd = proxy.serve(self.environment.proxy_bind)
@@ -418,7 +418,7 @@ class Episode:
         out: dict[str, Any] = {}
         for name, argv in self.state_probes.items():
             cmd, host_env, cwd = rt.command(
-                [_expand(a, {"workdir": rt.workdir}) for a in argv], env
+                [_expand(a, {"workdir": rt.workdir}) for a in argv], env | UNPINNED
             )
             try:
                 p = subprocess.run(
@@ -479,11 +479,17 @@ class Episode:
         ]
         waiter = env["RESUMABLE_EVALS_WAITER"]
         argv = [*rt.python, waiter, "pids", f"{max(timeout, 0):.3f}", *groups]
-        return self._run_blocking(rt, {"RESUMABLE_EVALS_WAITER": waiter}, argv, timeout)
+        return self._run_blocking(
+            rt, {"RESUMABLE_EVALS_WAITER": waiter} | UNPINNED, argv, timeout
+        )
+
+    def _idle_wait(self, rt: Runtime, env: dict[str, str], timeout: float) -> bool:
+        """Run the blocking idle wait; True if it exits 0 within ``timeout``."""
+        return self._run_blocking(rt, env | UNPINNED, self.idle_wait or [], timeout)
 
     def _idle(self, rt: Runtime, env: dict[str, str]) -> bool:
         """Whether the idle check passes in the environment."""
-        cmd, host_env, cwd = rt.command(self.idle or [], env)
+        cmd, host_env, cwd = rt.command(self.idle or [], env | UNPINNED)
         try:
             return (
                 subprocess.run(
@@ -505,7 +511,7 @@ class Episode:
 
     def _process_table(self, rt: Runtime) -> list[tuple[int, str]]:
         """``(pid, command line)`` of each process running in the environment."""
-        cmd, host_env, cwd = rt.command([*rt.python, "-c", PROCESS_LIST], {})
+        cmd, host_env, cwd = rt.command([*rt.python, "-c", PROCESS_LIST], UNPINNED)
         p = subprocess.run(
             cmd,
             env=host_env,

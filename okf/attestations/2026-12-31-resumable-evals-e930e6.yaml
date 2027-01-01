@@ -165,3 +165,10 @@
   status: pass
   method: "Review round 6: read the waiter and Tests paragraphs against waiter.wait_file (IN_MOVE_SELF and IN_IGNORED both clear the watched path; a moved directory's watch is removed) and tests/ (94 unmarked, 21 docker-marked). The rest of the note was not re-read."
   details: "The waiter re-watches a path whose directory was moved away; Docker count 21."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T21:46:06.142788Z"
+  kind: reread
+  status: pass
+  method: "Review round 7: read the Tests paragraph against tests/ (95 unmarked, 21 docker-marked) and the randomness passage against orchestrator.UNPINNED and its five observer call sites. The rest of the note was not re-read."
+  details: "Observers run with an empty seed; plain test count 95."
