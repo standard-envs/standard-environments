@@ -28,7 +28,8 @@ function parseSession(row: unknown): TraceSession | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const raw = row as Record<string, unknown>;
   if (!Object.hasOwn(raw, "id") || typeof raw.id !== "string" || !raw.id.trim()) return null;
-  const title = Object.hasOwn(raw, "title") && typeof raw.title === "string" ? raw.title : raw.id;
+  const titled = Object.hasOwn(raw, "title") && typeof raw.title === "string" ? raw.title.trim() : "";
+  const title = titled || raw.id;
   return { id: raw.id, title };
 }
 
@@ -54,11 +55,13 @@ export function EvalPlannerTraces({
 
   const [kept, setKept] = useState<{ key: string; rows: readonly unknown[] }>({ key: "", rows: [] });
   const filters = parsed.success ? parsed.data : null;
+  const keptKey = `${userId}\u0000${workflowId ?? ""}\u0000${query}`;
   const traces = useQuery({
     queryKey: ["eval-planner-traces", userId, workflowId ?? "", query],
     queryFn: async ({ signal }) => {
-      const page = await searchEvalPlannerTraces(filters ?? { workflow_id: "" }, { signal });
-      setKept({ key: `${userId}\u0000${workflowId ?? ""}`, rows: page.sessions });
+      if (!filters) throw new Error("trace search is disabled without a workflow");
+      const page = await searchEvalPlannerTraces(filters, { signal });
+      setKept({ key: keptKey, rows: page.sessions });
       return page;
     },
     enabled: filters !== null,
@@ -67,7 +70,7 @@ export function EvalPlannerTraces({
     refetchOnReconnect: false,
   });
 
-  const keptRows = kept.key === `${userId}\u0000${workflowId ?? ""}` ? kept.rows : [];
+  const keptRows = kept.key === keptKey ? kept.rows : [];
   const rows = traces.data ? traces.data.sessions : keptRows;
   const sessions = rows.flatMap((row) => {
     const session = parseSession(row);
@@ -119,8 +122,8 @@ export function EvalPlannerTraces({
         <p className="text-sm">No recorded sessions.</p>
       ) : null}
       <TileGrid>
-        {sessions.map((session) => (
-          <Tile key={session.id}>
+        {sessions.map((session, index) => (
+          <Tile key={`${session.id}\u0000${index}`}>
             <button
               type="button"
               aria-pressed={session.id === selectedSessionId}

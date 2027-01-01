@@ -11,6 +11,7 @@ import { EvalPlannerTraces } from "./eval-planner-traces";
 const WORKFLOW = "11111111-1111-4111-8111-111111111111";
 const UNAVAILABLE = "Refinement is unavailable. Try again later.";
 
+/** Render the picker inside a fresh query client. */
 function page(props: Partial<Parameters<typeof EvalPlannerTraces>[0]> = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onSelect = vi.fn();
@@ -22,6 +23,7 @@ function page(props: Partial<Parameters<typeof EvalPlannerTraces>[0]> = {}) {
   return { ...view, onSelect };
 }
 
+/** One traces response holding these rows. */
 function sessions(rows: Record<string, unknown>[]) {
   return { format: 1 as const, sessions: rows };
 }
@@ -34,6 +36,7 @@ afterEach(() => {
 it("makes no request when the workflow id is blank or not a guid", async () => {
   const search = vi.spyOn(client, "searchEvalPlannerTraces").mockResolvedValue(sessions([]));
   const queryClient = new QueryClient();
+  /** Render the same client with another workflow id. */
   const wrap = (workflowId: string) => (
     <QueryClientProvider client={queryClient}>
       <EvalPlannerTraces userId="user-1" workflowId={workflowId} onSelect={vi.fn()} />
@@ -42,6 +45,8 @@ it("makes no request when the workflow id is blank or not a guid", async () => {
   const { rerender } = render(wrap("  "));
   expect(await screen.findByText("Choose a workflow to see its recorded sessions.")).toBeTruthy();
   rerender(wrap("not-a-guid"));
+  expect(screen.getByText("Choose a workflow to see its recorded sessions.")).toBeTruthy();
+  expect(search).not.toHaveBeenCalled();
   rerender(wrap(WORKFLOW));
   expect(await screen.findByText("No recorded sessions.")).toBeTruthy();
   expect(search).toHaveBeenCalledTimes(1);
@@ -82,7 +87,7 @@ it("clears the committed search", async () => {
   expect(search.mock.calls[2]?.[0].q).toBeUndefined();
 });
 
-it("keeps loaded rows on a failed refresh and retries a 503", async () => {
+it("keeps the same search's rows on a failed refresh and retries a 503", async () => {
   const search = vi
     .spyOn(client, "searchEvalPlannerTraces")
     .mockResolvedValue(sessions([{ id: "s1", title: "Kept session" }]));
@@ -90,8 +95,7 @@ it("keeps loaded rows on a failed refresh and retries a 503", async () => {
   expect(await screen.findByRole("button", { name: "Kept session" })).toBeTruthy();
 
   search.mockRejectedValue(new DatasetRequestError("down", 503));
-  await userEvent.type(screen.getByLabelText("Search recorded sessions"), "x");
-  await userEvent.click(screen.getByRole("button", { name: "Search" }));
+  await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(UNAVAILABLE);
   expect(screen.getByRole("button", { name: "Kept session" })).toBeTruthy();
 
@@ -99,6 +103,12 @@ it("keeps loaded rows on a failed refresh and retries a 503", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("button", { name: "After retry" })).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
+
+  search.mockRejectedValue(new DatasetRequestError("down", 500));
+  await userEvent.type(screen.getByLabelText("Search recorded sessions"), "lane");
+  await userEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load recorded sessions.");
+  expect(screen.queryByRole("button", { name: "After retry" })).toBeNull();
 });
 
 it("selects a session and clears the selection", async () => {
