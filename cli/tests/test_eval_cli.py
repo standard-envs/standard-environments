@@ -364,9 +364,54 @@ def test_bad_section_and_id(signed: Path, monkeypatch: pytest.MonkeyPatch) -> No
     """A section or id that cannot go in a URL is refused before any request."""
     result = CliRunner().invoke(app, ["eval", "pull", "nope", "art-1"])
     assert result.exit_code == 2
-    result = CliRunner().invoke(app, ["eval", "pull", "edd", "../art"])
+    result = CliRunner().invoke(app, ["eval", "pull", "edd", "Art-1"])
     assert result.exit_code == 2
     assert "invalid artifact id" in result.output
+    result = CliRunner().invoke(app, ["eval", "pull", "edd", "a..b"])
+    assert result.exit_code == 2
+    assert "invalid artifact id" in result.output
+
+
+def test_dotted_id_is_accepted(signed: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lowercase id with a dot, such as v1.0, is a valid artifact id."""
+    manifest, _ = _artifact("edd", {"board.md": b"b"})
+    manifest["id"] = "v1.0"
+    top = json.dumps({"id": "v1.0", "revision": "rev-9"}).encode()
+    archive = _tar_gz([("artifact.json", top, 0o644), ("board.md", b"b", 0o644)])
+    body = json.dumps(manifest).encode()
+    base = "/refinement/eval-artifacts/edd/v1.0"
+    _serve(monkeypatch, {base: (200, body), f"{base}/archive": (200, archive)})
+    result = CliRunner().invoke(app, ["eval", "pull", "edd", "v1.0"])
+    assert result.exit_code == 0, result.output
+
+
+def test_manifest_error_keeps_its_detail(
+    signed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-200 manifest response is reported as the server's refusal."""
+    missing = {"/refinement/eval-artifacts/edd/art-1": (404, b'{"detail":"no"}')}
+    _serve(monkeypatch, missing)
+    result = CliRunner().invoke(app, ["eval", "pull", "edd", "art-1"])
+    assert result.exit_code == 2
+    assert "refused" in result.output
+    assert "unreadable" not in result.output
+
+
+def test_empty_file_table_refuses(
+    signed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file table that is a list is refused, not read as empty."""
+    manifest, archive = _artifact("eval-plans", {})
+    manifest["files"] = []
+    base = "/refinement/eval-artifacts/eval-plans/art-1"
+    _serve(
+        monkeypatch,
+        {base: (200, json.dumps(manifest).encode()), f"{base}/archive": (200, archive)},
+    )
+    result = CliRunner().invoke(app, ["eval", "pull", "eval-plans", "art-1"])
+    assert result.exit_code == 2
+    assert "unreadable" in result.output
+    assert not (signed / "eval-plans-art-1").exists()
 
 
 def test_ls_lists_items(signed: Path, monkeypatch: pytest.MonkeyPatch) -> None:

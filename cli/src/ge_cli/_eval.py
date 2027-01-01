@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 from contextlib import suppress
@@ -21,7 +22,7 @@ app = typer.Typer(help="List and pull saved eval artifacts.", no_args_is_help=Tr
 
 #: The four hosted artifact sections, in display order.
 SECTIONS = ("eval-plans", "edd", "state-packs", "eval-builds")
-_ID_SAFE = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+_ARTIFACT_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,95}$")
 _TOP_LEVEL = {"state-packs": "state-pack.json"}
 _CHUNK = 64 * 1024
 
@@ -35,7 +36,7 @@ def _section(value: str) -> str:
 
 def _artifact_id(value: str) -> str:
     """Return *value* when it is safe to place in a URL path."""
-    if not value or any(ch not in _ID_SAFE for ch in value):
+    if _ARTIFACT_ID.fullmatch(value) is None or ".." in value:
         raise _push.PushRefused(f"invalid artifact id: {value!r}")
     return value
 
@@ -66,8 +67,9 @@ def _manifest(
 ) -> dict:
     """Fetch and check the manifest, resolving the revision once."""
     path = f"/refinement/eval-artifacts/{section}/{artifact}"
+    response = _get(client, login, path)
     try:
-        manifest = _get(client, login, path).json()
+        manifest = response.json()
         current = str(manifest["revision"])
     except (ValueError, KeyError, TypeError) as exc:
         raise _push.PushRefused("eval artifact manifest is unreadable") from exc
@@ -84,7 +86,9 @@ def _manifest(
 
 def _table(manifest: dict, key: str) -> dict:
     """One manifest file table, refused unless it is an object."""
-    value = manifest.get(key) or {}
+    value = manifest.get(key)
+    if value is None:
+        value = {}
     if not isinstance(value, dict):
         raise _push.PushRefused(f"eval artifact manifest {key} is unreadable")
     return value
