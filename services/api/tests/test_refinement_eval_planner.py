@@ -16,6 +16,8 @@ from ge_api.services.refinement_service import RefinementService
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal, Role
 
+REQUEST_ID = "0b076ca4-6a46-47bc-aefa-a66e7458d103"
+
 
 def _settings(pem: str) -> ApiSettings:
     """Use an isolated configuration with the test's signing key."""
@@ -182,11 +184,14 @@ async def test_writes_forward_body_and_notify_once(planner, path: str) -> None:
     """Every draft mutation sends its exact payload and tells the owner."""
     import json
 
-    body = {
-        "request_id": "0b076ca4-6a46-47bc-aefa-a66e7458d103",
-        "expected_version": 4,
-        "confirm": True,
-    }
+    body: dict[str, Any] = {"request_id": REQUEST_ID}
+    if path == "/plans":
+        body["name"] = "Draft"
+    else:
+        body["expected_version"] = 4
+        body["confirm" if path.endswith("/delete") else "name"] = (
+            True if path.endswith("/delete") else "Updated"
+        )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
     ) as client:
@@ -227,7 +232,10 @@ async def test_conflict_preserves_only_integer_version(planner, version) -> None
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
     ) as client:
-        answer = await client.post("/refinement/eval-planner/plans/p/update", json={})
+        answer = await client.post(
+            "/refinement/eval-planner/plans/p/update",
+            json={"request_id": REQUEST_ID, "expected_version": 4, "name": "Draft"},
+        )
     detail = answer.json()["detail"]
     assert answer.status_code == 409
     assert detail["error"] == "newer_version"
@@ -249,7 +257,10 @@ async def test_upstream_refusals(planner, code, body, expected) -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
     ) as client:
-        answer = await client.post("/refinement/eval-planner/plans/p/update", json={})
+        answer = await client.post(
+            "/refinement/eval-planner/plans/p/update",
+            json={"request_id": REQUEST_ID, "expected_version": 4, "name": "Draft"},
+        )
     assert answer.status_code == expected
     if code == 404:
         assert answer.json() == {"detail": "Plan not found"}
@@ -334,7 +345,7 @@ def test_sign_cannot_grant_nonowner_action() -> None:
     ],
 )
 async def test_invalid_search_is_not_forwarded(planner, params) -> None:
-    """Search rejects text and pagination the service cannot accept."""
+    """Search rejects invalid text and pagination below the app's lower bounds."""
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
     ) as client:
@@ -373,7 +384,10 @@ async def test_unreadable_success_still_notifies_owner(planner) -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
     ) as client:
-        answer = await client.post("/refinement/eval-planner/plans", json={})
+        answer = await client.post(
+            "/refinement/eval-planner/plans",
+            json={"request_id": REQUEST_ID, "name": "Draft"},
+        )
     assert answer.status_code == 503
     assert planner.notices == ["owner"]
     planner.session.commit.assert_awaited_once()
@@ -411,7 +425,10 @@ async def test_unreadable_success_with_change_header_notifies_once(planner) -> N
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
     ) as client:
-        answer = await client.post("/refinement/eval-planner/plans", json={})
+        answer = await client.post(
+            "/refinement/eval-planner/plans",
+            json={"request_id": REQUEST_ID, "name": "Draft"},
+        )
     assert answer.status_code == 503
     assert planner.notices == ["owner"]
     planner.session.commit.assert_awaited_once()
