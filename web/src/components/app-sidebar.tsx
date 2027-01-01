@@ -267,7 +267,13 @@ export function AppSidebar({ inert = false }: { inert?: boolean }) {
   const search = useSearchParams().toString();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [lastNonSettings, setLastNonSettings] = useState<string>(DEFAULT_APP_PATH);
+  const locationKey = `${pathname}?${search}`;
+  const [lastLocation, setLastLocation] = useState<string>(locationKey);
 
+  if (lastLocation !== locationKey) {
+    setLastLocation(locationKey);
+    if (drawerOpen) setDrawerOpen(false);
+  }
   const isNonSettings = pathname !== "/settings" && !pathname.startsWith("/settings/");
   const currentAppHref = docsAppRoute(pathname, search);
   if (isNonSettings && lastNonSettings !== currentAppHref) setLastNonSettings(currentAppHref);

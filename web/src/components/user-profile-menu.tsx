@@ -73,12 +73,12 @@ export function UserProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
     applyTheme(next);
   }
 
-  /** Clear private caches and invoke the deployment sign-out action. */
+  /** Clear private caches and invoke sign-out before unmounting the popover form. */
   async function handleSignOut(): Promise<void> {
-    closeAll();
     clearDocsRecovery();
     clearBenchmarkSession(queryClient);
     await signOutAccount();
+    closeAll();
   }
 
   return (

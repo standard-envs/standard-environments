@@ -152,9 +152,9 @@ describe("AppSidebar navigation", () => {
     expect(within(sidebar).getAllByText("contributor").length).toBeGreaterThanOrEqual(1);
   });
 
-  it("opens and closes the mobile navigation drawer with the same sidebar tree", async () => {
+  it("opens and closes the mobile navigation drawer with the same sidebar tree and on external route changes", async () => {
     const user = userEvent.setup();
-    render(
+    const view = render(
       <DocsProvider>
         <AppSidebar />
       </DocsProvider>,
@@ -164,6 +164,18 @@ describe("AppSidebar navigation", () => {
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
     expect(within(drawer).getByRole("link", { name: "My benchmarks" })).toBeVisible();
     await user.click(within(drawer).getByRole("button", { name: "Close navigation" }));
+    expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
+
+    // External navigation (e.g. browser Back or Docs Follow) closes an open mobile drawer.
+    await user.click(openButton);
+    expect(screen.getByRole("dialog", { name: "Navigation" })).toBeVisible();
+    navState.pathname = "/benchmarks";
+    navState.search = "";
+    view.rerender(
+      <DocsProvider>
+        <AppSidebar />
+      </DocsProvider>,
+    );
     expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
   });
 

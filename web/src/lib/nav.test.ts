@@ -2,10 +2,19 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { CORE_TASKS_SECTIONS, type TasksSectionMeta } from "@/app/(app)/tasks/tasks-sections";
 import type { Identity } from "@/contracts";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { capabilitiesFor } from "@/lib/identity";
-import { CORE_NAV, NAV, composeNav, visibleNav } from "@/lib/nav";
+import {
+  CORE_NAV,
+  NAV,
+  activeTasksChildId,
+  activeTasksTarget,
+  composeNav,
+  isNavHrefActive,
+  visibleNav,
+} from "@/lib/nav";
 
 const identities: readonly Identity[] = [
   { userId: "admin", displayName: "Admin", role: "admin", canReview: false },
@@ -78,5 +87,62 @@ describe("NAV", /** Group the Registry removal and MCP navigation checks on the 
     const labNav = visibleNav(identities[3]!, capabilitiesFor(identities[3]!), composed).map(/** Read lab nav hrefs. */ (item) => item.href);
     expect(ownerNav).toContain("/private-probe");
     expect(labNav).not.toContain("/private-probe");
+  });
+});
+
+describe("sidebar route helpers", /** Cover all calling patterns of activeTasksTarget, activeTasksChildId, and isNavHrefActive. */ () => {
+  const sandboxesSection: TasksSectionMeta = {
+    id: "sandboxes",
+    label: "Agent Control Plane",
+    audience: "owner",
+    children: [
+      { id: "sandboxes", label: "Sandboxes", href: "/tasks?section=sandboxes" },
+      { id: "mcp", label: "MCP Connections", tab: "mcp", href: "/tasks?section=sandboxes&tab=mcp" },
+      { id: "triggers", label: "Triggers", tab: "triggers", href: "/tasks?section=sandboxes&tab=triggers" },
+    ],
+  };
+  const sections: readonly TasksSectionMeta[] = [...CORE_TASKS_SECTIONS, sandboxesSection];
+
+  it("resolves /tasks sections, sub-routes, workflow round plans, extensions, and non-/tasks paths", () => {
+    expect(activeTasksTarget("/benchmarks", new URLSearchParams(), sections)).toBeNull();
+    expect(activeTasksTarget("/tasks", new URLSearchParams(), sections)).toEqual({ section: "benchmarks", tab: null });
+    expect(activeTasksTarget("/tasks", new URLSearchParams("section=tasks&tab=forks"), sections)).toEqual({ section: "tasks", tab: "forks" });
+    expect(activeTasksTarget("/tasks", new URLSearchParams("section=refinement-sessions"), sections)).toEqual({ section: "refinements", tab: null });
+    expect(activeTasksTarget("/tasks", new URLSearchParams("section=sandboxes&tab=mcp"), sections)).toEqual({ section: "sandboxes", tab: "mcp" });
+    expect(activeTasksTarget("/tasks/build", new URLSearchParams(), sections)).toEqual({ section: "benchmarks", tab: null });
+    expect(activeTasksTarget("/tasks/evals/e-1", new URLSearchParams(), sections)).toEqual({ section: "evals", tab: null });
+    expect(activeTasksTarget("/tasks/eval-library/t-1", new URLSearchParams(), sections)).toEqual({ section: "eval-library", tab: null });
+    expect(activeTasksTarget("/tasks/workflows/w-1", new URLSearchParams(), sections)).toEqual({ section: "workflows", tab: null });
+    expect(activeTasksTarget("/tasks/workflows/w-1/rounds/r-1", new URLSearchParams("from=refinements"), sections)).toEqual({ section: "refinements", tab: null });
+    expect(activeTasksTarget("/tasks/traces/g-1", new URLSearchParams(), sections)).toEqual({ section: "workflows", tab: null });
+    expect(activeTasksTarget("/tasks/refinement-sessions/w-1/runs/r-1", new URLSearchParams(), sections)).toEqual({ section: "workflows", tab: null });
+    expect(activeTasksTarget("/tasks/sandboxes/sb-1", new URLSearchParams(), sections)).toEqual({ section: "sandboxes", tab: null });
+    expect(activeTasksTarget("/tasks/drafts/d-1", new URLSearchParams(), sections)).toEqual({ section: "tasks", tab: null });
+    expect(activeTasksTarget("/tasks/task-123/inspect", new URLSearchParams(), sections)).toEqual({ section: "tasks", tab: null });
+  });
+
+  it("picks the matching child tab or default child inside deployment sections", () => {
+    expect(activeTasksChildId({ id: "probe", label: "Probe" }, null)).toBeNull();
+    expect(activeTasksChildId(sandboxesSection, "mcp")).toBe("mcp");
+    expect(activeTasksChildId(sandboxesSection, "triggers")).toBe("triggers");
+    expect(activeTasksChildId(sandboxesSection, null)).toBe("sandboxes");
+    expect(activeTasksChildId(sandboxesSection, "unknown")).toBe("sandboxes");
+    const noDefaultChild: TasksSectionMeta = {
+      id: "ext",
+      label: "Ext",
+      children: [{ id: "first", label: "First", tab: "a", href: "/tasks?section=ext&tab=a" }],
+    };
+    expect(activeTasksChildId(noDefaultChild, null)).toBe("first");
+  });
+
+  it("matches exact routes, sub-routes, and /bench + /trials aliases for /benchmarks", () => {
+    expect(isNavHrefActive("/benchmarks", "/benchmarks")).toBe(true);
+    expect(isNavHrefActive("/benchmarks", "/benchmarks/custom/b-1")).toBe(true);
+    expect(isNavHrefActive("/benchmarks", "/bench")).toBe(true);
+    expect(isNavHrefActive("/benchmarks", "/bench/trial-1")).toBe(true);
+    expect(isNavHrefActive("/benchmarks", "/trials/t-1")).toBe(true);
+    expect(isNavHrefActive("/harnesses", "/harnesses/versions/v-1")).toBe(true);
+    expect(isNavHrefActive("/mcp", "/mcp-other")).toBe(false);
+    expect(isNavHrefActive("/campaigns", "/benchmarks")).toBe(false);
   });
 });

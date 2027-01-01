@@ -119,6 +119,7 @@ export function activeTasksTarget(
   if (pathname === "/tasks/workflows" || pathname.startsWith("/tasks/workflows/")) {
     return { section: activeWorkflowsSection(pathname, searchParams.getAll("from")), tab: null };
   }
+  // Collected admin refinement-session pages render WorkflowRunView, so highlight Workflows.
   if (
     pathname === "/tasks/traces"
     || pathname.startsWith("/tasks/traces/")
