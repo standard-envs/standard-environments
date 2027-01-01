@@ -564,6 +564,22 @@ async def test_admin_cannot_scan_another_owners_source(
     assert (answer.status_code, boards.calls, connected.archives) == (404, [], 0)
 
 
+@pytest.mark.parametrize("resource", ["/repositories/22", _ARCHIVE])
+@pytest.mark.parametrize("path", [SCAN, GENERATE])
+async def test_github_resource_disappears_during_scan(
+    boards: Boards, connected: _GitHub, resource: str, path: str
+) -> None:
+    """A missing repository or archive stops the write with a conflict."""
+    connected.routes[resource] = (404, PRIVATE.encode())
+    generation = {"repos": [{"repo_source_id": SECOND}, SELECTOR]}
+    answer = await boards.ask("POST", path, SELECTOR if path == SCAN else generation)
+    assert answer.status_code == 409
+    assert PRIVATE not in answer.text
+    assert not boards.calls
+    assert not any(entry.startswith("notify") for entry in boards.store.log)
+    assert connected.revoked == (1 if path == SCAN else 2)
+
+
 @pytest.mark.parametrize(
     ("failure", "code"),
     [

@@ -202,8 +202,9 @@ exclusions and detector selection apply before counting omitted entries.
 starts with the source UUID and either `default` or `branch/<encoded ref>`, then
 the optional folder. Encoding branch slashes keeps `topic/ui` with folder `app`
 distinct from `topic` with folder `ui/app`. The commit SHA travels separately.
-A missing or foreign connection gives 404. Lost access or a missing branch tip
-gives 409, invalid paths or archives give 422 and other GitHub HTTP failures give 502.
+A missing or foreign connection gives 404. Lost access, a missing branch tip or
+a GitHub 404 for the repository or pinned archive gives 409. Invalid paths or
+archives give 422 and other GitHub HTTP failures give 502.
 EDD scans selections sequentially under one [scanner slot](../adrs/adr-0131-authorized-repository-tree-scans.md).
 It maps `RepoScanBusy` to 429. A failed scan or a request over the app's
 [EDD limits](../adrs/adr-0133-hosted-edd-whiteboard.md) stops the request before

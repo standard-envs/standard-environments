@@ -102,9 +102,13 @@ _MAX_REPOS = 100
 _MAX_FILES = 5_000
 _MAX_CHARS = 8_000_000
 _SCAN_RESPONSES: dict[int | str, dict[str, Any]] = {
-    **_NO_BOARD,
+    404: {"description": "Board or source not found, or refinement is not set up"},
+    409: {
+        "description": "Repository, branch or archive unavailable, or board conflict"
+    },
     422: {"description": "Invalid or oversized scan request, or service refusal"},
     429: {"description": "The owner or API process is busy scanning repositories"},
+    502: {"description": "Could not read the repository from GitHub"},
 }
 
 
@@ -273,7 +277,7 @@ async def _scan(scanner: RepoScanner, sent: ScanRepoRequest) -> ScannedRepoTree:
         raise HTTPException(404, "Repository source not found") from None
     except (SourceUnavailable, GithubFileMissing):
         raise HTTPException(
-            409, "The repository or branch is no longer available."
+            409, "The repository, branch or archive is no longer available."
         ) from None
     except httpx.HTTPError:
         raise HTTPException(502, "Could not read the repository from GitHub.") from None

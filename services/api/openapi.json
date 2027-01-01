@@ -58721,13 +58721,19 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Board not found, or refinement is not set up"
+            "description": "Board or source not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Repository, branch or archive unavailable, or board conflict"
           },
           "422": {
             "description": "Invalid or oversized scan request, or service refusal"
           },
           "429": {
             "description": "The owner or API process is busy scanning repositories"
+          },
+          "502": {
+            "description": "Could not read the repository from GitHub"
           }
         },
         "summary": "Generate an EDD board from connected GitHub repositories",
@@ -58826,13 +58832,19 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Board not found, or refinement is not set up"
+            "description": "Board or source not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Repository, branch or archive unavailable, or board conflict"
           },
           "422": {
             "description": "Invalid or oversized scan request, or service refusal"
           },
           "429": {
             "description": "The owner or API process is busy scanning repositories"
+          },
+          "502": {
+            "description": "Could not read the repository from GitHub"
           }
         },
         "summary": "Attach or refresh one GitHub repository on an EDD board",

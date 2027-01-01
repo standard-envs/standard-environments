@@ -16,6 +16,7 @@ from typing import IO, Protocol
 from uuid import UUID
 
 import anyio
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.bundle_stream import unsafe_path
@@ -394,6 +395,10 @@ async def _scan_repo_tree(
             partial(extract_repo_tree, folder=folder),
             app.archive(token, repo.full_name, revision),
         )
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == httpx.codes.NOT_FOUND:
+            raise GithubFileMissing("Repository or archive not found") from None
+        raise
     finally:
         with anyio.CancelScope(shield=True):
             await source_operation(app.end())
