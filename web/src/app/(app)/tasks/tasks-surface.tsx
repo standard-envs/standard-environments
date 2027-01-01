@@ -35,6 +35,7 @@ import { sectionVisibleTo } from "../settings/settings-sections";
 import { BenchmarksPane } from "./benchmarks-pane";
 import { EddWorkspace } from "./edd/edd-workspace";
 import { EvalLibrary } from "./eval-library";
+import { EvalPlannerWorkspace } from "./eval-planner/eval-planner-workspace";
 import { EvalsList } from "./evals-list";
 import { SelectionRun } from "./selection-run";
 import { type ExtraTasksSection } from "./tasks-extensions";
@@ -424,6 +425,8 @@ function IdentityTasksSurface({
         return <EvalLibrary userId={identity.userId} />;
       case "edd":
         return <EddWorkspace userId={identity.userId} canWrite={capabilities.canWrite} />;
+      case "eval-planner":
+        return <EvalPlannerWorkspace userId={identity.userId} />;
       case "workflows":
         return (
           <section aria-label="Workflows" className="min-h-0">
@@ -459,7 +462,7 @@ function IdentityTasksSurface({
 
         {!capabilities.canWrite ? (
           <p className="px-3.5 py-3 font-mono text-[11px] text-faint">
-            Read-only identity — authoring is disabled.
+            Read-only identity for task and benchmark authoring.
           </p>
         ) : null}
       </div>

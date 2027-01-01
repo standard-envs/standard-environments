@@ -840,8 +840,8 @@ no further call. They answer 404 while `GE_API_REFINEMENT_SERVICE_URL` is empty.
 settings and the key are in [the runbook](../runbooks/refinement-service.md).
 
 `GET /refinement/status` requires an authenticated caller and returns `configured` from
-whether the app has a service URL; it does not check service reachability. Refinements, Evals
-and the Eval library read this first: false shows `Refinement is not switched on yet.` without mounting
+whether the app has a service URL; it does not check service reachability. Refinements, Evals,
+Eval planner and the Eval library read this first: false shows `Refinement is not switched on yet.` without mounting
 their lists or live subscriptions. A status refusal with 401 or 403 shows an access message;
 other status errors offer Retry. The page keeps the last answer (on, off or refused) while it
 reads the status again and when that read fails, so a loaded list and its live subscription stay
@@ -1054,6 +1054,12 @@ delete evicts the manifest cache entry, invalidates the owner's saved lists and
 counts, clears the matching URL selection and shows **Artifact deleted.** (STA-2100).
 Selecting an artifact or changing the section or committed search clears the notice.
 The save and delete controls accept one submission at a time.
+
+In [Eval planner](../adrs/adr-0134-hosted-eval-planner.md), `refinement_evals:<user_id>`
+refreshes the owner's draft list and selected draft. Catalog queries use separate keys.
+A 401 or 403 on a draft read hides its cached content. A 503 keeps a loaded draft
+visible with Retry. The receipt links to Saved artifacts with `artifactSection=eval-plans`
+and the saved copy's ID in `artifact`.
 
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task

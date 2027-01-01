@@ -30,6 +30,7 @@ export const CORE_TASKS_SECTIONS = [
   { id: "evals", label: "Evals" },
   { id: "eval-library", label: "Eval library" },
   { id: "edd", label: "EDD" },
+  { id: "eval-planner", label: "Eval planner" },
   { id: "workflows", label: "Workflows", pathPrefixes: ["/tasks/workflows", "/tasks/traces", "/tasks/refinement-sessions"] },
   { id: "refinements", label: "Refinements" },
 ] as const satisfies readonly TasksSectionMeta[];
@@ -43,6 +44,7 @@ export const CORE_TASKS_FOLLOW_TARGETS: Readonly<Record<CoreTasksSection, DocsTa
   evals: "tasks-evals",
   "eval-library": "tasks-eval-library",
   edd: "tasks-edd",
+  "eval-planner": "tasks-eval-planner",
   workflows: "tasks-agent-traces",
   refinements: "tasks-refinements",
 };

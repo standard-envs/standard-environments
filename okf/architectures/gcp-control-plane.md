@@ -795,7 +795,9 @@ line tags, the page and view shapes, and every fallback reason.
   Benchmarks, Tasks and its sub-tabs, Evals and Workflows mark on their list's read; all but Drafts and Forks keep
   cached rows beside a failed refetch, so they mark, and a sub-tab whose rows are not in yet shows the default tab,
   which is what the mark times. EDD marks once its board list and the board it shows are read, or on an empty
-  list; each keeps its cached data beside a failed refetch. A run page marks once the selected session's first steps are on screen, or at once
+  list; each keeps its cached data beside a failed refetch. Eval planner marks when the draft list is visible,
+  even if empty. In Plan with a selected draft it also waits for the draft itself.
+  A run page marks once the selected session's first steps are on screen, or at once
   for a session or run with none. On each, a pending read of what is named here sends nothing, and a failed one
   sends nothing unless what it had read stays drawn: a kept verdict, transcript steps under their error line, or a
   lane's steps under its stream error.
