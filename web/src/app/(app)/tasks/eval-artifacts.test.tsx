@@ -698,7 +698,7 @@ it("recovers a committed delete after closing and reopening the confirmation", a
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   await user.click(open);
   const reopened = within(screen.getByRole("dialog"));
-  await user.click(reopened.getByRole("button", { name: /^(Retry delete|Delete)$/i }));
+  await user.click(reopened.getByRole("button", { name: "Retry delete" }));
   await waitFor(() => expect(requests).toEqual([first, first]));
   expect(await screen.findByText("Artifact deleted.")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Artifact detail" })).not.toBeInTheDocument();
