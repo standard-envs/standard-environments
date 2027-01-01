@@ -47,3 +47,17 @@
   status: pass
   method: "Read the generation consent and draft wording against the repository panel, connected-source lookup, workspace guard, iteration comparison, and Tasks guide. Other sections were outside this reread."
   details: "Generation confirms each connected GitHub selection and requires another review if selections change. Restoring the displayed iteration values clears that draft guard."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T18:12:34.483427Z"
+  kind: reread
+  status: pass
+  method: "Read the edited EDD repository section in ADR-0133 and the docs-authoring paragraph against the Tasks guide, the source review and focus handling in edd-repos-panel.tsx, and the per-board submit guards in edd-workspace.tsx and edd-library.tsx. Other sections were outside this reread."
+  details: "While the source list is unavailable generation keeps the reviewed selection visible and disables confirmation. The guide describes waiting, retrying, and Escape. Repository writes also pause library submission for the affected board."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T18:12:34.483427Z"
+  kind: reread
+  status: pass
+  method: "Read the edited EDD repository section in ADR-0133 and the docs-authoring paragraph against the Tasks guide, the source review and focus handling in edd-repos-panel.tsx, and the per-board submit guards in edd-workspace.tsx and edd-library.tsx. Other sections were outside this reread."
+  details: "While the source list is unavailable generation keeps the reviewed selection visible and disables confirmation. The guide describes waiting, retrying, and Escape. Repository writes also pause library submission for the affected board."

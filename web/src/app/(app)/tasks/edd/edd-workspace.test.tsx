@@ -273,6 +273,60 @@ describe("EddWorkspace", () => {
     expect(panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" })).toBeEnabled();
   });
 
+  it("keeps a confirmation while connected sources are temporarily unavailable", async () => {
+    const available = useRepoSources.getMockImplementation()!();
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    const { rerender } = renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Generate board from repos" }));
+    const confirm = dialog.getByRole("button", { name: "Confirm generation" });
+
+    useRepoSources.mockReturnValue({ isPending: true });
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    expect(confirm).toBeDisabled();
+    expect(dialog.queryByText(/The GitHub selections changed/)).not.toBeInTheDocument();
+    expect(dialog.getByText("Checking GitHub connections…")).toBeVisible();
+
+    const retry = vi.fn();
+    useRepoSources.mockReturnValue({ isError: true, error: new Error("Connection lookup failed"), refetch: retry });
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    expect(confirm).toBeDisabled();
+    expect(dialog.queryByText(/The GitHub selections changed/)).not.toBeInTheDocument();
+    expect(dialog.getByRole("alert")).toHaveTextContent("Connection lookup failed");
+    fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+
+    useRepoSources.mockReturnValue(available);
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    expect(confirm).toBeEnabled();
+  });
+
+  it.each([
+    ["Generate board from repos", "Generate board from repos", "Confirm generation"],
+    ["Remove repo example/payments, topic/ui", "Remove repository", "Confirm removal"],
+  ])("keeps keyboard focus inside the confirmation opened by %s", async (openerName, dialogName, confirmName) => {
+    const user = userEvent.setup();
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    const opener = panel.getByRole("button", { name: openerName });
+    opener.focus();
+    await user.keyboard("{Enter}");
+
+    const dialog = within(screen.getByRole("dialog", { name: dialogName }));
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    const confirm = dialog.getByRole("button", { name: confirmName });
+    expect(cancel).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(confirm).toHaveFocus();
+    await user.tab();
+    expect(cancel).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
   it.each([
     [404, "Repository source not found", /Repository source not found/],
     [409, "Refinement did not accept the request.", /Review the board and repository selection/],
@@ -1015,6 +1069,36 @@ async function openSave(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Save to library", () => {
+  it("blocks an open library dialog from saving a board with an active repository write", { timeout: 1000 }, async () => {
+    const user = userEvent.setup();
+    const repoWrite = Promise.withResolvers<EddBoard>();
+    const sent = stubSaves({ body: RECEIPT });
+    vi.mocked(eddClient.fetchEddBoard).mockImplementation(async (id) => sampleBoard({ id }));
+    vi.spyOn(eddClient, "scanEddRepo").mockReturnValue(repoWrite.promise);
+    renderWorkspace({ board: "payments-eval", client: createQueryClient() });
+
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    fireEvent.click(panel.getByRole("button", { name: "Scan GitHub repo" }));
+    await panel.findByText("Updating repositories…");
+    act(() => window.history.replaceState(null, "", "/tasks?section=edd&board=alerts-eval"));
+    await screen.findByDisplayValue("Primary checkout");
+    await openSave(user);
+    act(() => window.history.replaceState(null, "", "/tasks?section=edd&board=payments-eval"));
+    const dialog = within(await screen.findByRole("dialog", { name: "Save to library" }));
+    expect(dialog.getByText("payments-eval")).toBeVisible();
+    const save = dialog.getByRole("button", { name: "Save to library" });
+    fireEvent.submit(save.closest("form")!);
+    expect(sent).toHaveLength(0);
+    expect(save).toBeDisabled();
+
+    await act(async () => repoWrite.resolve(sampleBoard({ repos: [ATTACHED_REPO] })));
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    expect(await dialog.findByRole("link", { name: "Open saved artifact" })).toHaveAttribute("href", SAVED_HREF);
+    expect(sent).toHaveLength(1);
+  });
+
   it("sends one save for two presses, then links to the copy and refreshes the owner's library and board", async () => {
     const user = userEvent.setup();
     const sent = stubSaves({ body: RECEIPT });

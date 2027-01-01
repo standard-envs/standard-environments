@@ -177,7 +177,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <label className="flex min-w-0 items-center gap-2">
               <span className={EDD_LABEL}>Board</span>
-              <select aria-label="EDD board" className="input min-w-0 max-w-full text-[13px]" value={activeBoardId ?? ""} disabled={boards.length === 0} onChange={(e) => show(e.target.value, view)}>
+              <select aria-label="EDD board" data-edd-board-picker className="input min-w-0 max-w-full text-[13px]" value={activeBoardId ?? ""} disabled={boards.length === 0} onChange={(e) => show(e.target.value, view)}>
                 {!activeBoardId ? <option value="">No boards yet</option> : null}
                 {unlisted ? <option value={unlisted}>{unlisted}</option> : null}
                 {boards.map((item) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
@@ -258,7 +258,13 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
         </div>
       ) : null}
       {scaffoldOpen && openId ? <EddScaffoldModal userId={userId} boardId={openId} onClose={() => setScaffoldOpen(false)} /> : null}
-      {saveOpen && board ? <EddSaveModal board={board} library={library} onClose={() => setSaveOpen(false)} /> : null}
+      {saveOpen && board ? (
+        <EddSaveModal
+          board={board} library={library} repoBusy={repoWrites.busy}
+          onSave={() => { if (!repoWrites.isBusy()) void library.submit(board); }}
+          onClose={() => setSaveOpen(false)}
+        />
+      ) : null}
       {briefStage && openId ? <EddBriefModal userId={userId} boardId={openId} stage={briefStage} onChangeStage={setBriefStage} onClose={() => setBriefStage(null)} /> : null}
     </div>
   );

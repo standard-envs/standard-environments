@@ -85,10 +85,12 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    Generation requires a replayable scan selection and a connected GitHub source for every
    attachment. The confirmation shows each connected repository's name, branch and folder.
    If those selections change, the writer must review them again before confirming.
+   While the connection list is unavailable, the dialog keeps the reviewed selections visible and
+   blocks confirmation until it can compare them with the connected sources.
    Writers confirm removal separately. Local path, seed and iteration edits and
    in-progress board changes block repository writes. A repository write suspends the selected
-   board's edit controls until it answers. Success publishes the returned board and refreshes
-   the detail and list. On a 404 or 409 the write keeps the board locked until both
+   board's edit controls and library submission until it answers. Success publishes the returned
+   board and refreshes the detail and list. On a 404 or 409 the write keeps the board locked until both
    reads settle, even if the viewer switches boards. Refusals appear in the panel
    while the board remains open.
    Restoring the iteration form's saved values clears its draft guard.

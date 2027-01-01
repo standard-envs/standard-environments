@@ -2,7 +2,7 @@
 
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { useRepoSources } from "@/components/repo-imports";
@@ -13,6 +13,7 @@ import {
   type EddBoard, fetchEddBoard, generateEddBoard, removeEddRepo, type ScanEddRepoInput, scanEddRepo,
   scanEddRepoInputSchema,
 } from "@/data/edd-client";
+import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 
 import { asRecord, EDD_DIALOG, EDD_LABEL, eddErrorMessage, eddKeys } from "./edd-types";
 
@@ -90,12 +91,19 @@ export function useEddRepoWrites(userId: string, boardId: string | null) {
     },
   });
   const error = states.at(-1)?.error;
+
+  /** Read the board's write lock at submission time. */
+  function isBusy() {
+    return client.isMutating(filters) > 0;
+  }
+
   return {
     busy: states.some((state) => state.status === "pending"),
     error: error instanceof Error ? error.message : undefined,
+    isBusy,
     /** Start at most one repository write for this board at a time. */
     submit(send: RepoWrite["send"], refusal: string) {
-      if (boardId && !client.isMutating(filters)) mutate({ boardId, send, refusal });
+      if (boardId && !isBusy()) mutate({ boardId, send, refusal });
     },
   };
 }
@@ -107,6 +115,60 @@ type GenerationRepo = { id: string; name: string; selection: ScanEddRepoInput };
 type RepoConfirmation =
   | { action: "generate"; repos: GenerationRepo[] }
   | { action: "remove"; id: string; label: string };
+
+type GenerationReview = "waiting" | "failed" | "current" | "changed";
+
+/** Show the pending repository action and manage its keyboard focus. */
+function EddRepoConfirmationDialog({
+  action, review, sourceError, disabled, onRetry, onClose, onConfirm,
+}: {
+  action: RepoConfirmation; review: GenerationReview; sourceError?: string; disabled: boolean;
+  onRetry: () => void; onClose: () => void; onConfirm: () => void;
+}) {
+  const dialog = useRef<HTMLDivElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const generating = action.action === "generate";
+  const title = generating ? "Generate board from repos" : "Remove repository";
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cancel.current?.focus();
+    return () => restoreVisibleFocus(opener, ["[data-edd-board-picker]"]);
+  }, []);
+
+  return (
+    <div
+      ref={dialog} role="dialog" aria-modal="true" aria-label={title} className={EDD_DIALOG}
+      onKeyDown={(event) => { trapTab(event, dialog.current); if (event.key === "Escape") onClose(); }}
+    >
+      <div className="surface-card grid max-h-[90vh] w-full max-w-md min-w-0 gap-3 overflow-y-auto p-5">
+        <h3 className="text-[15px] font-semibold text-text">{title}</h3>
+        <p className="break-words text-[12.5px] text-muted">
+          {generating ? "Scan these GitHub selections again and update the board's nodes and paths?" : `Remove ${action.label} from this board?`}
+        </p>
+        {generating && (
+          <ul aria-label="GitHub selections to scan" className="divide-y divide-border-soft text-[12.5px]">
+            {action.repos.map(({ id, name, selection }) => (
+              <li key={id} className="grid min-w-0 gap-1 break-all py-2">
+                <strong className="text-text">{name}</strong>
+                <span className="font-mono text-muted">{selection.ref ?? "Default branch"}</span>
+                <span className="font-mono text-muted">{selection.folder ?? "Repository root"}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {generating && review === "waiting" && <p role="status" className="text-[12px] text-muted">Checking GitHub connections…</p>}
+        {generating && review === "failed" && sourceError && <Failure text={sourceError} onRetry={onRetry} />}
+        {generating && review === "changed" && <p role="status" className="text-[12px] text-warn">The GitHub selections changed. Cancel and review them again.</p>}
+        <div className="flex justify-end gap-2">
+          <Button ref={cancel} type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant={generating ? "primary" : "danger"} disabled={disabled} onClick={onConfirm}>
+            {generating ? "Confirm generation" : "Confirm removal"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** Attached repo metadata and the selected board's GitHub controls. */
 export function EddReposPanel({ board, canWrite, guard, writes }: {
@@ -130,8 +192,18 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
   const sourceAvailable = connected.has(sourceId);
   const generateDisabled = disabled || !repos.length || incompleteShelf || missingConnection;
   const generating = confirming?.action === "generate";
-  const generationChanged = generating && JSON.stringify(confirming.repos) !== JSON.stringify(generationRepos);
-  const dialogTitle = generating ? "Generate board from repos" : "Remove repository";
+  const sourceError = sources.isError ? eddErrorMessage(sources.error, "Could not load GitHub repositories.") : undefined;
+  let review: GenerationReview = "current";
+  if (!sources.data) {
+    review = sourceError ? "failed" : "waiting";
+  } else if (generating && JSON.stringify(confirming.repos) !== JSON.stringify(generationRepos)) {
+    review = "changed";
+  }
+
+  /** Re-read the connected GitHub repositories after a source lookup fails. */
+  function retrySources() {
+    void sources.refetch();
+  }
 
   /** Scan the selected owner connection at the named branch or GitHub's default. */
   function scan(event: FormEvent<HTMLFormElement>) {
@@ -148,7 +220,7 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
   function confirm() {
     if (!canWrite || disabled || !confirming) return;
     if (confirming.action === "generate") {
-      if (generateDisabled || generationChanged) return;
+      if (generateDisabled || review !== "current") return;
       const repos = confirming.repos.map(({ selection }) => selection);
       writes.submit(() => generateEddBoard(board.id, { repos }), "Could not generate the board.");
     } else {
@@ -194,8 +266,8 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
             <Button type="submit" variant="secondary" disabled={disabled || !sourceAvailable}>Scan GitHub repo</Button>
             <Button type="button" variant="secondary" disabled={generateDisabled} onClick={() => setConfirming({ action: "generate", repos: generationRepos })}>Generate board from repos</Button>
           </form>
-          {sources.isPending ? <p role="status" className="text-[12px] text-muted">Loading GitHub repositories…</p> : null}
-          {sources.isError ? <Failure text={eddErrorMessage(sources.error, "Could not load GitHub repositories.")} onRetry={() => void sources.refetch()} /> : null}
+          {sources.isPending && !generating ? <p role="status" className="text-[12px] text-muted">Loading GitHub repositories…</p> : null}
+          {sourceError && !(generating && review === "failed") ? <Failure text={sourceError} onRetry={retrySources} /> : null}
           {sources.data?.length === 0 ? (
             <p className="text-[12px] text-muted">Connect a GitHub repository in <Link className="text-accent underline" href={settingsSectionHref("repositories")}>Settings → Repositories</Link> to scan it.</p>
           ) : null}
@@ -205,32 +277,11 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
           {writes.busy && <p role="status" className="text-[12px] text-muted">Updating repositories…</p>}
           {writes.error && <Failure text={writes.error} />}
           {confirming && (
-            <div role="dialog" aria-modal="true" aria-label={dialogTitle} className={EDD_DIALOG}>
-              <div className="surface-card grid max-h-[90vh] w-full max-w-md min-w-0 gap-3 overflow-y-auto p-5">
-                <h3 className="text-[15px] font-semibold text-text">{dialogTitle}</h3>
-                <p className="break-words text-[12.5px] text-muted">
-                  {generating ? "Scan these GitHub selections again and update the board's nodes and paths?" : `Remove ${confirming.label} from this board?`}
-                </p>
-                {generating && (
-                  <ul aria-label="GitHub selections to scan" className="divide-y divide-border-soft text-[12.5px]">
-                    {confirming.repos.map(({ id, name, selection }) => (
-                      <li key={id} className="grid min-w-0 gap-1 break-all py-2">
-                        <strong className="text-text">{name}</strong>
-                        <span className="font-mono text-muted">{selection.ref ?? "Default branch"}</span>
-                        <span className="font-mono text-muted">{selection.folder ?? "Repository root"}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {generationChanged && <p role="status" className="text-[12px] text-warn">The GitHub selections changed. Cancel and review them again.</p>}
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="ghost" onClick={() => setConfirming(undefined)}>Cancel</Button>
-                  <Button type="button" variant={generating ? "primary" : "danger"} disabled={generating ? generateDisabled || generationChanged : disabled} onClick={confirm}>
-                    {generating ? "Confirm generation" : "Confirm removal"}
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <EddRepoConfirmationDialog
+              action={confirming} review={review} sourceError={sourceError}
+              disabled={generating ? generateDisabled || review !== "current" : disabled}
+              onRetry={retrySources} onClose={() => setConfirming(undefined)} onConfirm={confirm}
+            />
           )}
         </>
       )}
