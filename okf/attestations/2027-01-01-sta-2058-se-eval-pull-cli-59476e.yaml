@@ -5,3 +5,24 @@
   status: pass
   method: "Read the CLI client section (lines 61-104) against cli/src/ge_cli/_eval.py and _task_archive.py. The rest of the note was not re-read."
   details: "se eval pull reuses the task archive extractor and checks the manifest file set, hashes and modes before publishing."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "grok/sta-2058-se-eval-pull-cli"
+  at: "2027-01-01T01:36:29.953695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grep for 'se eval' and 'eval-artifacts' across adr-0030, adr-0031 and docs-authoring.md returned no matches. The notes were named because main.py and docs_seed/cli.json are in their sources or covers. Their text was not re-read."
+  details: "se eval ls and se eval pull are a new command group; these notes cover packaging, forking and authoring, which the change does not touch."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "grok/sta-2058-se-eval-pull-cli"
+  at: "2027-01-01T01:36:29.953695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grep for 'se eval' and 'eval-artifacts' across adr-0030, adr-0031 and docs-authoring.md returned no matches. The notes were named because main.py and docs_seed/cli.json are in their sources or covers. Their text was not re-read."
+  details: "se eval ls and se eval pull are a new command group; these notes cover packaging, forking and authoring, which the change does not touch."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-2058-se-eval-pull-cli"
+  at: "2027-01-01T01:36:29.953695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grep for 'se eval' and 'eval-artifacts' across adr-0030, adr-0031 and docs-authoring.md returned no matches. The notes were named because main.py and docs_seed/cli.json are in their sources or covers. Their text was not re-read."
+  details: "se eval ls and se eval pull are a new command group; these notes cover packaging, forking and authoring, which the change does not touch."
