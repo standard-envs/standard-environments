@@ -100,6 +100,15 @@ it("skips a seed record that is not an object", () => {
   expect(screen.getByText("No seed plan on this draft.")).toBeInTheDocument();
 });
 
+it("keeps a repeated artifact", () => {
+  render(
+    <EvalPlannerSeeds
+      plan={plan({ seed_plan: { collectors: [collector({ artifacts: ["seed.json", "seed.json"] })] } })}
+    />,
+  );
+  expect(screen.getAllByText("seed.json")).toHaveLength(2);
+});
+
 it("opens the seed brief from the button", async () => {
   const onOpenSeedBrief = vi.fn();
   render(<EvalPlannerSeeds plan={plan()} onOpenSeedBrief={onOpenSeedBrief} />);

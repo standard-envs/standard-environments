@@ -56,8 +56,8 @@ function SeedMatrix({ seed }: { seed: Record<string, unknown> }) {
         </Tile>
         <Tile className="gap-2 p-4">
           <p className="font-mono text-[11px] text-faint">Warnings</p>
-          {warnings.map((warning) => (
-            <p key={warning} className="text-sm text-warn">
+          {warnings.map((warning, index) => (
+            <p key={index} className="text-sm text-warn">
               {warning}
             </p>
           ))}
@@ -131,8 +131,8 @@ function Fact({ label, values }: { label: string; values: string[] }) {
     <div>
       <p className="font-mono text-[11px] text-faint">{label}</p>
       <ul>
-        {values.map((value) => (
-          <li key={value} className="text-sm">
+        {values.map((value, index) => (
+          <li key={index} className="text-sm">
             {value}
           </li>
         ))}
