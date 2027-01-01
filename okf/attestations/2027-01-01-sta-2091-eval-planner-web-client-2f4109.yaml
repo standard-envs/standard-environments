@@ -1,0 +1,7 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "grok/sta-2091-eval-planner-web-client"
+  at: "2027-01-01T04:35:11.675958Z"
+  kind: reread
+  status: pass
+  method: "Re-read the classification rules (lines 28-36) and the STA-2072 paragraph against refinement_eval_planner.py and the regenerated web/rest-inventory.json. Did not re-read the rest of the note."
+  details: "STA-2091: eval-planner-client.ts calls all seven /refinement/eval-planner routes, so the four GETs move from api-read to page-read and the three writes list the file."
