@@ -15,7 +15,7 @@ import time
 import tomllib
 import zipfile
 import zlib
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
@@ -263,15 +263,18 @@ def _shape_in(text: str, searchers: Sequence[_Searcher], begin: int = 0) -> bool
     return any(searcher.found(text, begin) for searcher in searchers)
 
 
-def _leaks(name: str, data: bytes, platform: re.Pattern[str], begin: int = 0) -> bool:
-    """Whether *data*, read from a file called *name*, holds a credential; a shape match
-    must start at or after *begin*."""
+def _leaks(
+    name: str,
+    data: bytes,
+    platform: re.Pattern[str],
+    begin: int = 0,
+) -> bool:
+    """Check raw shapes from *begin* and package auth in this window."""
     text = data.decode("latin-1")
     return bool(
         _shape_in(text, (*_UPLOAD_SEARCHERS, _searcher(platform)), begin)
         or _has_jwt(text, begin)
         or (_CONFIG_NAMES.search(name) and _config_auth(name, data))
-        or (_template_name(name) and _template_secret(data))
     )
 
 
@@ -361,56 +364,133 @@ def _pypirc_auth_values(data: bytes) -> list[bytes]:
     return values
 
 
-def _template_secret(data: bytes) -> bool:
-    """Whether a dotenv template sets a sensitive name to a value that is not a
-    placeholder: empty, `${NAME}`, or an obvious dummy such as `changeme` or `xxx`."""
-    return any(
-        is_sensitive_key(key)
-        and (
-            value is None
-            or (
-                value
-                and not _PLACEHOLDER.fullmatch(value)
-                and not _DUMMY_VALUE.fullmatch(value)
-            )
-        )
-        for key, value in _dotenv_bindings(data.decode("latin-1"))
+def _dotenv_assignment(line: str) -> tuple[str, str] | None:
+    """Split a dotenv assignment after its bare or quoted key and equals sign."""
+    rest = line.lstrip()
+    if rest.startswith(("export ", "export\t")):
+        rest = rest[7:].lstrip()
+    if rest[:1] in ("'", '"'):
+        end = rest.find(rest[0], 1)
+        if end < 1:
+            return None
+        key, rest = rest[1:end], rest[end + 1 :]
+    elif match := _DOTENV_KEY.match(rest):
+        key, rest = match[0], rest[match.end() :]
+    else:
+        return None
+    rest = rest.lstrip(" \t")
+    return (key, rest[1:]) if rest.startswith("=") else None
+
+
+def _literal(value: str) -> bool:
+    """Empty values, environment references and dummy values can ship."""
+    return bool(
+        value
+        and not _PLACEHOLDER.fullmatch(value)
+        and not _DUMMY_VALUE.fullmatch(value)
     )
 
 
-def _dotenv_bindings(text: str) -> Iterator[tuple[str, str | None]]:
-    """Each `NAME=value` of a dotenv file as python-dotenv reads it (CRLF, quotes, ` #`
-    comments), a line at a time; an unclosed quote (multi-line value) reads as None."""
-    for line in text.splitlines():
-        rest = line.strip()
-        if rest.startswith("export ") or rest.startswith("export\t"):
-            rest = rest[7:].lstrip()
-        if rest[:1] in ("'", '"'):
-            end = rest.find(rest[0], 1)
-            if end < 1:
-                continue
-            key, rest = rest[1:end], rest[end + 1 :]
-        elif match := _DOTENV_KEY.match(rest):
-            key, rest = match[0], rest[match.end() :]
-        else:
-            continue
-        rest = rest.lstrip(" \t")
-        if not rest.startswith("="):
-            continue
-        rest = rest[1:].lstrip(" \t")
-        if rest[:1] in ("'", '"'):
-            end = rest.find(rest[0], 1)
-            yield key, (rest[1:end] if end > 0 else None)
-        else:
-            yield key, _before_comment(rest)
+def _short_value(value: str) -> str | None:
+    """Keep the ends of a long dummy or variable prefix. None means already literal."""
+    if len(value) < _OVERLAP:
+        return value
+    # Only the repeating middle can grow this long. Preserve the opening marker
+    # and any partial closing marker, including an empty default.
+    if (
+        _DUMMY_VALUE.fullmatch(value)
+        or _DUMMY_VALUE.fullmatch(value + ">")
+        or any(_PLACEHOLDER.fullmatch(value + end) for end in ("", "}", "-}"))
+    ):
+        return value[: len("your-")] + value[-len(":-}") :]
+    return None
 
 
-def _before_comment(value: str) -> str:
-    """*value* up to its first `#` that follows a space or tab, found in linear time."""
-    at = value.find("#")
-    while at > 0 and value[at - 1] not in " \t":
-        at = value.find("#", at + 1)
-    return (value if at < 0 else value[:at]).strip()
+@dataclass(repr=False)
+class _TemplateScan:
+    """Carry one incomplete dotenv binding independently of the raw scan window."""
+
+    pending: str | None = ""  # None skips the rest of this line.
+    in_value: bool = False
+
+    def feed(self, data: bytes) -> bool:
+        """Judge complete lines and remember the last fragment for the next window."""
+        for part in data.splitlines(keepends=True):
+            line = part.rstrip(b"\r\n").decode("latin-1")
+            complete = len(line) < len(part)
+            if self._line(line, complete):
+                return True
+            if complete:
+                self.pending, self.in_value = "", False
+        return False
+
+    def close(self) -> bool:
+        """Finish an unterminated line even when the file ended at a window boundary."""
+        return self._line("", True)
+
+    def _line(self, part: str, complete: bool) -> bool:
+        """Keep short fragments verbatim and reduce long lines to a sensitive value."""
+        if self.pending is None:
+            return False
+        line = self.pending + part
+        if not complete and len(line) <= _OVERLAP:
+            self.pending = line
+            return False
+        self.pending = None
+        if not self.in_value:
+            assignment = _dotenv_assignment(line)
+            if assignment is None:
+                if not complete:
+                    self.pending = _partial_key(line)
+                return False
+            key, line = assignment
+            if not is_sensitive_key(key):
+                return False
+            self.in_value = True
+        raw = line.lstrip(" \t")
+        quote = raw[:1] if raw[:1] in ("'", '"') else ""
+        if quote:
+            end = raw.find(quote, 1)
+            if end > 0:
+                return _literal(raw[1:end])
+            if complete:
+                return True
+            value = raw[1:]
+        else:
+            end = raw.find("#")
+            while end > 0 and raw[end - 1] not in " \t":
+                end = raw.find("#", end + 1)
+            if complete or end >= 0:
+                return _literal((raw if end < 0 else raw[:end]).strip())
+            value = raw.strip()
+        short = _short_value(value)
+        if short is None:
+            return True
+        # Whitespace before a later # starts a comment. Inside quotes it is data.
+        space = raw[-1:] if not quote and raw[-1:].isspace() else ""
+        self.pending = quote + short + space
+        return False
+
+
+def _partial_key(line: str) -> str | None:
+    """Discard comments and compact padding while waiting for the equals sign."""
+    key = line.lstrip()
+    exported = key.startswith(("export ", "export\t"))
+    if exported:
+        key = key[7:].lstrip()
+    if key.startswith("#"):
+        return None
+    if key.endswith((" ", "\t")):
+        key = key.rstrip(" \t") + " "
+    if exported:
+        key = "export " + key
+    if len(key) <= _OVERLAP:
+        return key
+    # Keep opening quotes and the suffix used by is_sensitive_key. Runs of
+    # punctuation inside a name normalize to one separator.
+    key = re.sub(r"""[^A-Za-z0-9\\\s#'"=]+""", "_", key)
+    half = _OVERLAP // 2
+    return key if len(key) <= _OVERLAP else key[:half] + key[-half:]
 
 
 _SCAN_BYTES = 4 * 1024 * 1024
@@ -422,8 +502,7 @@ _OVERLAP = 64 * 1024
 
 
 class LeakScan:
-    """One file's bytes checked as they pass, in any chunk sizes; `found` is the
-    answer once the last chunk is fed."""
+    """Check one file in chunks of any size. Call close to judge the last binding."""
 
     def __init__(self, name: str, platform: re.Pattern[str]) -> None:
         """Check the file called *name* against the shapes and *platform*'s keys."""
@@ -432,6 +511,7 @@ class LeakScan:
         self._tail = b""
         self._pending: list[bytes] = []
         self._pending_bytes = 0
+        self._template = _TemplateScan() if _template_name(name) else None
         self.found = False
 
     def feed(self, chunk: bytes) -> None:
@@ -447,13 +527,17 @@ class LeakScan:
         """Check whatever is still gathered; returns `found`."""
         if self._pending and not self.found:
             self._check()
+        if self._template and not self.found:
+            self.found = self._template.close()
         return self.found
 
     def _check(self) -> None:
-        """Scan the overlap plus the gathered bytes, then keep the new overlap and the
-        byte before it, already judged, so the overlap's first run has its neighbour."""
-        window = self._tail + b"".join(self._pending)
+        """Scan raw shapes with their left neighbour and feed fresh bytes to dotenv."""
+        fresh = b"".join(self._pending)
+        window = self._tail + fresh
         self.found = _leaks(self._name, window, self._platform, 1 if self._tail else 0)
+        if self._template and not self.found:
+            self.found = self._template.feed(fresh)
         self._tail = window[-(_OVERLAP + 1) :]
         self._pending, self._pending_bytes = [], 0
 

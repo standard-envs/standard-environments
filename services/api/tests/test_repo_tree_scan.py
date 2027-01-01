@@ -19,6 +19,7 @@ from sqlalchemy.sql import Select
 from ge_api.db.tables import RepoSource
 from ge_api.services import repo_tree_scan as scan
 from ge_api.services.repo_sources import RepoSourceNotFound, SourceUnavailable
+from ge_cli_core import secret_scan
 from ge_core import github_app
 from ge_core.github_app import GithubApp, GithubAppConfig, GithubFileMissing
 from ge_core.ports.identity import Principal, Role
@@ -125,6 +126,27 @@ def test_scopes_paths_without_exposing_excluded_folders() -> None:
         ("examples/web", {"sample.py": "# example\n"}),
     ):
         assert scan.extract_repo_tree(io.BytesIO(data), folder=folder).files == files
+
+
+@pytest.mark.parametrize("project", ["", "apps/web/"])
+@pytest.mark.parametrize("folder", [".github", ".github/workflows"])
+def test_scoped_workflows_keep_the_detector_path(project: str, folder: str) -> None:
+    """Keep Actions paths without including siblings outside the selected folder."""
+    workflow = ".github/workflows/release.yml"
+    data = _archive(
+        {
+            project + workflow: b"on: workflow_dispatch\n",
+            project + ".github/setup.py": b"# setup",
+            project + ".github/workflows/nested/ignored.yaml": b"on: push",
+            project + ".github/workflows/.env": b"private",
+            project + "other.py": b"# sibling",
+            "apps/api/" + workflow: b"on: push",
+        }
+    )
+    expected = {workflow: "on: workflow_dispatch\n"}
+    if folder == ".github":
+        expected[".github/setup.py"] = "# setup"
+    assert scan.extract_repo_tree(data, folder=project + folder).files == expected
 
 
 @pytest.mark.parametrize(
@@ -234,6 +256,75 @@ def test_omits_nontext_and_detected_credentials() -> None:
     assert not tree.truncated
 
 
+def test_streams_selected_text_across_utf8_and_credential_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read in blocks and charge only eligible paths and decoded characters."""
+    text = "x" * 65535 + "é\r\n"
+    token = "ghp_" + "AbC123" * 6
+    data = _archive(
+        {
+            "app/x.py": text.encode(),
+            "app/binary.py": b"x" * 65536 + b"\x00",
+            "app/invalid.py": b"x" * 65536 + b"\xc3",
+            "app/config.py": ((" " * 65534) + token).encode(),
+        }
+    )
+    read = tarfile.ExFileObject.read
+
+    def bounded(handle: tarfile.ExFileObject, size: int = -1) -> bytes:
+        """Reject a whole-member allocation before it reaches the decoder."""
+        assert 0 < size < len(text.encode())
+        return read(handle, size)
+
+    monkeypatch.setattr(tarfile.ExFileObject, "read", bounded)
+    tree = scan.extract_repo_tree(
+        data, folder="app", max_files=1, max_chars=len("x.py") + len(text)
+    )
+    assert tree.files == {"x.py": text}
+    assert tree.warnings == (
+        "Skipped matching files that are not UTF-8 text (2).",
+        "Skipped matching files with detected credentials (1).",
+    )
+
+
+def test_keeps_a_template_placeholder_split_across_scan_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A placeholder crossing a 64 KiB archive read still belongs in the tree."""
+    monkeypatch.setattr(secret_scan, "_SCAN_BYTES", 65536)
+    prefix = b"#" + b" " * (65536 - 14) + b"\n"
+    content = prefix + b"API_KEY=${API_KEY}\n"
+    tree = scan.extract_repo_tree(_archive({".env.example": content}))
+    assert tree.warnings == ()
+    assert tree.files == {".env.example": content.decode()}
+
+
+@pytest.mark.parametrize("width", [65537, 130000])
+def test_long_template_lines_across_archive_reads(
+    monkeypatch: pytest.MonkeyPatch, width: int
+) -> None:
+    """Omit the padded literal and keep both the comment and the placeholder."""
+    monkeypatch.setattr(secret_scan, "_SCAN_BYTES", 131072)
+    prefix = b"#" + b" " * (131072 - width - 2) + b"\n"
+    binding = prefix + b"PASSWORD=".ljust(width)
+    comment = prefix + b"#PASSWORD=".ljust(width) + b"fixture\r\n"
+    placeholder = binding + b"${PASSWORD}"
+    tree = scan.extract_repo_tree(
+        _archive(
+            {
+                ".env.example": binding + b"fixture",
+                ".env.sample": comment,
+                ".env.template": placeholder,
+            }
+        )
+    )
+    assert set(tree.files) == {".env.sample", ".env.template"}
+    assert tree.files[".env.sample"] == comment.decode()
+    assert tree.files[".env.template"] == placeholder.decode()
+    assert tree.warnings == ("Skipped matching files with detected credentials (1).",)
+
+
 def test_keeps_a_large_matching_file() -> None:
     """Pass complete eligible text to detectors within the archive budget."""
     text = "# generated code\n" * 16_000
@@ -324,7 +415,7 @@ class _GitHub:
                 self.revoked += 1
                 return httpx.Response(204)
             assert request.method == "GET"
-            if path == _ARCHIVE:
+            if path.startswith("/repos/owner/repo/tarball/"):
                 self.archives += 1
         status, value = self.routes.get(path, (404, {}))
         if isinstance(value, bytes):
@@ -339,6 +430,23 @@ async def github(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_GitHub]:
     service = _GitHub()
     async with service.client:
         yield service
+
+
+@pytest.mark.parametrize("folders", [[None, ""], ["app", "app"]])
+async def test_duplicate_scopes_fail_before_lookup(
+    session: AsyncSession, github: _GitHub, folders: list[str | None]
+) -> None:
+    """Reject duplicates before loading the source or reading the archive."""
+    lookup = AsyncMock(wraps=session.scalar)
+    with (
+        scan.repo_scans(
+            AsyncMock(wraps=session, scalar=lookup), _OWNER, github.app
+        ) as scanner,
+        pytest.raises(ValueError),
+    ):
+        await scanner(_SOURCE_ID, selections=[(None, folder) for folder in folders])
+    assert github.archives == github.revoked == 0
+    lookup.assert_not_awaited()
 
 
 @pytest.mark.parametrize("ref", [None, "topic/ui"])
@@ -448,7 +556,7 @@ async def test_revokes_token_when_the_archive_cannot_be_read(
 async def test_revokes_token_when_the_scan_is_cancelled(
     session: AsyncSession, github: _GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Close an interrupted archive and revoke the App token before returning."""
+    """Block overlap until cancellation releases the reader, token and slot."""
     opened, closed, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def stalled_archive(
@@ -462,6 +570,7 @@ async def test_revokes_token_when_the_scan_is_cancelled(
         finally:
             closed.set()
 
+    original = GithubApp.archive
     monkeypatch.setattr(GithubApp, "archive", stalled_archive)
     async with asyncio.timeout(0.8):
         task = asyncio.create_task(
@@ -469,11 +578,53 @@ async def test_revokes_token_when_the_scan_is_cancelled(
         )
         try:
             await opened.wait()
+            (overlap,) = await asyncio.gather(
+                scan.scan_repo_tree(session, _OWNER, github.app, UUID(int=999)),
+                return_exceptions=True,
+            )
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
         finally:
             finish.set()
     assert closed.is_set()
+    assert isinstance(overlap, scan.RepoScanBusy)
     assert github.revoked == 1
     assert not github.token_active
+    monkeypatch.setattr(GithubApp, "archive", original)
+    retried = await scan.scan_repo_tree(session, _OWNER, github.app, _SOURCE_ID)
+    assert retried.files == {"app/main.py": "pass\n"}
+
+
+@pytest.mark.parametrize("prefix", [None, "acme-sk-"])
+async def test_platform_keys_in_standalone_scans(
+    session: AsyncSession, github: _GitHub, prefix: str | None
+) -> None:
+    """Omit standard and configured keys while keeping an unrelated build label."""
+    suffix = "0123456789ab." + "x" * 32
+    label = f"build = 'other-{suffix}'"
+    files = {
+        "main.py": b"pass",
+        "version.py": label.encode(),
+        "config.py": ("ge-sk-" + suffix).encode(),
+    }
+    if prefix:
+        files["local.py"] = (prefix + suffix).encode()
+    data = _archive(files)
+    github.routes[_ARCHIVE] = (200, data)
+    if prefix is None:
+        extracted = scan.extract_repo_tree(data)
+        scanned = await scan.scan_repo_tree(session, _OWNER, github.app, _SOURCE_ID)
+    else:
+        extracted = scan.extract_repo_tree(data, key_prefix=prefix)
+        scanned = await scan.scan_repo_tree(
+            session, _OWNER, github.app, _SOURCE_ID, key_prefix=prefix
+        )
+    assert extracted.files == {"main.py": "pass", "version.py": label}
+    assert scanned.files == {"main.py": "pass", "version.py": label}
+    count = 2 if prefix else 1
+    assert (
+        extracted.warnings
+        == scanned.warnings
+        == (f"Skipped matching files with detected credentials ({count}).",)
+    )

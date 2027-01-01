@@ -14264,6 +14264,31 @@
         "title": "GatewayCallsSetting",
         "type": "object"
       },
+      "GenerateBoard": {
+        "additionalProperties": false,
+        "description": "The repositories for whole-board generation.",
+        "properties": {
+          "include_agent_placeholder": {
+            "default": true,
+            "title": "Include Agent Placeholder",
+            "type": "boolean"
+          },
+          "repos": {
+            "items": {
+              "$ref": "#/components/schemas/ScanRepoRequest"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Repos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "repos"
+        ],
+        "title": "GenerateBoard",
+        "type": "object"
+      },
       "GithubConnectRead": {
         "description": "Every installation of the App the caller may use; empty until it is installed.",
         "properties": {
@@ -32509,6 +32534,66 @@
           }
         },
         "title": "ScaffoldPreview",
+        "type": "object"
+      },
+      "ScanRepoRequest": {
+        "additionalProperties": false,
+        "description": "A connected GitHub source and the branch and folder to scan.",
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "repo_source_id": {
+            "format": "uuid",
+            "title": "Repo Source Id",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "target_repo",
+                  "template",
+                  "legacy_agent",
+                  "recon_notes"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "required": [
+          "repo_source_id"
+        ],
+        "title": "ScanRepoRequest",
         "type": "object"
       },
       "SearchError": {
@@ -58597,6 +58682,72 @@
         ]
       }
     },
+    "/refinement/edd/boards/{board_id}/generate": {
+      "post": {
+        "description": "Send the whole set once every repository has been authorized and scanned.",
+        "operationId": "generateBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateBoard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Generateboard",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "402": {
+            "description": "The refinement service requires payment"
+          },
+          "404": {
+            "description": "Board or source not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Repository, branch or archive unavailable, or board conflict"
+          },
+          "422": {
+            "description": "Invalid or oversized scan request, or service refusal"
+          },
+          "429": {
+            "description": "The owner or API process is busy scanning repositories"
+          },
+          "502": {
+            "description": "Could not read the repository from GitHub"
+          },
+          "503": {
+            "description": "GitHub is not configured or refinement is unavailable"
+          }
+        },
+        "summary": "Generate an EDD board from connected GitHub repositories",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/edd/boards/{board_id}/iterations": {
       "post": {
         "description": "The board after the service appends the iteration.",
@@ -58643,6 +58794,131 @@
           }
         },
         "summary": "Append an iteration to one of the caller's EDD boards",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/edd/boards/{board_id}/repos/scan-repo": {
+      "post": {
+        "description": "Refresh the repository shelf without regenerating the board.",
+        "operationId": "scanRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanRepoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Scanrepo",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "402": {
+            "description": "The refinement service requires payment"
+          },
+          "404": {
+            "description": "Board or source not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Repository, branch or archive unavailable, or board conflict"
+          },
+          "422": {
+            "description": "Invalid or oversized scan request, or service refusal"
+          },
+          "429": {
+            "description": "The owner or API process is busy scanning repositories"
+          },
+          "502": {
+            "description": "Could not read the repository from GitHub"
+          },
+          "503": {
+            "description": "GitHub is not configured or refinement is unavailable"
+          }
+        },
+        "summary": "Attach or refresh one GitHub repository on an EDD board",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/edd/boards/{board_id}/repos/{repo_id}": {
+      "delete": {
+        "description": "Detach a board repository by its shelf ID.",
+        "operationId": "removeRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repo_id",
+            "required": true,
+            "schema": {
+              "title": "Repo Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Removerepo",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "402": {
+            "description": "The refinement service requires payment"
+          },
+          "404": {
+            "description": "Board or repository not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The change conflicts with the board"
+          },
+          "422": {
+            "description": "The service refused this"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Remove a repository from an EDD board",
         "tags": [
           "refinement"
         ]
