@@ -64,7 +64,6 @@ function rawPackManifest(over: Record<string, unknown> = {}) {
     description: "Captured initial state",
     source: { kind: "state_pack", id: "demo-pack", gym: "shop", work_repo: "example/shop", base_sha: "abc1234" },
     privacy: { tier: "shared", sanitized: true, contains_db_dump: false, excluded_count: 2 },
-    created_at: "not-a-date",
     revision: REV_ONE,
     file_count: 3,
     total_bytes: 2048,
@@ -74,7 +73,7 @@ function rawPackManifest(over: Record<string, unknown> = {}) {
     gym: "shop",
     project: "checkout",
     save_id: "save-1",
-    captured_at: "2026-12-29T10:00:00Z",
+    captured_at: "not-a-date",
     repo: { work_repo: "example/shop", base_ref: "main", base_sha: "abc1234", issue_count: 4 },
     files: {
       "initial_state/board.json": { bytes: 512, sha256: "1".repeat(64) },
