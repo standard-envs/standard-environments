@@ -128,11 +128,14 @@ def _server():
     server.close()
 
 
+_SHARED: dict[str, _Server] = {}
+
+
 def _serve(
     monkeypatch: pytest.MonkeyPatch, routes: dict[str, tuple[int, bytes]]
 ) -> None:
     """Point the stored login at the shared server and load *routes*."""
-    server = _serve.server
+    server = _SHARED["server"]
     server.routes = routes
     login = _push.Login(url=server.url, key=LOGIN_KEY)
     monkeypatch.setattr(_push, "load_login", lambda: login)
@@ -141,7 +144,7 @@ def _serve(
 @pytest.fixture(autouse=True)
 def _bind(_server: _Server):
     """Give `_serve` the module's server for this test."""
-    _serve.server = _server
+    _SHARED["server"] = _server
 
 
 @pytest.fixture
