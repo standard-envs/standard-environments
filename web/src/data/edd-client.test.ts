@@ -25,6 +25,7 @@ const BOARD = {
   local_analyses: [{ verdict: "ready" }],
 };
 
+/** Stub `fetch` so the next call gets this status and payload. */
 function answer(status: number, payload: unknown): void {
   vi.stubGlobal(
     "fetch",
@@ -36,6 +37,7 @@ function answer(status: number, payload: unknown): void {
   );
 }
 
+/** The requests the stubbed `fetch` saw, in order. */
 function calls(): { method: string; url: string; body: string | undefined }[] {
   return vi.mocked(fetch).mock.calls.map(([url, init]) => ({
     method: (init as RequestInit | undefined)?.method ?? "GET",
@@ -53,7 +55,6 @@ describe("assertEddBoardId", () => {
     expect(() => assertEddBoardId("Has Caps")).toThrow(/board id/);
     expect(() => assertEddBoardId("-leading-dash")).toThrow(/board id/);
     expect(() => assertEddBoardId("")).toThrow(/board id/);
-    expect(fetch).toBeTypeOf("function");
   });
 
   it("accepts lowercase letters, digits, dashes and underscores", () => {

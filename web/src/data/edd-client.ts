@@ -24,6 +24,7 @@ export function assertEddBoardId(boardId: string): string {
   return boardId;
 }
 
+/** The address of one board, rejected before the request when the id is not forwardable. */
 function boardPath(boardId: string, tail = ""): string {
   return `/refinement/edd/boards/${encodeURIComponent(assertEddBoardId(boardId))}${tail}`;
 }
