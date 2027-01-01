@@ -113,9 +113,11 @@ function Failure({ error, onRetry }: { error: unknown; onRetry: () => void }) {
 }
 
 /** Read-only brief, scaffold and gym previews for one owned plan. */
-export function EvalPlannerPreviews({ userId, planId, planVersion }: { userId: string; planId: string; planVersion?: number }) {
+export function EvalPlannerPreviews({ userId, planId, planVersion, initialStage = "scaffold_gaps" }: {
+  userId: string; planId: string; planVersion?: number; initialStage?: typeof evalPlanBriefStageSchema._output;
+}) {
   const [mode, setMode] = useState<(typeof MODES)[number]>("brief");
-  const [stage, setStage] = useState<typeof evalPlanBriefStageSchema._output>("scaffold_gaps");
+  const [stage, setStage] = useState(initialStage);
   const version = planVersion ?? null;
   let planError = "";
   try {

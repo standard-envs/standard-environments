@@ -1,0 +1,109 @@
+import { expect, it } from "vitest";
+
+import type { EvalPlan } from "@/data/eval-planner-client";
+
+import {
+  countEdits, graphWith, isApp, noEdits, savedScope, scopeOptions, scopeReducer, scopeRequest, type ScopeEdits,
+} from "./eval-planner-scope-input";
+
+const SLACK = { kind: "app", nodeId: "manual-1", catalogId: "slack", label: "Slack" } as const;
+
+/** One component as the service projects it, with fields an edit must never send back. */
+function node(id: string, fields: Record<string, unknown> = {}) {
+  return {
+    id, label: id.toUpperCase(), kind: "service", repo: "acme/shop", scope: "in_scope", fidelity: "extended", origin: "discovered",
+    scope_track: "app_runtime_services", citations: [{ repo: "acme/shop", path: "compose.yml", line: 3 }], override: {}, ...fields,
+  };
+}
+
+/** One connection as the service projects it. */
+function edge(id: string, source: string, target: string) {
+  return { id, source, target, kind: "depends_on", label: "", origin: "discovered", user_locked: false, citations: [] };
+}
+
+/** A stored draft with this graph. */
+function draft(nodes: unknown[], edges: object[] = [], profile: object | null = null): EvalPlan {
+  return { id: "shop", name: "Checkout", graph: { nodes, edges }, scope_profile: profile };
+}
+
+it("keeps every saved component and connection by identity and appends the new app", () => {
+  const plan = draft([node("api"), node("db")], [edge("api->db", "api", "db")]);
+  expect(graphWith(plan, [SLACK])).toEqual({
+    nodes: [{ id: "api" }, { id: "db" }, {
+      id: "manual-1", kind: "mcp_server", label: "Slack", override: { match_name: "slack" }, user_locked: true, fidelity: "extended",
+    }],
+    edges: [{ id: "api->db", source: "api", target: "db" }],
+  });
+});
+
+it.each([
+  ["a component with no ID", [node("api"), node("")], []],
+  ["a repeated component", [node("api"), node("api")], []],
+  ["a repeated connection", [node("a"), node("b")], [edge("x", "a", "b"), edge("x", "b", "a")]],
+  ["a connection to a missing component", [node("a")], [edge("x", "a", "gone")]],
+  ["a connection with no ID", [node("a"), node("b")], [edge("", "a", "b")]],
+])("refuses to resave a graph with %s", (_case, nodes, edges) => {
+  expect(graphWith(draft(nodes, edges), [SLACK])).toBeNull();
+});
+
+it("drops saved apps and choices for missing components when rebased, and keeps the rest", () => {
+  const edits: ScopeEdits = {
+    ...noEdits(3), goal: "Refund twice", apps: [SLACK, { ...SLACK, nodeId: "manual-2", catalogId: "linear", label: "Linear" }],
+    choices: new Map([["api", "off"], ["gone", "off"], ["manual-2", "simplified"]]),
+  };
+  const plan = draft([node("api"), node("other", { override: { match_name: "slack" } })]);
+  const next = scopeReducer(edits, { type: "rebase", plan, version: 7 });
+  expect(next.version).toBe(7);
+  expect(next.apps.map((app) => app.catalogId)).toEqual(["linear"]);
+  expect([...next.choices]).toEqual([["api", "off"], ["manual-2", "simplified"]]);
+  expect(next.goal).toBe("Refund twice");
+  // Someone else's Slack was saved, not this request's component, so no scope is owed for it.
+  expect(next.scopeDue).toBeUndefined();
+});
+
+it("owes a scope after a rebase finds the component this draft sent", () => {
+  const edits = { ...noEdits(3), apps: [SLACK] };
+  const plan = draft([node("manual-1", { override: { match_name: "slack" } })]);
+  expect(scopeReducer(edits, { type: "rebase", plan, version: 4 })).toMatchObject({ apps: [], scopeDue: true });
+});
+
+it("sends only changed fields and tells an unchanged session from a cleared one", () => {
+  const sent = scopeRequest({ ...noEdits(3), goal: "" }, 5);
+  expect(sent).toEqual({ request_id: expect.any(String), expected_version: 5, goal_text: "", auto_convert: true });
+  expect(scopeRequest({ ...noEdits(3), session: null }, 3)).toHaveProperty("session_id", null);
+  expect(scopeRequest({ ...noEdits(3), session: null }, 3)).not.toHaveProperty("workflow_id");
+  expect(countEdits({ ...noEdits(3), goal: "", session: null, separateDb: false })).toBe(3);
+});
+
+it("stages an app once and replaces a staged session", () => {
+  const twice = [SLACK, { ...SLACK, nodeId: "manual-9" }].reduce((edits, item) => scopeReducer(edits, { type: "add", item }), noEdits(1));
+  expect(twice.apps).toEqual([SLACK]);
+  const sessions = ["a", "b"].map((sessionId) => ({ kind: "session", workflowId: "w", sessionId, label: sessionId }) as const);
+  const last = sessions.reduce((edits, item) => scopeReducer(edits, { type: "add", item }), noEdits(1));
+  expect(last.session).toEqual(sessions[1]);
+});
+
+it("reads an excluded component as off and skips rows without an ID", () => {
+  const saved = savedScope(draft([node("api", { scope: "out_of_scope", fidelity: "simplified" }), node(" "), "text"]));
+  expect(saved.nodes).toEqual([{ id: "api", label: "API", kind: "service", repo: "acme/shop", fidelity: "off", appId: "" }]);
+});
+
+it.each([
+  [{ catalogId: "slack", source: "mcp_servers", tier: "emulator" }, true],
+  [{ catalogId: "slack", source: "mcp_servers", tier: "fake_app" }, true],
+  [{ catalogId: "slack", source: "mcp_servers", tier: "app_library" }, true],
+  [{ catalogId: "slack", source: "gym_template", tier: "emulator" }, false],
+  [{ catalogId: "slack", source: "mcp_servers", tier: "local_utility" }, false],
+  [{ catalogId: "", source: "mcp_servers", tier: "emulator" }, false],
+  [{ catalogId: " slack", source: "mcp_servers", tier: "emulator" }, false],
+])("offers %o as an app: %s", (row, offered) => {
+  expect(isApp(row)).toBe(offered);
+});
+
+it("keeps the presets the scope request accepts", () => {
+  const preset = { title: "Title", summary: "", capabilities: ["core_code_and_board"], separate_migration_db: true };
+  const scope = { presets: [{ ...preset, id: "rex_delivery" }, { ...preset, id: "unknown" }], tracks: [{ id: "core_code_and_board", title: "Core" }] };
+  expect(scopeOptions({ scope }).presets.map(({ id }) => id)).toEqual(["rex_delivery"]);
+  expect(scopeOptions({ scope }).tracks).toEqual([{ id: "core_code_and_board", title: "Core" }]);
+  expect(scopeOptions(undefined)).toEqual({ presets: [], tracks: [] });
+});

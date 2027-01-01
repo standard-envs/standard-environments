@@ -85,7 +85,8 @@ three stateless Planner previews (STA-2095), plus GitHub source selection,
 scan limits and versioned rescans (STA-2117).
 The Eval planner section (`tasks-eval-planner`, STA-2108) explains catalog search
 and filters, draft selection, creation, saving, retry, reload and confirmed deletion.
-It also describes the Traces, Convert, Seeds and Previews views (STA-2112).
+It also describes the Traces, Convert, Seeds and Previews views (STA-2112), and how to
+add to a draft's scope, apply it, and recover from a failed or outdated change (STA-2118).
 
 The checked-in guides, listed parents first in `services/api/src/ge_api/docs_seed.json`,
 distill the cited OKF notes in application navigation order and are maintained manually.

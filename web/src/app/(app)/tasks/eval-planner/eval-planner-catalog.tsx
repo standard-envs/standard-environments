@@ -1,6 +1,6 @@
 "use client";
 
-import { type UseInfiniteQueryResult, type UseQueryResult, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { type UseInfiniteQueryResult, type UseQueryResult, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { z } from "zod";
 
@@ -40,8 +40,10 @@ const catalogSummarySchema = z
   .object({ counts: catalogCountsSchema.nullish().transform((value) => value ?? undefined) })
   .passthrough();
 
-interface CatalogItem {
+export interface CatalogItem {
   readonly id: string;
+  /** The ID exactly as the service sent it, or empty. */
+  readonly catalogId: string;
   readonly name: string;
   readonly source: string;
   readonly tier: string;
@@ -60,13 +62,15 @@ function parseCatalogItem(row: unknown): CatalogItem | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const raw = row as Record<string, unknown>;
   const name = typeof raw.name === "string" ? raw.name : "";
-  let id = typeof raw.id === "string" ? raw.id : "";
+  const catalogId = typeof raw.id === "string" ? raw.id : "";
+  let id = catalogId;
   if (!id.trim()) id = name.trim() ? name : "Unknown entry";
   /** Keep nonnegative integer counts. */
   const count = (value: unknown): number | null =>
     typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
   return {
     id,
+    catalogId,
     name,
     source: typeof raw.source === "string" ? raw.source : "",
     tier: typeof raw.tier === "string" ? raw.tier : "",
@@ -222,10 +226,9 @@ export function EvalPlannerCatalog({ userId }: { userId: string }) {
   );
 }
 
-/** Render catalog counts and search results inside the caller's refinement availability check. */
-export function ConfiguredCatalogBrowser({ userId, listReady }: { userId: string; listReady: boolean }) {
-  const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
-  const catalog = useQuery({
+/** Share the catalog's counts and scope options between the App Library and the scope editor. */
+export function catalogQuery(userId: string) {
+  return queryOptions({
     queryKey: ["eval-planner-catalog", userId],
     retry: false,
     queryFn: async ({ signal }) => {
@@ -233,6 +236,17 @@ export function ConfiguredCatalogBrowser({ userId, listReady }: { userId: string
       return catalogSummarySchema.parse(response.catalog);
     },
   });
+}
+
+/** Render catalog counts and search results inside the caller's refinement availability check. */
+export function ConfiguredCatalogBrowser({ userId, listReady, entryAction }: {
+  userId: string;
+  listReady: boolean;
+  /** Controls for one entry, drawn only while the results on screen answer the current search. */
+  entryAction?: (item: CatalogItem) => ReactNode;
+}) {
+  const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
+  const catalog = useQuery(catalogQuery(userId));
   const results = useInfiniteQuery({
     queryKey: ["eval-planner-catalog-search", userId, filters],
     initialPageParam: 0,
@@ -266,6 +280,7 @@ export function ConfiguredCatalogBrowser({ userId, listReady }: { userId: string
   const { topAlert, nextPageAlert } = catalogAlerts(catalog, results);
   const pages = results.data?.pages ?? [];
   const items = pages.flatMap((page) => page.items);
+  const current = !results.isPlaceholderData && (!results.isError || results.isFetchNextPageError);
   const droppedCount = pages.reduce((sum, page) => sum + page.droppedCount, 0);
   const counts = catalog.data?.counts ?? pages[0]?.counts;
   const totalMatches = pages[pages.length - 1]?.total_matches;
@@ -290,6 +305,7 @@ export function ConfiguredCatalogBrowser({ userId, listReady }: { userId: string
               <CatalogTile
                 key={`${item.source || item.tier}:${item.tier}:${item.id}:${item.path}:${index}`}
                 item={item}
+                action={current ? entryAction?.(item) : undefined}
               />
             ))}
           </TileGrid>
@@ -431,8 +447,8 @@ function CatalogFilters({
   );
 }
 
-/** One read-only catalog entry rendered inside a shared `Tile`. */
-function CatalogTile({ item }: { item: CatalogItem }) {
+/** One catalog entry rendered inside a shared `Tile`, with the caller's controls when given. */
+function CatalogTile({ item, action }: { item: CatalogItem; action?: ReactNode }) {
   const [tierLabel, tierTone] = Object.hasOwn(TIER_META, item.tier)
     ? TIER_META[item.tier]
     : [item.tier || "entry", "neutral"] as const;
@@ -483,6 +499,7 @@ function CatalogTile({ item }: { item: CatalogItem }) {
       {item.storage ? (
         <span className="font-mono text-[10.5px] text-faint">{item.storage}</span>
       ) : null}
+      {action}
     </Tile>
   );
 }

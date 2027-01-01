@@ -1,7 +1,7 @@
 "use client";
 
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 
 import { Tile, TileGrid } from "@/components/ui/tile-grid";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
@@ -11,7 +11,7 @@ import {
   searchEvalPlannerTraces,
 } from "@/data/eval-planner-client";
 
-interface TraceSession {
+export interface TraceSession {
   readonly id: string;
   readonly title: string;
 }
@@ -21,6 +21,8 @@ interface EvalPlannerTracesProps {
   readonly workflowId?: string | null;
   readonly selectedSessionId?: string | null;
   readonly onSelect: (sessionId: string | null) => void;
+  /** Controls for one session, drawn only while its last read succeeded. */
+  readonly sessionAction?: (session: TraceSession) => ReactNode;
 }
 
 /** A displayable session, or null when the row carries no string id. */
@@ -38,12 +40,13 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof DatasetRequestError && error.status === 503 ? UNAVAILABLE : fallback;
 }
 
-/** Read-only picker of recorded sessions for one owned workflow. */
+/** Pick a recorded session of one owned workflow, with the caller's controls when given. */
 export function EvalPlannerTraces({
   userId,
   workflowId,
   selectedSessionId,
   onSelect,
+  sessionAction,
 }: EvalPlannerTracesProps) {
   const workflowKey = workflowId ?? "";
   const [prevWorkflowKey, setPrevWorkflowKey] = useState(workflowKey);
@@ -105,7 +108,7 @@ export function EvalPlannerTraces({
           onChange={(event) => setDraft(event.target.value)}
           className="input w-full min-w-0 text-[12px]"
         />
-        <button type="submit" className="button-primary">
+        <button type="submit" className={sessionAction ? "button-secondary" : "button-primary"}>
           Search
         </button>
         <button type="button" className="button-secondary" onClick={clear}>
@@ -129,7 +132,7 @@ export function EvalPlannerTraces({
         {sessions.map((session, index) => {
           const selected = session.id === selectedSessionId;
           return (
-            <Tile key={`${session.id}\u0000${index}`}>
+            <Tile key={`${session.id}\u0000${index}`} className="items-start gap-2 p-4">
               <button
                 type="button"
                 aria-pressed={selected}
@@ -138,6 +141,7 @@ export function EvalPlannerTraces({
               >
                 {session.title}
               </button>
+              {traces.isError ? null : sessionAction?.(session)}
             </Tile>
           );
         })}

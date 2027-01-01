@@ -157,3 +157,14 @@ it("resets the search draft and committed query when workflowId changes", async 
   expect(search.mock.calls[2]?.[0].workflow_id).toBe(WORKFLOW_B);
   expect(search.mock.calls[2]?.[0].q).toBeUndefined();
 });
+
+it("draws session controls with the exact session, and removes them when a refresh fails", async () => {
+  const search = vi.spyOn(client, "searchEvalPlannerTraces").mockResolvedValue(sessions([{ id: "trace_1", title: "main · run 1" }]));
+  page({ sessionAction: (session) => <span>{`Use ${session.id} as ${session.title}`}</span> });
+  expect(await screen.findByText("Use trace_1 as main · run 1")).toBeVisible();
+  search.mockRejectedValue(new DatasetRequestError("no", 503));
+  await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
+  expect(screen.getByRole("button", { name: "main · run 1" })).toBeVisible();
+  expect(screen.queryByText("Use trace_1 as main · run 1")).toBeNull();
+});

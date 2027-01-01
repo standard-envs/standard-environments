@@ -678,3 +678,393 @@ it("marks retained catalog content when draft loading outlasts a failed refresh"
   expect(screen.getByText("cart")).toBeVisible();
   expect(loads()).toHaveLength(1);
 });
+
+/** Answer with one owned workflow holding one recorded session. */
+const TRACE_ROUTES = {
+  "GET /api/ge/trace-folders": () => Response.json([
+    { folder_id: WORKFLOW, owner_id: USER, name: "First workflow", created_at: "2027-01-01T00:00:00Z" },
+  ]),
+  "GET /eval-planner/traces": () => Response.json({ format: 1, sessions: [{ id: "trace-1", title: "First session" }] }),
+};
+
+it("adds a recorded session by button and applies its workflow and session together", async () => {
+  const { writes } = open("&plan=shop&view=traces", {
+    ...TRACE_ROUTES, ["POST " + PLANS + "/shop/scope"]: () => Response.json(detail(4)),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Add session First session" }));
+  expect(writes).toEqual([]);
+  press("Plan");
+  expect(await within(screen.getByRole("region", { name: "Add to scope" })).findByText("First session")).toBeVisible();
+  press("Apply scope");
+  await waitFor(() => expect(writes).toEqual([{ path: PLANS + "/shop/scope", body: {
+    request_id: UUID, expected_version: 3, workflow_id: WORKFLOW, session_id: "trace-1", auto_convert: true,
+  } }]));
+  expect(await screen.findByText("Version 4")).toBeVisible();
+  expect(screen.queryByText("First session")).toBeNull();
+});
+
+const SCOPE = PLANS + "/shop/scope";
+const UPDATE = PLANS + "/shop/update";
+const CONVERT = PLANS + "/shop/convert";
+const APP_NODE = { kind: "mcp_server", label: "Slack", override: { match_name: "slack" }, user_locked: true, fidelity: "extended" };
+const CATALOG = {
+  counts: { total_indexed: 1 },
+  scope: {
+    presets: [
+      { id: "pr_and_review", title: "Code review", summary: "", capabilities: ["core_code_and_board"], separate_migration_db: false },
+      { id: "rex_delivery", title: "Rex Delivery", summary: "", capabilities: ["core_code_and_board", "ci_and_code_review"], separate_migration_db: true },
+    ],
+    tracks: [{ id: "core_code_and_board", title: "Core" }, { id: "ci_and_code_review", title: "CI" }],
+  },
+};
+const APP_ROUTES = {
+  "GET /eval-planner/catalog": () => Response.json({ format: 1, catalog: CATALOG }),
+  "GET /eval-planner/catalog/search": () => Response.json({ format: 1, search: {
+    offset: 0, limit: 60, has_more: false, total_matches: 2, items: [
+      { id: "slack", name: "Slack", source: "mcp_servers", tier: "emulator" }, { id: "rex-gym", name: "Rex gym", source: "gym_template", tier: "gym_template" },
+    ],
+  } }),
+};
+
+/** A scoped draft as the service projects it, optionally holding added app components. */
+function scoped(version = 3, apps: string[] = [], profile: Record<string, unknown> = {}) {
+  const base = detail(version);
+  /** One projected component with read-only fields beside its editable ones. */
+  const row = (id: string, fields: object) => ({
+    id, label: id, kind: "service", repo: "acme/shop", scope: "in_scope", fidelity: "extended", origin: "discovered", citations: [], override: {}, ...fields,
+  });
+  return { ...base, plan: { ...base.plan,
+    graph: {
+      nodes: [
+        row("api", {}), row("pypi", { kind: "workflow_ci", scope: "out_of_scope", fidelity: "off" }), row("note", { kind: "human_note", repo: null }),
+        ...apps.map((id) => row(id, { ...APP_NODE, origin: "user_manual", repo: null })),
+      ],
+      edges: [{ id: "pypi->api", source: "pypi", target: "api", kind: "triggers_workflow", origin: "discovered", citations: [] }],
+    },
+    scope_profile: { goal_text: "Retry billing", preset: "pr_and_review", capabilities: ["core_code_and_board"], trace: null, separate_migration_db: false, ...profile },
+  } };
+}
+
+/** Open the draft above with the App Library and scope options loaded. */
+function openScoped(view = "plan", answers: Parameters<typeof open>[1] = {}) {
+  return open(`&plan=shop&view=${view}`, { ["GET " + PLANS + "/shop"]: () => Response.json(scoped()), ...APP_ROUTES, ...TRACE_ROUTES, ...answers });
+}
+
+/** A browser drag payload: readable types, and values set by the page that started it. */
+function payload(data: Record<string, string> = {}) {
+  const values = new Map(Object.entries(data));
+  return {
+    effectAllowed: "", dropEffect: "", get types() { return [...values.keys()]; },
+    setData: (type: string, value: string) => void values.set(type, value), getData: (type: string) => values.get(type) ?? "",
+  };
+}
+
+/** The tray every scope view shares. */
+function tray() {
+  return screen.getByRole("region", { name: "Add to scope" });
+}
+
+/** The ID this page gave the app in its first update. */
+function sentApp(writes: { body: Record<string, unknown> }[]): string {
+  return (writes[0].body.graph as { nodes: { id: string }[] }).nodes.at(-1)!.id;
+}
+
+it("drops a session with the same request its button sends", async () => {
+  const { writes } = openScoped("traces", { ["POST " + SCOPE]: () => Response.json(scoped(4)) });
+  const dataTransfer = payload();
+  fireEvent.dragStart(await screen.findByTitle("Drag First session to scope"), { dataTransfer });
+  expect(dataTransfer.types).toEqual(["application/x-ge-eval-planner-scope"]);
+  expect([...dataTransfer.types.map(dataTransfer.getData)].join()).not.toContain("trace-1");
+  expect(fireEvent.dragOver(tray(), { dataTransfer })).toBe(false);
+  fireEvent.drop(tray(), { dataTransfer });
+  expect(writes).toEqual([]);
+  press("Apply scope");
+  await waitFor(() => expect(writes.map(({ body }) => body)).toEqual([
+    { request_id: UUID, expected_version: 3, workflow_id: WORKFLOW, session_id: "trace-1", auto_convert: true },
+  ]));
+});
+
+it.each([
+  ["text", { "text/plain": "First session" }],
+  ["a file", { Files: "" }],
+  ["a link", { "text/uri-list": "https://example.com" }],
+  ["another window's drag", { "application/x-ge-eval-planner-scope": "d0896be1-748f-4882-97e0-81745d066a90" }],
+])("ignores %s dropped while a session is being dragged", async (_case, data) => {
+  openScoped("traces");
+  fireEvent.dragStart(await screen.findByTitle("Drag First session to scope"), { dataTransfer: payload() });
+  fireEvent.drop(tray(), { dataTransfer: payload(data as Record<string, string>) });
+  expect(within(tray()).queryByText("First session")).toBeNull();
+  expect(screen.getByRole("button", { name: "Apply scope" })).toBeDisabled();
+});
+
+it("refuses this page's own drag once it carries anything else", async () => {
+  openScoped("traces");
+  const dataTransfer = payload();
+  fireEvent.dragStart(await screen.findByTitle("Drag First session to scope"), { dataTransfer });
+  dataTransfer.setData("text/plain", "First session");
+  expect(fireEvent.dragOver(tray(), { dataTransfer })).toBe(true);
+  fireEvent.drop(tray(), { dataTransfer });
+  expect(within(tray()).queryByText("First session")).toBeNull();
+});
+
+it("ignores a drop after the draft version changed under the drag", async () => {
+  const { routes } = openScoped("traces");
+  const dataTransfer = payload();
+  fireEvent.dragStart(await screen.findByTitle("Drag First session to scope"), { dataTransfer });
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(4, [], { trace: { id: "trace-0", title: "Old session", cues: [] } })));
+  refresh();
+  expect(await within(tray()).findByText("Old session")).toBeVisible();
+  fireEvent.drop(tray(), { dataTransfer });
+  expect(within(tray()).queryByText("First session")).toBeNull();
+});
+
+it("ends a drag whose row left the page", async () => {
+  openScoped("traces");
+  const dataTransfer = payload();
+  fireEvent.dragStart(await screen.findByTitle("Drag First session to scope"), { dataTransfer });
+  press("Plan");
+  fireEvent.drop(tray(), { dataTransfer });
+  expect(within(tray()).queryByText("First session")).toBeNull();
+});
+
+it("saves a new app beside every stored component before scoping the version that save returned", async () => {
+  const { writes, routes } = openScoped("catalog", { ["POST " + SCOPE]: () => Response.json(scoped(5)) });
+  expect(await screen.findByText("rex-gym")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Add to plan Rex gym" })).toBeNull();
+  routes.set("POST " + UPDATE, () => Response.json(scoped(4, [sentApp(writes)])));
+  press("Add to plan Slack");
+  press("Add to plan Slack");
+  expect(within(tray()).getByText("Slack is already in this draft.")).toBeVisible();
+  press("Apply scope");
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes).toEqual([
+    { path: UPDATE, body: { request_id: UUID, expected_version: 3, graph: {
+      nodes: [{ id: "api" }, { id: "pypi" }, { id: "note" }, { id: expect.stringMatching(/^manual-[0-9a-f-]{36}$/), ...APP_NODE }],
+      edges: [{ id: "pypi->api", source: "pypi", target: "api" }],
+    } } },
+    { path: SCOPE, body: { request_id: UUID, expected_version: 4, auto_convert: true } },
+  ]);
+  expect(writes[0].body.request_id).not.toBe(writes[1].body.request_id);
+  expect(await within(tray()).findByText("Scope applied.")).toBeVisible();
+});
+
+it("retries only the scope after its components were saved", async () => {
+  const { writes, routes } = openScoped("catalog", { ["POST " + SCOPE]: () => Response.json({ detail: "Choose another goal." }, { status: 422 }) });
+  fireEvent.click(await screen.findByRole("button", { name: "Add to plan Slack" }));
+  routes.set("POST " + UPDATE, () => {
+    const saved = scoped(4, [sentApp(writes)]);
+    routes.set("GET " + PLANS + "/shop", () => Response.json(saved));
+    return Response.json(saved);
+  });
+  press("Apply scope");
+  expect(await screen.findByText("Components saved. Scope still needs applying.")).toBeVisible();
+  expect(screen.getByText("Choose another goal.")).toBeVisible();
+  routes.set("POST " + SCOPE, () => Response.json(scoped(5, ["manual"])));
+  press("Apply scope");
+  await waitFor(() => expect(writes).toHaveLength(3));
+  expect(writes.map(({ path }) => path)).toEqual([UPDATE, SCOPE, SCOPE]);
+  expect(writes[2].body).toEqual({ request_id: UUID, expected_version: 4, auto_convert: true });
+  await waitFor(() => expect(screen.queryByText("Components saved. Scope still needs applying.")).toBeNull());
+});
+
+it("does not scope when the component save answers with a later version", async () => {
+  const { writes, routes } = openScoped("catalog");
+  fireEvent.click(await screen.findByRole("button", { name: "Add to plan Slack" }));
+  routes.set("POST " + UPDATE, () => Response.json(scoped(6, [sentApp(writes)])));
+  press("Apply scope");
+  expect(await screen.findByText("This draft changed while it was being saved. Reload it to review your changes.")).toBeVisible();
+  expect(writes.map(({ path }) => path)).toEqual([UPDATE]);
+});
+
+it("keeps the edits on a newer version and sends them as a new request after Reload latest", async () => {
+  const { writes, routes } = openScoped("plan", { ["POST " + SCOPE]: () => {
+    routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(7)));
+    return Response.json({ detail: { error: "newer_version", summary: "Newer", version: 7 } }, { status: 409 });
+  } });
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  press("Apply scope");
+  expect(await screen.findByText("This draft has a newer version. Reload it to review your changes.")).toBeVisible();
+  expect(screen.getByLabelText("Goal")).toHaveValue("Refund twice");
+  expect(await screen.findByText("Version 7")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Apply scope" })).toBeDisabled();
+  routes.set("POST " + SCOPE, () => Response.json(scoped(8, [], { goal_text: "Refund twice" })));
+  press("Reload latest");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply scope" })).toBeEnabled());
+  press("Apply scope");
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1].body).toEqual({ request_id: UUID, expected_version: 7, goal_text: "Refund twice", auto_convert: true });
+  expect(writes[1].body.request_id).not.toBe(writes[0].body.request_id);
+});
+
+it("marks edits stale on a live version instead of advancing them", async () => {
+  const { routes, writes } = openScoped();
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(4)));
+  refresh();
+  expect(await screen.findByText("This draft has a newer version than your changes.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Apply scope" })).toBeDisabled();
+  expect(screen.getByLabelText("Goal")).toHaveValue("Refund twice");
+  expect(writes).toEqual([]);
+});
+
+it.each([503, 200])("replays the exact scope after an unanswered HTTP %i, and not after an edit", async (status) => {
+  const { writes } = openScoped("plan", { ["POST " + SCOPE]: () => new Response("?", { status }) });
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  press("Apply scope");
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toEqual(writes[0]);
+  await screen.findByRole("button", { name: "Retry" });
+  fireEvent.change(screen.getByLabelText("Goal"), { target: { value: "Refund once" } });
+  press("Apply scope");
+  await waitFor(() => expect(writes).toHaveLength(3));
+  expect(writes[2].body).toMatchObject({ goal_text: "Refund once" });
+  expect(writes[2].body.request_id).not.toBe(writes[0].body.request_id);
+});
+
+it("holds one write per draft across scope, save, delete and recompute", async () => {
+  let answer!: (response: Response) => void;
+  const { writes } = openScoped("plan", { ["POST " + SCOPE]: () => new Promise((done) => { answer = done; }) });
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  const apply = screen.getByRole("button", { name: "Apply scope" });
+  act(() => { apply.click(); apply.click(); });
+  expect(await screen.findByText("Applying scope…")).toBeVisible();
+  for (const name of ["Apply scope", "Save to library", "Delete draft"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+  press("Convert");
+  expect(screen.getByRole("button", { name: "Recompute conversion" })).toBeDisabled();
+  expect(writes).toHaveLength(1);
+  await act(async () => answer(Response.json(scoped(4))));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Recompute conversion" })).toBeEnabled());
+});
+
+it("sends one situation at a time and never the saved one", async () => {
+  const { writes } = openScoped("plan", { ["POST " + SCOPE]: () => Response.json({ detail: "No." }, { status: 422 }) });
+  const situation = await screen.findByLabelText("Situation");
+  await screen.findByRole("option", { name: "Keep current (Code review)" });
+  /** Apply the form and return the fields beside the press itself. */
+  async function applied(count: number) {
+    press("Apply scope");
+    await waitFor(() => expect(writes).toHaveLength(count));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply scope" })).toBeEnabled());
+    const own = ["request_id", "expected_version", "auto_convert"];
+    return Object.fromEntries(Object.entries(writes[count - 1].body).filter(([field]) => !own.includes(field)));
+  }
+  fireEvent.change(situation, { target: { value: "rex_delivery" } });
+  expect(screen.getByLabelText("Separate migration database")).toBeChecked();
+  expect(await applied(1)).toEqual({ preset: "rex_delivery" });
+  fireEvent.change(situation, { target: { value: "custom" } });
+  fireEvent.click(screen.getByLabelText("Core"));
+  expect(await applied(2)).toEqual({ capabilities: ["ci_and_code_review"] });
+  fireEvent.change(situation, { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Goal"), { target: { value: "Refund twice" } });
+  expect(screen.getByRole("option", { name: "Infer from goal and session" })).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Separate migration database"));
+  fireEvent.click(screen.getByLabelText("Reset pinned components"));
+  expect(await applied(3)).toEqual({ goal_text: "Refund twice", separate_migration_db: true, reset_locks: true });
+});
+
+it("scopes stored components without resending the graph and leaves notes alone", async () => {
+  const { writes } = openScoped("plan", { ["POST " + SCOPE]: () => Response.json(scoped(4)) });
+  fireEvent.change(await screen.findByLabelText("Scope for api"), { target: { value: "simplified" } });
+  expect(screen.queryByLabelText("Scope for note")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add api" })).toBeNull();
+  press("Add pypi");
+  expect(within(tray()).getByText("2 unapplied")).toBeVisible();
+  press("Apply scope");
+  await waitFor(() => expect(writes).toEqual([{ path: SCOPE, body: {
+    request_id: UUID, expected_version: 3, node_overrides: { api: "simplified", pypi: "in_scope" }, auto_convert: true,
+  } }]));
+});
+
+it("clears, restores and replaces the saved session", async () => {
+  const { writes } = openScoped("traces", {
+    ["GET " + PLANS + "/shop"]: () => Response.json(scoped(3, [], { trace: { id: "trace-0", title: "Old session", cues: [] } })),
+    ["POST " + SCOPE]: () => Response.json({ detail: "No." }, { status: 422 }),
+  });
+  await screen.findByRole("button", { name: "Add session First session" });
+  press("Remove Old session");
+  expect(tray()).toHaveFocus();
+  press("Restore Old session");
+  expect(screen.getByRole("button", { name: "Apply scope" })).toBeDisabled();
+  press("Remove Old session");
+  press("Apply scope");
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ request_id: UUID, expected_version: 3, session_id: null, auto_convert: true });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add session First session" })).toBeEnabled());
+  press("Add session First session");
+  expect(within(tray()).getByText("Replaces Old session")).toBeVisible();
+  press("Remove First session");
+  expect(within(tray()).getByText("Saved session")).toBeVisible();
+});
+
+it("keeps each draft's unapplied changes while another is open", async () => {
+  openScoped();
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "bank" } });
+  expect(await screen.findByRole("heading", { name: "Refunds" })).toBeVisible();
+  expect(screen.getByLabelText("Goal")).toHaveValue("Retry billing");
+  expect(screen.queryByText("1 unapplied")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "shop" } });
+  expect(await screen.findByDisplayValue("Refund twice")).toBeVisible();
+  press("Discard");
+  expect(screen.getByLabelText("Goal")).toHaveValue("Retry billing");
+});
+
+it("recomputes the saved version and waits for unapplied scope changes", async () => {
+  const { writes, routes } = openScoped("convert", { ["POST " + CONVERT]: () => new Response("?", { status: 503 }) });
+  fireEvent.click(await screen.findByRole("button", { name: "Recompute conversion" }));
+  expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeVisible();
+  routes.set("POST " + CONVERT, () => Response.json(scoped(4)));
+  press("Recompute conversion");
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[0]).toEqual({ path: CONVERT, body: { request_id: UUID, expected_version: 3 } });
+  expect(writes[1]).toEqual(writes[0]);
+  await waitFor(() => expect(screen.queryByText("Refinement is unavailable. Try again later.")).toBeNull());
+  press("Plan");
+  expect(await screen.findByText("Version 4")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Scope for api"), { target: { value: "off" } });
+  press("Convert");
+  expect(screen.getByRole("button", { name: "Recompute conversion" })).toBeDisabled();
+});
+
+it("opens the seed capture brief from Seeds and the default brief from Previews", async () => {
+  const { writes } = openScoped("seeds");
+  fireEvent.click(await screen.findByRole("button", { name: "Open seed brief" }));
+  await waitFor(() => expect(writes).toEqual([{ path: PLANS + "/shop/brief", body: { stage: "seed_capture" } }]));
+  expect(location.search).toContain("plan=shop&view=previews");
+  press("Plan");
+  press("Previews");
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({ stage: "scaffold_gaps" }));
+});
+
+it("explains a missing session while keeping the draft and its edits", async () => {
+  openScoped("traces", { ["POST " + SCOPE]: () => Response.json({ detail: "Workflow not found" }, { status: 404 }) });
+  fireEvent.click(await screen.findByRole("button", { name: "Add session First session" }));
+  press("Apply scope");
+  expect(await screen.findByText("This session or its workflow is no longer available. Choose another session.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Remove First session" })).toBeVisible();
+});
+
+it("keeps a newer live version when an older scope receipt arrives after it", async () => {
+  let answer!: (response: Response) => void;
+  const { routes } = openScoped("plan", { ["POST " + SCOPE]: () => new Promise((done) => { answer = done; }) });
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  press("Apply scope");
+  await screen.findByText("Applying scope…");
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(6)));
+  refresh();
+  expect(await screen.findByText("Version 6")).toBeVisible();
+  await act(async () => answer(Response.json(scoped(4))));
+  expect(await screen.findByText("Scope applied.")).toBeVisible();
+  expect(screen.getByText("Version 6")).toBeVisible();
+});
+
+it("stops saying the scope was applied once the owner changes it again", async () => {
+  openScoped("plan", { ["POST " + SCOPE]: () => Response.json(scoped(4)) });
+  fireEvent.change(await screen.findByLabelText("Scope for api"), { target: { value: "off" } });
+  press("Apply scope");
+  await within(tray()).findByText("Scope applied.");
+  fireEvent.change(screen.getByLabelText("Scope for api"), { target: { value: "simplified" } });
+  expect(within(tray()).getByText("1 unapplied")).toBeVisible();
+  expect(within(tray()).queryByText("Scope applied.")).toBeNull();
+});

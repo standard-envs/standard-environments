@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as statusApi from "@/data/refinement-status-client";
 import * as identityStore from "@/lib/identity-store";
 
-import { EvalPlannerCatalog } from "./eval-planner-catalog";
+import { ConfiguredCatalogBrowser, EvalPlannerCatalog } from "./eval-planner-catalog";
 
 const USER = identityStore.PRESETS.contributor.userId;
 const UNAVAILABLE = "Refinement is unavailable. Try again later.";
@@ -521,4 +521,26 @@ it("does not read catalog routes while refinement is switched off", async () => 
   renderCatalog();
   expect(await screen.findByText("Refinement is not switched on yet.")).toBeVisible();
   expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("draws entry controls only for the results of the current search, and none when standalone", async () => {
+  let release!: (answer: Answer) => void;
+  stubPlannerApi({ search: (params) => params.get("tier") === "all" ? searchEnvelope([rawItem()]) : new Promise((done) => { release = done; }) });
+  const { unmount } = renderCatalog();
+  await screen.findByRole("list", { name: "Catalog entries" });
+  expect(within(screen.getByRole("list", { name: "Catalog entries" })).queryByRole("button")).toBeNull();
+  unmount();
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ConfiguredCatalogBrowser userId={USER} listReady={false} entryAction={(item) => <button type="button">Use {item.catalogId}</button>} />
+    </QueryClientProvider>,
+  );
+  const name = `Use ${rawItem().id}`;
+  expect(await screen.findByRole("button", { name })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /^Full Emulators/ }));
+  await screen.findByText("Updating catalog…");
+  expect(screen.queryByRole("button", { name })).toBeNull();
+  release(searchEnvelope([rawItem()]));
+  expect(await screen.findByRole("button", { name })).toBeVisible();
 });

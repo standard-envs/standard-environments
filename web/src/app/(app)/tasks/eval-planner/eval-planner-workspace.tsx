@@ -3,16 +3,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { z } from "zod";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
 import { Button } from "@/components/ui/button";
-import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
+import { Failure } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
-  assertEvalPlanId, createEvalPlan, deleteEvalPlan, EvalPlannerConflictError, fetchEvalPlan, fetchEvalPlans,
-  type CreateEvalPlanInput, type DeleteEvalPlanInput, type EvalPlanDetail,
+  assertEvalPlanId, convertEvalPlan, createEvalPlan, deleteEvalPlan, EvalPlannerConflictError, fetchEvalPlan, fetchEvalPlans,
+  type ConvertEvalPlanInput, type CreateEvalPlanInput, type DeleteEvalPlanInput, type EvalPlanDetail,
 } from "@/data/eval-planner-client";
 import {
   ARTIFACT_ID_PATTERN, EvalArtifactConflictError, refinementKeys, saveEvalPlanArtifact,
@@ -28,8 +28,11 @@ import { artifactWriteFailure } from "../eval-artifact-write";
 import { ConfiguredCatalogBrowser } from "./eval-planner-catalog";
 import { EvalPlannerConversion } from "./eval-planner-conversion";
 import { EvalPlannerPreviews } from "./eval-planner-previews";
+import { ScopeEditor, ScopeSource, ScopeTray, useEvalPlannerScope, WriteFailure } from "./eval-planner-scope";
+import { isApp } from "./eval-planner-scope-input";
 import { EvalPlannerSeeds } from "./eval-planner-seeds";
-import { EvalPlannerTraces } from "./eval-planner-traces";
+import { EvalPlannerTraces, type TraceSession } from "./eval-planner-traces";
+import { failureMessage as message, newPress, plannerKeys, receiptFor, uncertain, useDraftWrites } from "./eval-planner-writes";
 
 const views = [
   ["catalog", "App Library"], ["plan", "Plan"], ["traces", "Traces"],
@@ -67,21 +70,10 @@ async function readDraft(id: string, signal: AbortSignal) {
   }
 }
 
-/** Show a service refusal without leaking a transport or parsing error. */
-function message(error: unknown): string {
-  if (error instanceof DatasetRequestError && error.status < 500) return error.message;
-  return UNAVAILABLE;
-}
-
-/** A lost reply, server failure or unreadable success may follow a committed write. */
-function uncertain(error: unknown): boolean {
-  return !(error instanceof DatasetRequestError) || artifactWriteFailure(error).recovery === "retry";
-}
-
-/** Show the owner's Planner section in Workspace. */
+/** Show the owner's Planner section in Workspace, as a column so the scope tray can stick above its view. */
 export function EvalPlannerWorkspace({ userId }: { userId: string }) {
   return (
-    <section aria-label="Eval planner" data-docs-target="tasks-eval-planner" tabIndex={-1} className="grid min-w-0 content-start gap-3">
+    <section aria-label="Eval planner" data-docs-target="tasks-eval-planner" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
       <RefinementAvailability userId={userId}>
         <Workspace key={userId} userId={userId} />
       </RefinementAvailability>
@@ -99,10 +91,7 @@ function Workspace({ userId }: { userId: string }) {
   const planView = view === "plan" || view === "convert" || view === "seeds" || view === "previews";
 
   const client = useQueryClient();
-  const prefix = ["eval-planner", userId] as const;
-  const listKey = [...prefix, "list"];
-  /** One key per owner and draft, shared by reads and write receipts. */
-  const draftKey = (plan: string | null) => [...prefix, "draft", plan];
+  const { all: prefix, list: listKey, draft: draftKey } = plannerKeys(userId);
   const list = useQuery({ queryKey: listKey, queryFn: ({ signal }) => fetchEvalPlans({ signal }), retry: false });
   const draft = useQuery({
     queryKey: draftKey(id), enabled: selected, retry: false,
@@ -114,6 +103,27 @@ function Workspace({ userId }: { userId: string }) {
   const detail = selected && !missing && !accessFailure(draft.error) ? draft.data : undefined;
   const listReady = queryView(list, { keepsData: !accessFailure(list.error) }) === "content";
   useMarkContent(planView && listReady && (id === null || !!detail));
+
+  const writes = useDraftWrites(userId);
+  const scope = useEvalPlannerScope({ detail, writes, refetch: async () => (await draft.refetch()).data });
+  const held = detail !== undefined && detail !== null && writes.pending.has(detail.plan.id);
+  const unapplied = !!scope && (scope.changes > 0 || !!scope.edits.scopeDue);
+  const [seedBrief, setSeedBrief] = useState(false);
+
+  /** Recompute the saved version; an unanswered press sends the same request again. */
+  function recompute({ plan, version }: EvalPlanDetail) {
+    if (!writes.claim(plan.id, "convert")) return;
+    const last = conversion?.isError && uncertain(conversion.error) ? conversion.variables?.body : undefined;
+    convert.mutate({ plan: plan.id, body: last ?? newPress(version) });
+  }
+  const convert = useMutation({
+    mutationFn: async ({ plan, body }: { plan: string; body: ConvertEvalPlanInput }) => receiptFor(plan, await convertEvalPlan(plan, body)),
+    retry: false,
+    onSuccess: writes.install,
+    onError: (_error, { plan }) => writes.refresh(plan),
+    onSettled: (_receipt, _error, { plan }) => writes.release(plan),
+  });
+  const conversion = convert.variables?.plan === id ? convert : undefined;
 
   const [creating, setCreating] = useState(false);
   const pendingCreates = useRef(new Map<string, CreateEvalPlanInput>());
@@ -157,11 +167,13 @@ function Workspace({ userId }: { userId: string }) {
       }
       setSaves((old) => new Map(old).set(plan, { error, retry: uncertain(error) ? body : undefined }));
     },
+    onSettled: (_receipt, _error, { plan }) => writes.release(plan),
   });
   const state = selected ? saves.get(id) : undefined;
   const remove = useMutation({
     mutationFn: ({ plan, body }: { plan: string; body: DeleteEvalPlanInput }) => deleteEvalPlan(plan, body),
     retry: false,
+    onSettled: (_receipt, _error, { plan }) => writes.release(plan),
   });
   const deletion = remove.variables?.plan === id ? remove : undefined;
 
@@ -190,10 +202,11 @@ function Workspace({ userId }: { userId: string }) {
 
   /** Keep the confirmation alive if a live 404 unmounts the draft before the deletion answers. */
   function confirm(plan: string, version: number) {
+    if (!writes.claim(plan, "delete")) return;
     const previous = deletion?.variables?.body;
     const replay = previous?.expected_version === version && deletion?.isError && uncertain(deletion.error);
     const body: DeleteEvalPlanInput = replay ? previous : {
-      confirm: true, expected_version: version, request_id: crypto.randomUUID(),
+      ...newPress(version), confirm: true,
     };
     remove.mutate({ plan, body }, {
       onError: (error) => {
@@ -216,7 +229,10 @@ function Workspace({ userId }: { userId: string }) {
           <div role="group" aria-label="Eval planner views" className="flex flex-wrap gap-1">
             {views.map(([value, label]) => (
               <Button key={value} aria-pressed={value === view} variant={value === view ? "secondary" : "ghost"}
-                onClick={() => show(id, value)}>{label}</Button>
+                onClick={() => {
+                  setSeedBrief(false);
+                  show(id, value);
+                }}>{label}</Button>
             ))}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -236,23 +252,48 @@ function Workspace({ userId }: { userId: string }) {
         {list.isError && <Failure text={message(list.error)} onRetry={() => void list.refetch()} />}
         {creating && <NewDraft request={requestDraft} onCreate={created} onClose={() => setCreating(false)} />}
       </div>
-      {view === "catalog" && <ConfiguredCatalogBrowser userId={userId} listReady={listReady} />}
-      {view === "traces" && <Traces userId={userId} listReady={listReady} />}
+      {scope && view !== "seeds" && view !== "previews" && <ScopeTray scope={scope} />}
+      {!planView && id === null && listReady && <p className="text-sm text-muted">Choose a draft or create one to add to its scope.</p>}
+      {view === "catalog" && (
+        <ConfiguredCatalogBrowser userId={userId} listReady={listReady} entryAction={scope ? (entry) => isApp(entry) && (
+          <ScopeSource scope={scope} action="Add to plan" item={{
+            kind: "app", catalogId: entry.catalogId, label: entry.name || entry.catalogId,
+          }} />
+        ) : undefined} />
+      )}
+      {view === "traces" && (
+        <Traces userId={userId} listReady={listReady} sessionAction={scope ? (workflowId, session) => (
+          <ScopeSource scope={scope} action="Add session" item={{ kind: "session", workflowId, sessionId: session.id, label: session.title }} />
+        ) : undefined} />
+      )}
       {planView && id === null && (view !== "plan" || !!plans?.length) && <p className="text-sm text-muted">Choose a draft to inspect it.</p>}
-      {planView && missing && <Failure text="Draft not found." />}
-      {planView && selected && draft.isPending && <p role="status" className="text-sm text-muted">Loading draft…</p>}
-      {planView && selected && draft.isError && !missing && (
+      {missing && <Failure text="Draft not found." />}
+      {selected && draft.isPending && <p role="status" className="text-sm text-muted">Loading draft…</p>}
+      {selected && draft.isError && !missing && (
         <Failure text={message(draft.error)} onRetry={() => void draft.refetch()} />
       )}
-      {view === "convert" && detail && <EvalPlannerConversion key={detail.plan.id} plan={detail.plan} />}
-      {view === "seeds" && detail && <EvalPlannerSeeds plan={detail.plan} />}
-      {view === "previews" && detail && <EvalPlannerPreviews userId={userId} planId={detail.plan.id} planVersion={detail.version} />}
+      {view === "convert" && detail && conversion?.isError && (
+        <WriteFailure error={conversion.error} onReload={() => void draft.refetch().then(({ isSuccess }) => isSuccess && convert.reset())} />
+      )}
+      {view === "convert" && detail && (
+        <EvalPlannerConversion key={detail.plan.id} plan={detail.plan} busy={writes.pending.get(detail.plan.id) === "convert"}
+          held={held || unapplied} onRecompute={() => recompute(detail)} />
+      )}
+      {view === "seeds" && detail && <EvalPlannerSeeds plan={detail.plan} onOpenSeedBrief={() => {
+        setSeedBrief(true);
+        show(id, "previews");
+      }} />}
+      {view === "previews" && detail && (
+        <EvalPlannerPreviews userId={userId} planId={detail.plan.id} planVersion={detail.version}
+          initialStage={seedBrief ? "seed_capture" : undefined} />
+      )}
       {view === "plan" && detail && (
         <Draft key={detail.plan.id} detail={detail} state={state} deleteError={deletion?.error}
-          onDelete={(version) => confirm(detail.plan.id, version)} busy={save.isPending || remove.isPending}
-          onSave={(scaffold) => save.mutate({ plan: detail.plan.id, body: state?.retry ?? {
-            request_id: crypto.randomUUID(), expected_version: detail.version, include_scaffold: scaffold,
-          } })}
+          onDelete={(version) => confirm(detail.plan.id, version)} busy={save.isPending || remove.isPending || held} scoping={unapplied}
+          onSave={(scaffold) => {
+            if (!writes.claim(detail.plan.id, "save")) return;
+            save.mutate({ plan: detail.plan.id, body: state?.retry ?? { ...newPress(detail.version), include_scaffold: scaffold } });
+          }}
           onReload={async () => {
             const result = await draft.refetch();
             if (!result.isSuccess) return false;
@@ -262,12 +303,15 @@ function Workspace({ userId }: { userId: string }) {
           }}
         />
       )}
+      {view === "plan" && scope && <ScopeEditor userId={userId} scope={scope} />}
     </>
   );
 }
 
 /** Choose an owned workflow and inspect its recorded sessions. */
-function Traces({ userId, listReady }: { userId: string; listReady: boolean }) {
+function Traces({ userId, listReady, sessionAction }: {
+  userId: string; listReady: boolean; sessionAction?: (workflowId: string, session: TraceSession) => ReactNode;
+}) {
   const key = traceKeys.folders(userId);
   const folders = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolders(signal), retry: false });
   useLiveSubjects([liveSubject.traceFolders(userId)], key);
@@ -289,18 +333,22 @@ function Traces({ userId, listReady }: { userId: string; listReady: boolean }) {
         </label>
       )}
       {!folders.isPending && (!folders.isError || owned.length > 0) && (
-        <TraceSelection key={workflowId} userId={userId} workflowId={workflowId} />
+        <TraceSelection key={workflowId} userId={userId} workflowId={workflowId}
+          sessionAction={workflowId && sessionAction ? (session) => sessionAction(workflowId, session) : undefined} />
       )}
     </div>
   );
 }
 
 /** Keep session selection local to the displayed workflow. */
-function TraceSelection({ userId, workflowId }: { userId: string; workflowId: string | null }) {
+function TraceSelection({ userId, workflowId, sessionAction }: {
+  userId: string; workflowId: string | null; sessionAction?: (session: TraceSession) => ReactNode;
+}) {
   const [session, setSession] = useState<string | null>(null);
   return (
     <>
-      <EvalPlannerTraces userId={userId} workflowId={workflowId} selectedSessionId={session} onSelect={setSession} />
+      <EvalPlannerTraces userId={userId} workflowId={workflowId} selectedSessionId={session} onSelect={setSession}
+        sessionAction={sessionAction} />
       {session && <p className="break-all text-sm text-accent">Selected session: {session}</p>}
     </>
   );
@@ -342,7 +390,7 @@ const counts = z.array(z.unknown()).transform((items) => items.length);
 const count = z.number().int().nonnegative();
 const overview = z.object({
   graph: z.object({ nodes: counts, edges: counts }).nullish().catch(undefined),
-  scope_profile: z.object({ goal_text: z.string().nullish(), preset: z.string().nullish() }).nullish().catch(undefined),
+  scope_profile: z.object({ preset: z.string().nullish() }).nullish().catch(undefined),
   conversion: z.object({ collector_count: count.optional(), gap_count: count.optional() }).nullish().catch(undefined),
   seed_plan: z.object({ collectors: counts.optional() }).nullish().catch(undefined),
   eval_artifact: z.object({ section: z.literal("eval-plans"), id: z.string(), revision: z.string() }).nullish().catch(undefined),
@@ -355,8 +403,8 @@ function quantity(value: number | undefined, label: string) {
 }
 
 /** Display the selected draft, its last receipt and version-bound actions. */
-function Draft({ detail, state, busy, deleteError, onSave, onDelete, onReload }: {
-  detail: EvalPlanDetail; state?: SaveState; busy: boolean; deleteError?: Error | null;
+function Draft({ detail, state, busy, scoping, deleteError, onSave, onDelete, onReload }: {
+  detail: EvalPlanDetail; state?: SaveState; busy: boolean; scoping: boolean; deleteError?: Error | null;
   onSave: (include: boolean) => void;
   onDelete: (version: number) => void; onReload: () => Promise<boolean>;
 }) {
@@ -379,7 +427,6 @@ function Draft({ detail, state, busy, deleteError, onSave, onDelete, onReload }:
         <h2 className="min-w-0 break-words text-lg font-semibold">{plan.name || plan.id}</h2>
         <span className="font-mono text-sm text-muted">Version {version}</span>
       </div>
-      {info?.scope_profile?.goal_text && <p className="break-words text-sm">{info.scope_profile.goal_text}</p>}
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-muted">
         {info?.scope_profile?.preset && <span>{info.scope_profile.preset}</span>}
         {quantity(info?.graph?.nodes, "node")}
@@ -409,7 +456,7 @@ function Draft({ detail, state, busy, deleteError, onSave, onDelete, onReload }:
               disabled={busy || !!state?.retry} onChange={(event) => setScaffold(event.target.checked)} />
             Include Builder scaffold
           </label>
-          <Button variant="primary" disabled={busy} onClick={() => onSave(scaffold)}>{state?.retry ? "Retry save" : "Save to library"}</Button>
+          <Button variant={scoping ? "secondary" : "primary"} disabled={busy} onClick={() => onSave(scaffold)}>{state?.retry ? "Retry save" : "Save to library"}</Button>
           <Button variant="danger-soft" disabled={busy} onClick={() => setConfirming(version)}>Delete draft</Button>
         </div>
       )}
