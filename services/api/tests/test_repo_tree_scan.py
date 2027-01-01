@@ -600,9 +600,17 @@ async def test_revokes_token_when_the_scan_is_cancelled(
 async def test_platform_keys_in_standalone_scans(
     session: AsyncSession, github: _GitHub, prefix: str | None
 ) -> None:
-    """Both standalone entry points honor custom prefixes and keep the default."""
-    synthetic = (prefix or "ge-sk-") + "0123456789ab." + "x" * 32
-    data = _archive({"config.py": synthetic.encode(), "main.py": b"pass"})
+    """Omit standard and configured keys while keeping an unrelated build label."""
+    suffix = "0123456789ab." + "x" * 32
+    label = f"build = 'other-{suffix}'"
+    files = {
+        "main.py": b"pass",
+        "version.py": label.encode(),
+        "config.py": ("ge-sk-" + suffix).encode(),
+    }
+    if prefix:
+        files["local.py"] = (prefix + suffix).encode()
+    data = _archive(files)
     github.routes[_ARCHIVE] = (200, data)
     if prefix is None:
         extracted = scan.extract_repo_tree(data)
@@ -612,10 +620,11 @@ async def test_platform_keys_in_standalone_scans(
         scanned = await scan.scan_repo_tree(
             session, _OWNER, github.app, _SOURCE_ID, key_prefix=prefix
         )
-    assert extracted.files == {"main.py": "pass"}
-    assert scanned.files == {"main.py": "pass"}
+    assert extracted.files == {"main.py": "pass", "version.py": label}
+    assert scanned.files == {"main.py": "pass", "version.py": label}
+    count = 2 if prefix else 1
     assert (
         extracted.warnings
         == scanned.warnings
-        == ("Skipped matching files with detected credentials (1).",)
+        == (f"Skipped matching files with detected credentials ({count}).",)
     )
