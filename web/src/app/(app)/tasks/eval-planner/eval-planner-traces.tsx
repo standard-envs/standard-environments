@@ -102,7 +102,7 @@ export function EvalPlannerTraces({
           aria-label="Search recorded sessions"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          className="field"
+          className="input w-full min-w-0 text-[12px]"
         />
         <button type="submit" className="button-primary">
           Search
