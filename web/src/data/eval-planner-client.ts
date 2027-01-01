@@ -78,7 +78,10 @@ async function plannerJson(
     const parsed = evalPlannerConflictSchema.safeParse(payload.detail);
     if (parsed.success) throw new EvalPlannerConflictError(parsed.data);
   }
-  throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  throw new DatasetRequestError(
+    errorDetail(payload, response.status, `Eval Planner request failed with HTTP ${response.status}`),
+    response.status,
+  );
 }
 
 /** The shared catalog. The service returns one object. */

@@ -58,6 +58,8 @@ describe("assertEvalPlanId", () => {
     expect(() => assertEvalPlanId("-leading-dash")).toThrow(/plan id/);
     expect(() => assertEvalPlanId("")).toThrow(/plan id/);
     expect(() => assertEvalPlanId("a/b")).toThrow(/plan id/);
+    expect(() => assertEvalPlanId("plan\n")).toThrow(/plan id/);
+    expect(() => assertEvalPlanId("plan\r\n")).toThrow(/plan id/);
   });
 
   it("accepts lowercase letters, digits, dashes and underscores", () => {
@@ -232,6 +234,13 @@ describe("eval planner client", () => {
     );
     expect(error).toBeInstanceOf(DatasetRequestError);
     expect(error).not.toBeInstanceOf(EvalPlannerConflictError);
+  });
+
+  it("names the planner in a 422 whose detail is an array", async () => {
+    answer(422, { detail: [{ loc: ["query", "limit"], msg: "greater than 0", type: "greater_than" }] });
+    const error = await searchEvalPlannerCatalog({ limit: 1 }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(DatasetRequestError);
+    expect((error as DatasetRequestError).message).toBe("Eval Planner request failed with HTTP 422");
   });
 
   it.each([404, 422, 503])("raises DatasetRequestError for HTTP %s", async (status) => {
