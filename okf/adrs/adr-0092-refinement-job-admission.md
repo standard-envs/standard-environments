@@ -54,6 +54,8 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1637"
   - "https://linear.app/standard-environments/issue/STA-1667"
   - "https://linear.app/standard-environments/issue/STA-1757"
+  - "https://linear.app/standard-environments/issue/STA-2048"
+  - "https://linear.app/standard-environments/issue/STA-2051"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -132,6 +134,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/run`: the run it reads, and a token for that run's steps | no | its own |
    | `POST /jobs/{id}/database`: the team database saved for its lane or workflow | no | its own |
    | `POST /jobs/{id}/linear`: read a listed issue or request a phase comment | no | its own |
+   | `POST /jobs/{id}/mcp`: an MCP call for its owner, where a build serves it (decision 22) | no | its own |
    | `POST /jobs/{id}/eval-inputs`: verified identity and UTC run times for selected ended runs | no | its own |
    | `POST /jobs/{id}/session`: keep a session of its agents for the admins ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)) | no | its own |
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
@@ -618,6 +621,40 @@ another: every job's machine runs as the same Google account.
     The page requests a snapshot when the owner opens Logs, chooses Refresh or
     retries a failed read. Live status updates do not request logs.
 
+22. **A running planner or builder has a route for MCP calls** ([STA-2051](https://linear.app/standard-environments/issue/STA-2051)).
+    The relay passes `POST /jobs/{id}/mcp` on, but this repository has no handler for it.
+    The API answers 404 unless a build adds one.
+
+    A handler takes calls from jobs alone and asks `live_refinement_job` on each one.
+    That check needs the job's own key. It refuses a job that ended or is out of time, an
+    owner whose account is not active or whom Workflow refinement leaves out, and a
+    workflow that was deleted or is no longer the owner's. The repository must be
+    connected, and the lane's or workflow's link must still name the round's repository
+    and folder. The job's sole role must be a planner without push permission or a
+    builder with it, so an eval job is refused. Decision 19 makes the same check and then
+    asks for the round's Linear key, which this route does not need.
+    The check locks the workflow until its database session ends, so a handler ends
+    that session before it calls a server.
+
+    On this route alone the relay also forwards `Accept` and every header whose name
+    starts with `Mcp-`. It passes the answer on as it arrives. The call itself may have
+    256 KB, as in decision 8. The relay takes only POST and sends no `Mcp-` header back,
+    so a handler must work without an MCP session.
+
+    On 2027-01-01 the principal agreed what the route may open for Linear
+    ([STA-2048](https://linear.app/standard-environments/issue/STA-2048)):
+
+    | Job | Linear tools it may be given |
+    | -- | -- |
+    | Planner | read everything the owner's Linear account can; `CreateIssue`, `UpdateIssue`, `PostComment` |
+    | Builder | the same reads, no writes |
+    | Eval job | none |
+
+    Tools that merge or run automations stay blocked, and the setting starts at Off.
+    Nothing in this repository enforces the tool limits or has that setting yet. A build
+    that serves Linear here has to enforce them. The risk is TM-40 in the
+    [threat model](../architectures/security-threat-model.md).
+
 ## Alternatives considered
 
 - **A Google account for each job.** Google would tell jobs apart, but the service would
@@ -638,6 +675,8 @@ another: every job's machine runs as the same Google account.
   refused, and switched back it would have lost its choice.
 - **Send the database's rows through the app.** The app would have to run the job's queries
   on a person's own server, and keep a connection open for as long as they take.
+- **Give a job a Linear key or token for MCP.** An agent could send it out, and a personal
+  key would go on working after the job.
 - **One token at admission.** It would end during a long job, and every job would hold the
   right to push, also while it only reads.
 
