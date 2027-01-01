@@ -21,6 +21,8 @@
  * reads of /dev/urandom and /dev/random opened through libc, and OpenSSL's
  * RAND_*bytes() when libcrypto is a shared library (Postgres
  * gen_random_uuid() and the seed of random(); both replay with it).
+ * Each opened device reads a stream of its own (the process's key, tagged
+ * with the open's index), so how far it reads never moves the other draws.
  *
  * Not pinned, as observed with libfaketime and this shim both loaded:
  * Node's crypto and Math.random (node binds getrandom and getentropy to
@@ -88,6 +90,7 @@ static int state = UNINIT;
 static uint32_t ctx[16];
 static uint8_t buf[64];
 static size_t used = 64;
+static uint32_t device_opens;  /* random devices this process has opened */
 static pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
 
 static void child_after_fork(void) {
@@ -214,6 +217,7 @@ static void init_stream(void) {
     ctx[12] = 0;  /* block counter */
     ctx[13] = (uint32_t)t; ctx[14] = (uint32_t)(t >> 32); ctx[15] = counter;
     used = 64;
+    device_opens = 0;
     state = PINNED;
 }
 
@@ -288,32 +292,47 @@ static int is_random_dev(const char *path) {
     return path && (!strcmp(path, "/dev/urandom") || !strcmp(path, "/dev/random"));
 }
 
+/* A device's own stream: its feeder reads ahead by however much the pipe takes,
+ * so it must not draw from the stream getrandom and the rest share. */
+struct device { uint32_t ctx[16]; int fd; };
+
 static void *feeder(void *arg) {
-    int fd = (int)(intptr_t)arg;
+    struct device *d = arg;
     uint8_t chunk[4096];
     for (;;) {
-        if (fill(chunk, sizeof chunk) != 0) break;  /* no bytes rather than bad ones */
-        if (write(fd, chunk, sizeof chunk) < 0) break;  /* reader closed: EPIPE */
+        for (size_t i = 0; i < sizeof chunk; i += 64) { chacha_block(d->ctx, chunk + i); d->ctx[12]++; }
+        if (write(d->fd, chunk, sizeof chunk) < 0) break;  /* reader closed: EPIPE */
     }
-    close(fd);
+    close(d->fd);
+    free(d);
     return NULL;
 }
 
 /* Returns a readable fd, or -2 if not pinned (caller opens the real device). */
 static int random_dev_fd(int flags) {
-    uint8_t probe;
-    if (pinned_bytes(&probe, 0) != 0) return -2;
+    struct device *d = malloc(sizeof *d);
+    if (!d) return -2;
+    pthread_mutex_lock(&lock);
+    if (state == UNINIT) init_stream();
+    int pinned = state == PINNED;
+    if (pinned) {  /* the process's key, tagged with this open's index */
+        memcpy(d->ctx, ctx, sizeof d->ctx);
+        d->ctx[9] = ++device_opens; d->ctx[12] = 0;
+    }
+    pthread_mutex_unlock(&lock);
+    if (!pinned) { free(d); return -2; }
     int p[2];
-    if (pipe2(p, O_CLOEXEC) != 0) return -2;
+    if (pipe2(p, O_CLOEXEC) != 0) { free(d); return -2; }
+    d->fd = p[1];
     if (!(flags & O_CLOEXEC)) fcntl(p[0], F_SETFD, 0);
     /* The feeder must not die of SIGPIPE when the reader closes. */
     sigset_t block, old;
     sigemptyset(&block); sigaddset(&block, SIGPIPE);
     pthread_sigmask(SIG_BLOCK, &block, &old);
     pthread_t th;
-    int rc = pthread_create(&th, NULL, feeder, (void *)(intptr_t)p[1]);
+    int rc = pthread_create(&th, NULL, feeder, d);
     pthread_sigmask(SIG_SETMASK, &old, NULL);
-    if (rc != 0) { close(p[0]); close(p[1]); return -2; }
+    if (rc != 0) { close(p[0]); close(p[1]); free(d); return -2; }
     pthread_detach(th);
     return p[0];
 }

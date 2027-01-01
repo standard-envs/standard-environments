@@ -89,7 +89,7 @@ Postgres's `postmaster.pid` and for the queue fixture's pending count. The harne
 
 ## Tests
 
-`uv run pytest packages/resumable-evals` runs 93 tests. The 18 in `tests/test_docker.py` carry the
+`uv run pytest packages/resumable-evals` runs 93 tests. The 19 in `tests/test_docker.py` carry the
 `docker` marker, so they run only with `-m docker` or `make test-docker`; they build two images and
 skip without Docker. The suite is in CI's `tools` shard and its `src` in `make type-py`. That file averages over 5 s a test and is kept against Tests
 rule 9, as the only test of record and rebuild in a real container (ADR-0131).

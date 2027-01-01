@@ -144,3 +144,10 @@
   status: pass
   method: "Review round 4: read the Tests and waiter paragraphs against tests/ (93 unmarked, 18 docker-marked) and waiter.wait_file (IN_IGNORED clears the watched path so the next pass re-adds it). The rest of the note was not re-read this round."
   details: "Test counts 88/17 become 93/18; the waiter paragraph says a dropped watch is added again."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T20:56:58.483961Z"
+  kind: reread
+  status: pass
+  method: "Review round 4, randpin device stream: read the Tests paragraph against tests/ (93 unmarked, 19 docker-marked) and the shim section against randpin.c (each opened device now reads its own stream). The rest of the note was not re-read."
+  details: "Docker test count 18 becomes 19."

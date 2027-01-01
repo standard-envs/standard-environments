@@ -759,3 +759,27 @@ def test_a_watched_directory_removed_and_made_again_is_watched_again(waiter_box)
         "echo ready > /tmp/r/f) & exec python /w.py file 3 /tmp/r/f ready"
     )
     assert in_box(waiter_box, script) == 0
+
+
+def test_reading_the_random_device_does_not_move_later_draws(image):
+    """The device has a stream of its own, so however much of it a process reads (and
+    its feeder reads ahead), the next getrandom gets the same bytes."""
+    draw = (
+        "import os, sys; n = int(sys.argv[1]); "
+        "fd = os.open('/dev/urandom', os.O_RDONLY); "
+        "exec('while n: n -= len(os.read(fd, n))'); os.close(fd); "
+        "print(os.getrandom(8).hex())"
+    )
+    script = (
+        f'RESUMABLE_EVALS_RANDOM_DIR=/tmp/a python -c "{draw}" 1; '
+        f'RESUMABLE_EVALS_RANDOM_DIR=/tmp/b python -c "{draw}" 200000'
+    )
+    out = subprocess.run(
+        ["docker", "run", "--rm", "-e", f"LD_PRELOAD={RANDPIN}"]
+        + ["-e", "RESUMABLE_EVALS_SEED=0", "-e", "PYTHONHASHSEED=0"]
+        + [image, "sh", "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert len(out) == 2 and out[0] == out[1], out
