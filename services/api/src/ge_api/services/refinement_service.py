@@ -283,6 +283,8 @@ class RefinementService:
         try:
             return _records(reply)
         except _NoAnswer as exc:
+            if reply.status_code == httpx.codes.OK and named is None:
+                await changed([])
             raise _unavailable(workflows, exc) from None
 
     async def read_each(

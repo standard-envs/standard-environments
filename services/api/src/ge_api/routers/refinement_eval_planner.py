@@ -26,7 +26,7 @@ router = APIRouter(
         503: {"description": "Refinement is unavailable"},
     },
 )
-PLAN_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+PLAN_ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 MISSING = "Plan not found"
 
 
@@ -74,7 +74,7 @@ async def eval_planner_search(
     q: str = "",
     tier: str = "all",
     backend: str = "all",
-    limit: Annotated[int, Query(ge=1, le=200)] = 60,
+    limit: Annotated[int, Query(ge=1)] = 60,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict[str, Any]:
     """Search the catalog with the service's filters."""

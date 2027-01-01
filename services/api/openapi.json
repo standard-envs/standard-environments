@@ -59329,7 +59329,6 @@
             "required": false,
             "schema": {
               "default": 60,
-              "maximum": 200,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"

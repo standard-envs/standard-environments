@@ -330,7 +330,6 @@ def test_sign_cannot_grant_nonowner_action() -> None:
         {"tier": "a\0b"},
         {"backend": "a\0b"},
         {"limit": "0"},
-        {"limit": "201"},
         {"offset": "-1"},
     ],
 )
@@ -366,3 +365,53 @@ async def test_upstream_read_422_remains_422(planner) -> None:
         answer = await client.get("/refinement/eval-planner/catalog/search")
     assert answer.status_code == 422
     assert len(planner.calls) == 1
+
+
+async def test_unreadable_success_still_notifies_owner(planner) -> None:
+    """An action may have committed even when its 200 response is unreadable."""
+    planner.response = httpx.Response(200, content=b"{")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post("/refinement/eval-planner/plans", json={})
+    assert answer.status_code == 503
+    assert planner.notices == ["owner"]
+    planner.session.commit.assert_awaited_once()
+
+
+async def test_large_search_limit_is_forwarded(planner) -> None:
+    """The service decides how to handle a limit above its page size."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get(
+            "/refinement/eval-planner/catalog/search", params={"limit": 201}
+        )
+    assert answer.status_code == 200
+    assert planner.calls[0].url.params["limit"] == "201"
+
+
+async def test_long_plan_id_is_forwarded_to_service(planner) -> None:
+    """The service decides whether a portable long plan ID exists."""
+    planner.response = httpx.Response(404, json={"error": "not_found"})
+    plan_id = "a" * 65
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.get("/refinement/eval-planner/plans/" + plan_id)
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Plan not found"})
+    assert planner.calls[0].url.path.endswith("/" + plan_id)
+
+
+async def test_unreadable_success_with_change_header_notifies_once(planner) -> None:
+    """A change header and a broken body do not duplicate the notification."""
+    planner.response = httpx.Response(
+        200, content=b"{", headers={"X-Refinement-Changed": "evals"}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.post("/refinement/eval-planner/plans", json={})
+    assert answer.status_code == 503
+    assert planner.notices == ["owner"]
+    planner.session.commit.assert_awaited_once()
