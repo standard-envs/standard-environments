@@ -25,3 +25,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because its covers list holds web/src/proxy.test.ts, which gained three refinement MCP matcher cases. Searched the note for refinement and proxy.test and found only that covers entry; read lines 1-48. Did not review document persistence, the page and image API or uploads."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-2051-refinement-job-mcp-relay"
+  at: "2027-01-01T01:11:19.061663Z"
+  kind: reread
+  status: pass
+  method: "STA-2051 partial reread: re-read all of decision 22 after adding its no-session sentence, against the POST export, the forwarded request headers and the three answer headers in web/src/app/api/internal/refinement/[...path]/route.ts and live_refinement_job in refinement_jobs.py. Did not re-read the other decisions this time."
+  details: "Decision 22 now says the relay takes only POST and sends no Mcp- header back."

@@ -638,7 +638,8 @@ another: every job's machine runs as the same Google account.
 
     On this route alone the relay also forwards `Accept` and every header whose name
     starts with `Mcp-`. It passes the answer on as it arrives. The call itself may have
-    256 KB, as in decision 8.
+    256 KB, as in decision 8. The relay takes only POST and sends no `Mcp-` header back,
+    so a handler must work without an MCP session.
 
     On 2027-01-01 the principal agreed what the route may open for Linear
     ([STA-2048](https://linear.app/standard-environments/issue/STA-2048)):
