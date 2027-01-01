@@ -15,6 +15,8 @@ sources:
   - "web/src/app/(app)/tasks/edd/edd-agent-loop-view.tsx"
   - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
   - "web/src/app/(app)/tasks/edd/edd-repos-panel.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-scaffold-modal.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-seed-view.tsx"
   - "web/src/components/repo-imports.tsx"
   - "web/src/app/(app)/tasks/edd/edd-types.ts"
   - "web/src/app/(app)/tasks/edd/edd-workspace.tsx"
@@ -30,6 +32,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2113"
   - "https://linear.app/standard-environments/issue/STA-2116"
   - "https://linear.app/standard-environments/issue/STA-2119"
+  - "https://linear.app/standard-environments/issue/STA-2126"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -126,6 +129,12 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    The service looks up a repeated `request_id` before it reads the board. The workspace
    therefore repeats a request only after an unconfirmed outcome, and only while the save
    options and the board's `updated_at` are unchanged. A save after an edit gets a new ID.
+   In Validate & Compose, **Pull locally with CLI** displays `Open saved artifact` and the
+   revision-pinned `se eval pull` command only once the board has a valid saved artifact;
+   before the first save it asks the user to save first and offers **Save to library**.
+   In Seed First, nodes with `state_pack` read the caller's saved `state-packs` artifacts
+   on demand (keeping the list live via `refinement_evals`, with pagination and retry) while
+   leaving `State Pack ID` editable for manual or unlisted IDs.
    The live sandbox monitor is outside this proxy.
 
 ## Consequences
