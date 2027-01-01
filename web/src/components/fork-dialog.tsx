@@ -198,7 +198,7 @@ export function ForkDialog({
       role="dialog"
       aria-label="Fork tasks"
       aria-modal="true"
-      className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
+      className="fixed inset-0 z-50 grid place-items-center bg-scrim p-6"
       onKeyDown={(event) => {
         trapTab(event, dialogRef.current);
         if (event.key === "Escape") {

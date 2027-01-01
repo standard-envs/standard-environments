@@ -144,7 +144,7 @@ export function TrainingExport({ scope, close }: { scope: Scope; close: () => vo
   }
 
   return <dialog ref={dialog} aria-labelledby="training-title" onCancel={close}
-    className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-3xl overflow-auto border-l border-border bg-panel text-sm text-text shadow-2xl backdrop:bg-black/60">
+    className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-3xl overflow-auto border-l border-border bg-panel text-sm text-text shadow-2xl backdrop:bg-scrim">
     <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-panel p-5">
       <div className="min-w-0"><p className="truncate text-xs text-muted">{scope.name}</p>
         <h2 className="text-lg font-semibold" id="training-title">Export training data</h2></div>

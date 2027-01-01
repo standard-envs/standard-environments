@@ -48,7 +48,7 @@ export function BenchmarkSharing({ benchmarkId, userId, onClose }: {
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby="benchmark-sharing-title" className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
+    <div role="dialog" aria-modal="true" aria-labelledby="benchmark-sharing-title" className="fixed inset-0 z-50 grid place-items-center bg-scrim p-6"
       onKeyDown={(event) => { trapTab(event, dialog.current); if (event.key === "Escape") onClose(); }}>
       <div ref={dialog} className="surface-card w-full max-w-lg space-y-4 p-5">
         <h2 id="benchmark-sharing-title" className="text-base font-medium">Share benchmark</h2>

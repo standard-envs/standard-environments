@@ -208,7 +208,7 @@ export function GEAnalysisResults({ analysisId, place, filePanel }: {
       </div>
       <Link href={reportHref} className="text-sm text-accent underline-offset-4 hover:underline">Open complete {ANALYZE_NAME} report</Link>
     </header>
-    <article className="paper paper-report report space-y-6 rounded-xl border px-6 py-6">
+    <article data-theme="light" className="paper report space-y-6 rounded-xl border px-6 py-6">
       {rows.length ? <>
         <p className="text-[15px] leading-relaxed text-text">{passed} of {recordedPasses} executions passed{passRule ? ` (${passRule})` : ""}.{" "}
           {topCause ? <>The most common error cause is <strong className="font-semibold">{topCause[0].replaceAll("_", " ")}</strong>, recorded on {topCause[1]} of {rows.length} executions.</> : "No error causes were recorded."}</p>

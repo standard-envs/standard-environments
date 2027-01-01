@@ -32,7 +32,7 @@ export function RouteStub({ href, title, summary, children }: RouteStubProps) {
   if (!permitted) {
     return (
       <div className="grid h-full place-content-center justify-items-center gap-3 p-10 text-center">
-        <div className="grid h-14 w-14 place-items-center rounded-2xl border border-accent/30 bg-accent-dim text-[26px] text-accent shadow-[0_0_35px_var(--accent-dim)]">◈</div>
+        <div className="grid h-14 w-14 place-items-center rounded-2xl border border-accent/30 bg-accent-dim text-[26px] text-accent">◈</div>
         <h1 className="text-base font-semibold text-text">Not available</h1>
         <p className="max-w-[320px] text-[12.5px] leading-relaxed text-faint">
           {title} is hidden for every identity.
@@ -51,7 +51,7 @@ export function RouteStub({ href, title, summary, children }: RouteStubProps) {
       <div className="mx-auto max-w-4xl p-5">
         <div className="surface-card p-5">
           <div className="mb-4 flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-accent shadow-[0_0_14px_var(--accent)]" />
+            <span className="h-2 w-2 rounded-full bg-accent" />
             <span className="section-label">system preview</span>
           </div>
         {children}

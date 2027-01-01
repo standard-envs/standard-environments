@@ -101,7 +101,7 @@ export function PromptEditor({
   // The folder holding the file names its skill or task, which tells two SKILL.md apart.
   const folderName = parts.at(-2) ?? "";
   return (
-    <section aria-label={path} className="paper flex flex-col overflow-hidden rounded-xl border text-[13px]">
+    <section aria-label={path} data-theme="light" className="paper flex flex-col overflow-hidden rounded-xl border text-[13px]">
       <header className="flex items-center gap-2 border-b border-border-soft px-4 py-2.5">
         <span className="flex min-w-0 flex-1 items-baseline gap-2" title={path}>
           <span className="shrink-0 font-semibold">{fileName}</span>

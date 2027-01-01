@@ -1,5 +1,5 @@
-/* The transcript and composer share one terminal window. In dark mode its screen is one
-   tonal step darker than the page, so the window is distinct from the chrome around it. */
+/* The transcript and composer share one terminal window. In dark mode its screen is the
+   page's own near-black, so the border and title bar mark the window. */
 .terminal {
   background: var(--screen);
   color: var(--text);
@@ -39,7 +39,7 @@
 
 .titleBar strong { color: var(--text); font-weight: 600; }
 .lights { display: flex; flex-shrink: 0; gap: 6px; }
-.lights > span { width: 9px; height: 9px; border-radius: 50%; background: var(--border); }
+.lights > span { width: 9px; height: 9px; border-radius: 50%; background: var(--field-border); }
 
 .terminal :global(.prose) > * + * { margin-top: 0.75em; }
 .terminal :global(.prose) :is(h1, h2, h3, h4) { margin-top: 1.25em; font-size: inherit; font-weight: 700; }
@@ -50,7 +50,7 @@
 .terminal :global(.prose) li + li, .terminal :global(.prose) li > :is(ul, ol) { margin-top: 0.25em; }
 .terminal :global(.prose) blockquote { padding-left: 2ch; border-left: 1px solid var(--border); color: var(--muted); }
 .terminal :global(.prose) hr { margin-block: 1em; border: 0; border-top: 1px solid var(--border-soft); }
-.terminal :global(.prose) a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.terminal :global(.prose) a { color: var(--accent-soft-foreground); text-decoration: underline; text-underline-offset: 3px; }
 .terminal :global(.prose) code { padding: 1px 4px; border-radius: 3px; background: var(--elev); }
 .terminal :global(.prose) pre { overflow-x: auto; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 4px; background: var(--elev); }
 .terminal :global(.prose) pre code { padding: 0; background: none; }
@@ -99,7 +99,7 @@
 }
 
 .selectorDivider[hidden] { display: none; }
-.selectorDivider:hover, .selectorDivider:active { color: var(--accent); background: var(--elev2); }
+.selectorDivider:hover, .selectorDivider:active { color: var(--accent-soft-foreground); background: var(--elev2); }
 .selectorDivider:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .selectorsHeader {
@@ -132,10 +132,10 @@
   accent-color: var(--accent);
 }
 
-.selectors label:has(input[type="checkbox"]:checked) { color: var(--accent); }
+.selectors label:has(input[type="checkbox"]:checked) { color: var(--accent-soft-foreground); }
 
 .selectors button:not(:global(.button-primary)):not(:global(.button-secondary)) {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
   text-align: left;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -198,7 +198,7 @@
 .exportMenu a:hover, .exportMenu a:focus-visible { background: var(--elev2); outline: none; }
 .transcript { overscroll-behavior-y: contain; scrollbar-color: var(--border) var(--screen); }
 
-/* A turn is the person's sky bubble on the right, then the agent's neutral bubble on the left. */
+/* A turn is the person's blue bubble on the right, then the agent's neutral bubble on the left. */
 .turn { display: flex; flex-direction: column; gap: 14px; }
 .userMessage {
   position: relative;
@@ -210,9 +210,9 @@
   background: color-mix(in oklch, var(--accent) 22%, var(--screen));
   font-weight: 600;
 }
-/* Review (pre-push), shown not a defect: the sky `>` measures 6.6:1 on this fill in dark
-   and 4.4:1 in light, above the 3:1 a decorative mark needs (2026-11-11). */
-.userMessage::before { content: ">" / ""; position: absolute; top: 9px; left: 14px; color: var(--accent); }
+/* Review (pre-push), shown not a defect: the blue `>` computes to 6.0:1 on this fill in dark
+   and 5.5:1 in light, above the 3:1 a decorative mark needs (2027-01-01). */
+.userMessage::before { content: ">" / ""; position: absolute; top: 9px; left: 14px; color: var(--accent-soft-foreground); }
 /* Review (pre-push), shown not a defect: a 300-character URL wraps inside both bubbles,
    because MarkdownText's `break-words` sets overflow-wrap (measured 2026-11-11). */
 .assistantMessage {
@@ -260,7 +260,7 @@
   text-underline-offset: 3px;
 }
 .turnActions :global(.button-secondary):hover { color: var(--text); }
-.turnActions :global(.button-secondary)[aria-pressed="true"] { color: var(--accent); }
+.turnActions :global(.button-secondary)[aria-pressed="true"] { color: var(--accent-soft-foreground); }
 
 .composer {
   padding: 10px 12px 8px;
@@ -268,7 +268,7 @@
   border-radius: 10px;
   background: var(--bubble);
 }
-/* The sky border plus the outline make the 2px Signal Sky focus ring DESIGN.md sets for focus. */
+/* The blue border plus the outline make the 2px Signal Blue focus ring DESIGN.md sets for focus. */
 .composer:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); }
 .composerInput { color: var(--text); font: inherit; }
 .composer :global(.button-primary), .composer :global(.button-secondary) {

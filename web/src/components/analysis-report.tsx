@@ -277,14 +277,14 @@ export function AnalysisReport({ analysisId, detail, opened, onOpen, lead }: {
             {file.isError ? <p role="alert" className="text-sm text-err">{path} could not be read.</p> : null}
             {file.data ? (
               file.data.path.endsWith(".csv") ? (
-                <div className="paper paper-report report rounded-xl border px-6 py-6">
+                <div data-theme="light" className="paper report rounded-xl border px-6 py-6">
                   <ResultsTable key={analysisId} text={file.data.content} comparison={detail.targetKind === "comparison"} />
                 </div>
               ) : (
                 // Review (Codex, PR 783), shown edge-case: only contributors publish, a file
                 // is capped at 2 MiB, and the transcript viewer renders agent-written
                 // Markdown the same way; truncating would hide part of the report.
-                <div className="paper paper-report report rounded-xl border px-6 py-6">
+                <div data-theme="light" className="paper report rounded-xl border px-6 py-6">
                   <div className="report-prose max-w-[85ch]">
                     <ReportMarkdown key={file.data.path} content={file.data.content} headingPrefix={headingPrefix} components={citations} />
                   </div>

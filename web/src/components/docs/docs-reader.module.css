@@ -44,7 +44,7 @@
 }
 
 .collapseButton:hover {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
 }
 
 .sidebar[data-collapsed="true"] .collapseButton {

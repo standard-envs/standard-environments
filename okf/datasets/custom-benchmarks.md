@@ -1578,8 +1578,9 @@ now follows origin vN without a new version." Close and Escape cannot dismiss it
 opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
 path for assistive technology. A refusal stays shown above the list, even when the reread plan
 fails to load. The dialog renders on
-`document.body`: inside the task page header, whose backdrop blur contains fixed children, its
-overlay took the header's size and covered "Keep my copy".
+`document.body`: inside the task page header, whose backdrop blur contained fixed children, its
+overlay took the header's size and covered "Keep my copy". The header has had no blur since
+2027-01-01 (ADR-0131), and the dialog stays on `document.body`.
 
 A benchmark's owner can update every behind fork in it at once (#1841, third slice, 2026-11-15).
 `GET /custom-benchmarks/{id}/behind-forks` (`fork_updates.behind_forks`) lists, in member order,

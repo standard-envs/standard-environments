@@ -9,7 +9,7 @@ interface GlobalErrorProps {
 
 export default function GlobalError({ reset }: GlobalErrorProps) {
   return (
-    <html lang="en">
+    <html lang="en" data-theme="dark">
       <body>
         <ErrorFallback reset={reset} scope="application" />
       </body>

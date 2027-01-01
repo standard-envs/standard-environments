@@ -77,11 +77,11 @@ export default async function PublicGuidePage({
     <article className="mx-auto max-w-[72ch] space-y-6">
       <header className="space-y-3 border-b border-[var(--border-soft)] pb-5">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--muted)]">
-          <a href="/docs" className="hover:text-[var(--accent)] hover:underline">Docs</a>
+          <a href="/docs" className="hover:text-accent hover:underline">Docs</a>
           {parent && (
             <>
               <span aria-hidden="true">/</span>
-              <a href={`/docs/${encodeURIComponent(parent.slug)}`} className="hover:text-[var(--accent)] hover:underline">
+              <a href={`/docs/${encodeURIComponent(parent.slug)}`} className="hover:text-accent hover:underline">
                 {parent.title}
               </a>
             </>
@@ -92,7 +92,7 @@ export default async function PublicGuidePage({
 
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <h1 className="text-3xl font-semibold tracking-tight text-[var(--text)]">{guide.title}</h1>
-          <a href={appHref} className="shrink-0 text-sm font-medium text-[var(--accent)] hover:underline">
+          <a href={appHref} className="shrink-0 text-sm font-medium text-accent hover:underline">
             Open in the app
           </a>
         </div>
@@ -105,7 +105,7 @@ export default async function PublicGuidePage({
           <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
             {headings.map(/** Link one section heading anchor within the rendered guide. */ (heading) => (
               <li key={heading.id}>
-                <a href={`#${encodeURIComponent(heading.id)}`} className="text-[var(--accent)] hover:underline">
+                <a href={`#${encodeURIComponent(heading.id)}`} className="text-accent hover:underline">
                   {heading.text}
                 </a>
               </li>
@@ -120,12 +120,12 @@ export default async function PublicGuidePage({
       {(previous || next) && (
         <nav aria-label="Adjacent guides" className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-soft)] pt-6 text-sm">
           {previous ? (
-            <a href={`/docs/${encodeURIComponent(previous.slug)}`} className="text-[var(--accent)] hover:underline">
+            <a href={`/docs/${encodeURIComponent(previous.slug)}`} className="text-accent hover:underline">
               ← {previous.title}
             </a>
           ) : <span />}
           {next && (
-            <a href={`/docs/${encodeURIComponent(next.slug)}`} className="ml-auto text-[var(--accent)] hover:underline">
+            <a href={`/docs/${encodeURIComponent(next.slug)}`} className="ml-auto text-accent hover:underline">
               {next.title} →
             </a>
           )}
