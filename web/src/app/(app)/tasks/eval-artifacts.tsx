@@ -417,7 +417,7 @@ function ManifestBody({
         </button>
       </div>
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(240px,340px)_minmax(0,1fr)]">
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
         <div className="grid min-w-0 content-start gap-3">
           <FileList
             label="Files"
