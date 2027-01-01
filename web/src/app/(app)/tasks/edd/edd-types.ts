@@ -196,7 +196,7 @@ export const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 /** Read a string property or return *fallback*. */
-const asString = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
+export const asString = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
 
 /** Extract graph nodes from a passthrough EDD board document. */
 export function boardNodes(board: EddBoard): EddNodeRecord[] {

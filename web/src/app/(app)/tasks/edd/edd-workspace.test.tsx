@@ -957,10 +957,25 @@ describe("EddWorkspace", () => {
     expect(writeText).toHaveBeenCalledWith(command);
   });
 
-  it("edits, adds, deletes, and saves Board nodes and edges and cascades removed node edges", async () => {
+  it("edits, adds, deletes, and saves Board nodes and edges and cascades removed node edges and path refs", async () => {
     const user = userEvent.setup();
+    const boardWithRefs = () => sampleBoard({
+      paths: [
+        {
+          id: "path-1",
+          name: "Primary checkout",
+          category: "core_workflow",
+          status: "draft",
+          trigger: "POST /checkout",
+          expected_behavior: "Charges once",
+          failure_probes: "Duplicate webhook",
+          involved_node_ids: ["agent-1", "stripe-db"],
+        },
+      ],
+    });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(boardWithRefs());
     const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
-      ...sampleBoard(), ...next, updated_at: "2027-01-01T02:00:00Z",
+      ...boardWithRefs(), ...next, updated_at: "2027-01-01T02:00:00Z",
     }));
 
     renderWorkspace({ view: "board" });
@@ -982,21 +997,147 @@ describe("EddWorkspace", () => {
 
     await user.click(screen.getByRole("button", { name: "Save board" }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    const savedGraph = updateSpy.mock.calls[0]![1].graph as {
+    const savedBody = updateSpy.mock.calls[0]![1];
+    const savedGraph = savedBody.graph as {
       nodes: Array<{ id: string; label: string }>;
       edges: Array<{ id: string; source: string; target: string }>;
     };
+    const savedPaths = savedBody.paths as Array<{ id: string; involved_node_ids: string[] }>;
     expect(savedGraph.nodes.some((node) => node.label === "Webhook Worker")).toBe(true);
     expect(savedGraph.nodes.some((node) => node.id === "stripe-db")).toBe(false);
     expect(savedGraph.edges.some((edge) => edge.target === "stripe-db")).toBe(false);
+    expect(savedPaths[0]!.involved_node_ids).toEqual(["agent-1"]);
     expect(await screen.findByText("Board saved.")).toBeVisible();
+
+    // Deleting a node in Board then saving from Seed First also cascades edges and path refs.
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(boardWithRefs());
+    await user.click(within(nodesRegion).getByRole("button", { name: "Delete node Checkout Agent" }));
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
+    await user.click(screen.getByRole("button", { name: "Save seeding" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(2));
+    const seedSaved = updateSpy.mock.calls[1]![1];
+    expect((seedSaved.graph as { edges: Array<{ source: string }> }).edges.some((edge) => edge.source === "agent-1")).toBe(false);
+    expect((seedSaved.paths as Array<{ involved_node_ids: string[] }>)[0]!.involved_node_ids).toEqual(["stripe-db"]);
   });
 
-  it("creates an Eval Plan from an EDD board with attached repos or as a blank draft", async () => {
+  it("edits fallback-id edges, restores unsaved path refs on discarded node deletion, and locks paths during deleting board saves", async () => {
     const user = userEvent.setup();
-    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    const boardWithFallbackEdge = () => sampleBoard({
+      graph: {
+        nodes: [
+          { id: "agent-1", label: "Checkout Agent", kind: "agent", runtime_mode: "planned" },
+          { id: "stripe-db", label: "Billing DB", kind: "data_store", runtime_mode: "seeded_sandbox" },
+        ],
+        edges: [
+          { source: "agent-1", target: "stripe-db", kind: "reads_writes", label: "legacy link" },
+          "raw-passthrough-edge",
+        ],
+      },
+      paths: [
+        { id: "path-1", name: "Primary checkout", category: "core_workflow", status: "draft", involved_node_ids: ["agent-1"] },
+      ],
+    });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(boardWithFallbackEdge());
+    let finishSave!: (board: EddBoard) => void;
+    let finishBoardSave!: (board: EddBoard) => void;
+    let finishPathsSave!: (board: EddBoard) => void;
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard")
+      .mockImplementationOnce(async (_id, next) => ({ ...boardWithFallbackEdge(), ...next }))
+      .mockImplementationOnce(() => new Promise<EddBoard>((resolve) => { finishSave = resolve; }))
+      .mockImplementationOnce(() => new Promise<EddBoard>((resolve) => { finishBoardSave = resolve; }))
+      .mockImplementationOnce(() => new Promise<EddBoard>((resolve) => { finishPathsSave = resolve; }));
+
+    renderWorkspace({ view: "paths" });
+    await screen.findByDisplayValue("Primary checkout");
+
+    // Create an unsaved path draft referencing stripe-db.
+    await user.click(screen.getByRole("button", { name: "Billing DB" }));
+    expect(screen.getByRole("button", { name: "Billing DB" })).toHaveAttribute("aria-pressed", "true");
+
+    // Switch to Board, edit the id-less edge (edge-0), and save -> normalized id & updated label are persisted.
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    const edgesRegion = await screen.findByRole("region", { name: "Board edges" });
+    const edgeLabel = within(edgesRegion).getByDisplayValue("legacy link");
+    await user.clear(edgeLabel);
+    await user.type(edgeLabel, "updated legacy link");
+    await user.click(screen.getByRole("button", { name: "Save board" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const savedEdges = (updateSpy.mock.calls[0]![1].graph as { edges: unknown[] }).edges;
+    expect(savedEdges).toEqual([
+      expect.objectContaining({ id: "edge-0", label: "updated legacy link" }),
+      "raw-passthrough-edge",
+    ]);
+
+    // Deleting Billing DB then discarding Board must leave the unsaved path reference intact.
+    const nodesRegion = screen.getByRole("region", { name: "Board nodes" });
+    await user.click(within(nodesRegion).getByRole("button", { name: "Delete node Billing DB" }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await user.click(screen.getByRole("button", { name: "Paths & Probes" }));
+    expect(await screen.findByRole("button", { name: "Billing DB" })).toHaveAttribute("aria-pressed", "true");
+
+    // Deleting Billing DB and saving locks Paths & Probes controls and preserves non-object passthrough edges.
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    await user.click(within(await screen.findByRole("region", { name: "Board nodes" })).getByRole("button", { name: "Delete node Billing DB" }));
+    await user.click(screen.getByRole("button", { name: "Save board" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(2));
+    expect((updateSpy.mock.calls[1]![1].graph as { edges: unknown[] }).edges).toEqual(["raw-passthrough-edge"]);
+
+    await user.click(screen.getByRole("button", { name: "Paths & Probes" }));
+    expect(await screen.findByLabelText("Path name")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+
+    await act(async () => { finishSave(boardWithFallbackEdge()); });
+    await waitFor(() => expect(screen.getByLabelText("Path name")).toBeEnabled());
+
+    // An overlapping paths save finishing before a pending non-deleting board save must keep Board locked.
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    const boardNodes = await screen.findByRole("region", { name: "Board nodes" });
+    const nodeLabel = within(boardNodes).getByDisplayValue("Checkout Agent");
+    await user.clear(nodeLabel);
+    await user.type(nodeLabel, "Checkout Agent v2");
+    await user.click(screen.getByRole("button", { name: "Save board" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(3));
+
+    await user.click(screen.getByRole("button", { name: "Paths & Probes" }));
+    const pathName = await screen.findByLabelText("Path name");
+    await user.clear(pathName);
+    await user.type(pathName, "Primary checkout v2");
+    await user.click(screen.getByRole("button", { name: "Save paths" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(4));
+
+    await act(async () => { finishPathsSave(boardWithFallbackEdge()); });
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    const lockedNodes = await screen.findByRole("region", { name: "Board nodes" });
+    expect(within(lockedNodes).getByDisplayValue("Checkout Agent v2")).toBeDisabled();
+
+    await act(async () => { finishBoardSave(boardWithFallbackEdge()); });
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Board nodes" })).getByDisplayValue("Checkout Agent")).toBeEnabled());
+  });
+
+  it("creates an Eval Plan from an EDD board deduping same-folder branches, keeping distinct folders, excluding disconnected repos, or as a blank draft", async () => {
+    const user = userEvent.setup();
+    const sameFolderOtherBranchRepo = {
+      ...ATTACHED_REPO,
+      id: "example-payments-main",
+      path: `${REPO_SOURCE_ID}/branch/main`,
+    };
+    const distinctFolderRepo = {
+      ...ATTACHED_REPO,
+      id: "example-payments-web",
+      path: `${REPO_SOURCE_ID}/branch/main/apps/web`,
+    };
+    const disconnectedRepo = {
+      ...ATTACHED_REPO,
+      id: "stale-repo",
+      name: "example/stale",
+      source_id: "11111111-1111-4111-8111-111111111111",
+      path: "11111111-1111-4111-8111-111111111111/default",
+    };
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({
+      repos: [ATTACHED_REPO, sameFolderOtherBranchRepo, distinctFolderRepo, disconnectedRepo],
+    }));
     const createSpy = vi.spyOn(evalPlannerClient, "createEvalPlan")
-      .mockRejectedValueOnce(new DatasetRequestError("Temporarily unavailable", 503))
+      .mockRejectedValueOnce(new DatasetRequestError("Request timed out", 408))
       .mockResolvedValueOnce({
         format: 1,
         version: 1,
@@ -1009,20 +1150,29 @@ describe("EddWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Create Eval Plan" }));
     const dialog = await screen.findByRole("dialog", { name: "Create Eval Plan" });
     expect(within(dialog).getByLabelText("Plan name")).toHaveValue("Payments Eval");
-    expect(within(dialog).getByLabelText(/Scan attached GitHub repositories/)).toBeChecked();
+    expect(within(dialog).getByLabelText(/Scan attached GitHub repositories \(2\)/)).toBeChecked();
+    expect(within(dialog).getByText(/Excluded disconnected repository: example\/stale/)).toBeVisible();
 
     await user.click(within(dialog).getByRole("button", { name: "Create & open plan" }));
-    expect(await within(dialog).findByText("Refinement is unavailable. Try again later.")).toBeVisible();
+    expect(await within(dialog).findByText("Request timed out")).toBeVisible();
     const firstRequestId = createSpy.mock.calls[0]![0].request_id;
 
-    await user.click(within(dialog).getByRole("button", { name: "Create & open plan" }));
+    // Closing and reopening after an uncertain 408/5xx must replay the same request_id.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Create Eval Plan" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create Eval Plan" }));
+    const retriedDialog = await screen.findByRole("dialog", { name: "Create Eval Plan" });
+    await user.click(within(retriedDialog).getByRole("button", { name: "Create & open plan" }));
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));
     expect(createSpy.mock.calls[1]![0]).toMatchObject({
       request_id: firstRequestId,
       name: "Payments Eval",
       description: "Test checkout recovery flows",
       goal: "Test checkout recovery flows",
-      sources: [{ repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" }],
+      sources: [
+        { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" },
+        { repo_source_id: REPO_SOURCE_ID, ref: "main", folder: "apps/web" },
+      ],
     });
     expect(routerPush).toHaveBeenCalledWith("/tasks?section=eval-planner&plan=payments-eval-plan&view=plan");
 
@@ -1040,6 +1190,55 @@ describe("EddWorkspace", () => {
     expect(createSpy.mock.calls[2]![0]).not.toHaveProperty("sources");
     expect(createSpy.mock.calls[2]![0]).not.toHaveProperty("goal");
     expect(routerPush).toHaveBeenLastCalledWith("/tasks?section=eval-planner&plan=blank-eval-plan&view=plan");
+  });
+
+  it("surfaces unusable repo attachments, blocks scanning until unchecked, and traps/restores dialog focus", async () => {
+    const user = userEvent.setup();
+    const unusableRepo = {
+      id: "legacy-repo",
+      name: "example/legacy-local",
+      path: "/local/checkout/without-source-id",
+      discovered: [],
+    };
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({
+      repos: [unusableRepo],
+    }));
+    const createSpy = vi.spyOn(evalPlannerClient, "createEvalPlan").mockResolvedValue({
+      format: 1,
+      version: 1,
+      plan: { id: "blank-from-unusable", name: "Payments Eval" },
+    });
+
+    renderWorkspace({ view: "paths" });
+    await screen.findByDisplayValue("Primary checkout");
+
+    const trigger = screen.getByRole("button", { name: "Create Eval Plan" });
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Create Eval Plan" });
+    const nameInput = within(dialog).getByLabelText("Plan name");
+    expect(nameInput).toHaveFocus();
+    expect(within(dialog).getByText(/Excluded attachment without a saved GitHub selection: example\/legacy-local/)).toBeVisible();
+    const submitBtn = within(dialog).getByRole("button", { name: "Create & open plan" });
+    expect(submitBtn).toBeDisabled();
+
+    // Shift+Tab from first control stays inside the dialog; Escape closes and restores focus to trigger.
+    const closeBtn = within(dialog).getByRole("button", { name: "Close create eval plan modal" });
+    closeBtn.focus();
+    await user.tab({ shift: true });
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Create Eval Plan" })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+
+    // Reopen and uncheck scanning to explicitly create a blank draft.
+    await user.click(trigger);
+    const reopened = await screen.findByRole("dialog", { name: "Create Eval Plan" });
+    await user.click(within(reopened).getByLabelText(/Scan attached GitHub repositories/));
+    const enabledSubmit = within(reopened).getByRole("button", { name: "Create & open plan" });
+    expect(enabledSubmit).toBeEnabled();
+    await user.click(enabledSubmit);
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy.mock.calls[0]![0]).not.toHaveProperty("sources");
   });
 
   it("preserves loaded board, validation, and scaffold data on refetch errors and isolates preview keys from live invalidation", async () => {

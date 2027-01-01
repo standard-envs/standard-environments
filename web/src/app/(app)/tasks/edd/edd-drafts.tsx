@@ -1,11 +1,11 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { Failure } from "@/components/workflow-refinement";
 import type { EddBoard, EddBoardUpdateInput } from "@/data/edd-client";
 
-import { asRecord, DEFAULT_PATH_RESULT, eddErrorMessage } from "./edd-types";
+import { asRecord, asString, DEFAULT_PATH_RESULT, eddErrorMessage } from "./edd-types";
 
 /** Edits by record id, holding only changed fields. `null` deletes; a patch with its own `id` adds a record. */
 export type EddEdits = Record<string, Record<string, unknown> | null>;
@@ -64,34 +64,130 @@ function applyEdits(raw: unknown, edits: EddEdits): unknown[] {
   return [...kept, ...Object.values(edits).filter((edit) => edit && typeof edit.id === "string" && !present.has(edit.id))];
 }
 
+/** Lay *edits* over raw graph edges using the same fallback `edge-${i}` identity as `boardEdges`. */
+function applyEdgeEdits(raw: unknown, edits: EddEdits): unknown[] {
+  const present = new Set<string>();
+  let validIndex = 0;
+  const kept = (Array.isArray(raw) ? raw : []).flatMap((entry: unknown) => {
+    const record = asRecord(entry);
+    if (!record || typeof record.source !== "string" || typeof record.target !== "string") {
+      return [entry];
+    }
+    const id = asString(record.id, `edge-${validIndex}`);
+    validIndex += 1;
+    present.add(id);
+    if (!Object.hasOwn(edits, id)) return [entry];
+    const edit = edits[id];
+    return edit ? [{ ...record, id, ...edit }] : [];
+  });
+  return [
+    ...kept,
+    ...Object.values(edits).filter((edit) => edit && typeof edit.id === "string" && !present.has(edit.id)),
+  ];
+}
+
+/** Node IDs marked deleted (`null`) in *nodeEdits*. */
+function deletedNodeIds(nodeEdits: EddEdits): Set<string> {
+  return new Set(
+    Object.entries(nodeEdits).filter(([, value]) => value === null).map(([id]) => id),
+  );
+}
+
+/** Whether *nodeEdits* deletes any board node (and therefore also updates paths on save). */
+export function hasDeletedNodes(nodeEdits: EddEdits): boolean {
+  return Object.values(nodeEdits).some((value) => value === null);
+}
+
+/** Remove deleted node IDs from unsaved path drafts once a node-deletion save commits. */
+function prunePathDraftsForDeletedNodes(pathEdits: EddEdits, deleted: ReadonlySet<string>): EddEdits {
+  if (deleted.size === 0) return pathEdits;
+  const nextPaths: EddEdits = {};
+  let changed = false;
+  for (const [pathId, pathEdit] of Object.entries(pathEdits)) {
+    if (pathEdit && Array.isArray(pathEdit.involved_node_ids)) {
+      const filtered = pathEdit.involved_node_ids.filter((nodeId) => !(typeof nodeId === "string" && deleted.has(nodeId)));
+      if (filtered.length !== pathEdit.involved_node_ids.length) {
+        nextPaths[pathId] = { ...pathEdit, involved_node_ids: filtered };
+        changed = true;
+        continue;
+      }
+    }
+    nextPaths[pathId] = pathEdit;
+  }
+  return changed ? nextPaths : pathEdits;
+}
+
+/** Remove deleted node IDs from saved path `involved_node_ids` when any path references them. */
+function prunePathsForDeletedNodes(rawPaths: unknown, deleted: ReadonlySet<string>): unknown[] | undefined {
+  if (deleted.size === 0 || !Array.isArray(rawPaths)) return undefined;
+  let changed = false;
+  const next = rawPaths.map((entry) => {
+    const record = asRecord(entry);
+    if (!record || !Array.isArray(record.involved_node_ids)) return entry;
+    const filtered = record.involved_node_ids.filter(
+      (id) => !(typeof id === "string" && deleted.has(id)),
+    );
+    if (filtered.length === record.involved_node_ids.length) return entry;
+    changed = true;
+    return { ...record, involved_node_ids: filtered };
+  });
+  return changed ? next : undefined;
+}
+
+/** Drop graph edges attached to any node in *deleted*, preserving non-object passthrough entries. */
+function pruneEdgesForDeletedNodes(edges: unknown[], deleted: ReadonlySet<string>): unknown[] {
+  if (deleted.size === 0) return edges;
+  return edges.filter((entry) => {
+    const edge = asRecord(entry);
+    if (!edge) return true;
+    const sourceDeleted = typeof edge.source === "string" && deleted.has(edge.source);
+    const targetDeleted = typeof edge.target === "string" && deleted.has(edge.target);
+    return !sourceDeleted && !targetDeleted;
+  });
+}
+
+/** The draft parts locked while a save of *part* with *options* is in flight. */
+function lockedParts(part: EddPart, options: { locksPaths?: boolean; locksGraph?: boolean }): EddPart[] {
+  const parts = new Set<EddPart>([part]);
+  if (part === "board" || part === "nodes" || options.locksGraph) {
+    parts.add("board");
+    parts.add("nodes");
+  }
+  if (options.locksPaths) parts.add("paths");
+  return Array.from(parts);
+}
+
 /** The board fields a Paths & Probes save sends. */
 export function pathsUpdate(board: EddBoard, edits: EddEdits): EddBoardUpdateInput {
   return { paths: applyEdits(board.paths, edits) };
 }
 
-/** The board fields a Seed First save sends. */
+/** The board fields a Seed First save sends, cascading any pending node deletions to edges and paths. */
 export function nodesUpdate(board: EddBoard, edits: EddEdits): EddBoardUpdateInput {
   const graph = asRecord(board.graph);
-  return { graph: { ...graph, nodes: applyEdits(graph?.nodes, edits) } };
+  const deleted = deletedNodeIds(edits);
+  const nextGraph: Record<string, unknown> = { ...graph, nodes: applyEdits(graph?.nodes, edits) };
+  if (deleted.size > 0 && Array.isArray(graph?.edges)) {
+    nextGraph.edges = pruneEdgesForDeletedNodes(graph.edges, deleted);
+  }
+  const prunedPaths = prunePathsForDeletedNodes(board.paths, deleted);
+  return prunedPaths ? { graph: nextGraph, paths: prunedPaths } : { graph: nextGraph };
 }
 
-/** The board fields an Architecture Board save sends, dropping edges whose endpoint node was deleted. */
+/** The board fields an Architecture Board save sends, dropping edges and path refs for deleted nodes. */
 export function graphUpdate(board: EddBoard, nodeEdits: EddEdits, edgeEdits: EddEdits): EddBoardUpdateInput {
   const graph = asRecord(board.graph);
-  const deletedNodes = new Set(
-    Object.entries(nodeEdits).filter(([, value]) => value === null).map(([id]) => id),
-  );
-  const nextEdges = applyEdits(graph?.edges, edgeEdits).filter((entry) => {
-    const edge = asRecord(entry);
-    if (!edge) return false;
-    return !deletedNodes.has(String(edge.source ?? "")) && !deletedNodes.has(String(edge.target ?? ""));
-  });
-  return { graph: { ...graph, nodes: applyEdits(graph?.nodes, nodeEdits), edges: nextEdges } };
+  const deleted = deletedNodeIds(nodeEdits);
+  const nextEdges = pruneEdgesForDeletedNodes(applyEdgeEdits(graph?.edges, edgeEdits), deleted);
+  const prunedPaths = prunePathsForDeletedNodes(board.paths, deleted);
+  const nextGraph = { ...graph, nodes: applyEdits(graph?.nodes, nodeEdits), edges: nextEdges };
+  return prunedPaths ? { graph: nextGraph, paths: prunedPaths } : { graph: nextGraph };
 }
 
 /** Unsaved work and save status for each board, outliving the view that edits it. */
 export function useEddDrafts() {
   const [drafts, setDrafts] = useState<Record<string, EddDraft>>({});
+  const locksRef = useRef<Record<string, Partial<Record<EddPart, number>>>>({});
 
   /** Change one board's draft from its latest value. */
   function change(boardId: string, next: (draft: EddDraft) => Partial<EddDraft>) {
@@ -107,15 +203,30 @@ export function useEddDrafts() {
 
     /** Merge *patch* into one record's edit, or mark the record deleted with `null`. */
     edit(boardId: string, part: "nodes" | "edges" | "paths", id: string, patch: Record<string, unknown> | null) {
-      change(boardId, (draft) => ({
-        [part]: { ...draft[part], [id]: patch && { ...draft[part][id], ...patch, user_edited: true } },
-        status: {
-          ...draft.status,
-          ...(part === "paths" ? { paths: {} } : {}),
-          ...(part === "nodes" ? { nodes: {}, board: {} } : {}),
-          ...(part === "edges" ? { board: {} } : {}),
-        },
-      }));
+      change(boardId, (draft) => {
+        const next: Partial<EddDraft> = {
+          [part]: { ...draft[part], [id]: patch && { ...draft[part][id], ...patch, user_edited: true } },
+          status: {
+            ...draft.status,
+            ...(part === "paths" ? { paths: {} } : {}),
+            ...(part === "nodes" ? { nodes: {}, board: {} } : {}),
+            ...(part === "edges" ? { board: {} } : {}),
+          },
+        };
+        if (part === "nodes" && patch === null) {
+          const nextEdges: EddEdits = {};
+          let edgesChanged = false;
+          for (const [edgeId, edgeEdit] of Object.entries(draft.edges)) {
+            if (edgeEdit && (edgeEdit.source === id || edgeEdit.target === id)) {
+              edgesChanged = true;
+              continue;
+            }
+            nextEdges[edgeId] = edgeEdit;
+          }
+          if (edgesChanged) next.edges = nextEdges;
+        }
+        return next;
+      });
     },
 
     /** Change fields of the Log Iteration form. */
@@ -138,40 +249,81 @@ export function useEddDrafts() {
 
     /** Forget a deleted board's draft. */
     forget(boardId: string) {
+      delete locksRef.current[boardId];
       setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([id]) => id !== boardId)));
     },
 
     /** Run one part's save: success clears that part alone, a refusal keeps its edits. */
-    async save(boardId: string, part: EddPart, send: () => Promise<unknown>, refusal: string) {
-      change(boardId, (draft) => ({
-        status: {
-          ...draft.status,
-          [part]: { busy: true },
-          ...(part === "board" ? { nodes: { busy: true } } : {}),
-        },
-      }));
+    async save(
+      boardId: string,
+      part: EddPart,
+      send: () => Promise<unknown>,
+      refusal: string,
+      options: { locksPaths?: boolean; locksGraph?: boolean } = {},
+    ) {
+      const locked = lockedParts(part, options);
+      const boardLocks = (locksRef.current[boardId] ??= {});
+      for (const lockedPart of locked) boardLocks[lockedPart] = (boardLocks[lockedPart] ?? 0) + 1;
+      change(boardId, (draft) => {
+        const status = { ...draft.status };
+        for (const lockedPart of locked) status[lockedPart] = { busy: true };
+        return { status };
+      });
+      const releaseLocks = (): Partial<Record<EddPart, number>> => {
+        const counts = locksRef.current[boardId] ?? {};
+        for (const lockedPart of locked) {
+          const nextCount = Math.max(0, (counts[lockedPart] ?? 1) - 1);
+          if (nextCount > 0) counts[lockedPart] = nextCount;
+          else delete counts[lockedPart];
+        }
+        if (Object.keys(counts).length === 0) delete locksRef.current[boardId];
+        return { ...counts };
+      };
+      const finishStatus = (
+        current: Record<EddPart, EddSaveStatus>,
+        outcome: EddSaveStatus,
+        remaining: Partial<Record<EddPart, number>>,
+      ): Record<EddPart, EddSaveStatus> => {
+        const next = { ...current };
+        for (const lockedPart of locked) {
+          const stillBusy = (remaining[lockedPart] ?? 0) > 0;
+          if (lockedPart === part) {
+            next[lockedPart] = stillBusy ? { ...outcome, busy: true } : outcome;
+          } else if (stillBusy) {
+            next[lockedPart] = { ...current[lockedPart], busy: true };
+          } else {
+            const prev = current[lockedPart];
+            next[lockedPart] = {
+              ...(prev.error !== undefined ? { error: prev.error } : {}),
+              ...(prev.saved !== undefined ? { saved: prev.saved } : {}),
+            };
+          }
+        }
+        return next;
+      };
       try {
         await send();
+        const remaining = releaseLocks();
         // Clearing the whole part drops nothing newer: every control that edits it is disabled while it is busy.
         change(boardId, (draft) => {
-          const status = {
-            ...draft.status,
-            [part]: { saved: true },
-            ...(part === "board" ? { nodes: {} } : {}),
-          };
-          if (part === "board") return { nodes: {}, edges: {}, status };
+          const status = finishStatus(draft.status, { saved: true }, remaining);
+          if (part === "board") {
+            const paths = prunePathDraftsForDeletedNodes(draft.paths, deletedNodeIds(draft.nodes));
+            return { nodes: {}, edges: {}, paths, status };
+          }
+          if (part === "nodes") {
+            const paths = prunePathDraftsForDeletedNodes(draft.paths, deletedNodeIds(draft.nodes));
+            return { nodes: {}, paths, status };
+          }
           if (part !== "log") return { [part]: {}, status };
           const log = { ...draft.log, summary: "", what_broke: "", fix_plan: "", path_results: {} };
           return { log, savedLog: log, status };
         });
       } catch (error) {
+        const remaining = releaseLocks();
         const err = eddErrorMessage(error, refusal);
         change(boardId, (draft) => ({
-          status: {
-            ...draft.status,
-            [part]: { error: err },
-            ...(part === "board" ? { nodes: {} } : {}),
-          },
+          status: finishStatus(draft.status, { error: err }, remaining),
         }));
       }
     },

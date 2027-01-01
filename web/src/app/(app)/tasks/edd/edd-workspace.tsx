@@ -3,7 +3,7 @@
 import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Plus, Trash2, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
 import { Failure } from "@/components/workflow-refinement";
@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 
 import { EddAgentLoopView } from "./edd-agent-loop-view";
 import { EddBoardView } from "./edd-board-view";
-import { graphUpdate, logDraftIsDirty, nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
+import { graphUpdate, hasDeletedNodes, logDraftIsDirty, nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
 import { EddCreatePlanModal } from "./edd-handoff-modal";
 import { EddSavedLink, EddSaveModal, useEddLibrary } from "./edd-library";
 import { EddPaperMarkdown } from "./edd-paper-markdown";
@@ -59,6 +59,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const [saveOpen, setSaveOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [briefStage, setBriefStage] = useState<EddBriefStage | null>(null);
+  const pendingCreatePlans = useRef(new Map<string, string>());
 
   const boardsQuery = useQuery({ queryKey: eddKeys.boards(userId), queryFn: ({ signal }) => fetchEddBoards(signal), retry: false });
   // Live updates invalidate only stored board queries, never preview queries.
@@ -93,7 +94,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   /** Save one part's edits over the board as the service holds it now. */
   function saveEdits(boardId: string, part: "nodes" | "board" | "paths") {
     const currentDraft = drafts.draftOf(boardId);
+    if (currentDraft.status[part].busy) return;
     const refusal = part === "paths" ? "Could not save paths." : part === "board" ? "Could not save board." : "Could not save seeding settings.";
+    const deletesNodes = hasDeletedNodes(currentDraft.nodes);
     void drafts.save(
       boardId, part,
       async () => {
@@ -106,6 +109,10 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
         storeBoard(await updateEddBoard(boardId, body));
       },
       refusal,
+      {
+        locksPaths: (part === "board" || part === "nodes") && deletesNodes,
+        locksGraph: part === "paths",
+      },
     );
   }
 
@@ -301,6 +308,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
       {handoffOpen && board ? (
         <EddCreatePlanModal
           userId={userId} board={board} hasUnsavedEdits={hasUnsavedEdits}
+          pendingCreateIds={pendingCreatePlans}
           onClose={() => setHandoffOpen(false)}
         />
       ) : null}

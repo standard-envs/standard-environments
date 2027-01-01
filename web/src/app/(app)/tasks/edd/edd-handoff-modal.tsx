@@ -3,8 +3,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 
+import { useRepoSources } from "@/components/repo-imports";
 import { Failure } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import type { EddBoard } from "@/data/edd-client";
@@ -13,22 +14,43 @@ import {
   type CreateEvalPlanInput,
   type EvalPlanSourceInput,
 } from "@/data/eval-planner-client";
+import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 
 import { attachedRepos } from "./edd-repos-panel";
 import { EDD_DIALOG, EDD_LABEL, eddErrorMessage, evalPlannerUrl } from "./edd-types";
 
-/** Deduplicate connected GitHub repository selections from an EDD board for Eval Planner scans. */
-function plannerSourcesFromBoard(board: EddBoard): { label: string; source: EvalPlanSourceInput }[] {
+/** Split board repo attachments into connected scan sources, disconnected labels, and unusable entries. */
+function plannerSourcesFromBoard(
+  board: EddBoard,
+  connectedIds: ReadonlySet<string> | null,
+): {
+  connected: { label: string; source: EvalPlanSourceInput }[];
+  disconnected: string[];
+  unusable: string[];
+} {
   const seen = new Set<string>();
-  const result: { label: string; source: EvalPlanSourceInput }[] = [];
+  const seenUnusable = new Set<string>();
+  const connected: { label: string; source: EvalPlanSourceInput }[] = [];
+  const disconnected: string[] = [];
+  const unusable: string[] = [];
   for (const repo of attachedRepos(board)) {
     const selection = repo.selection;
-    if (!selection) continue;
+    if (!selection) {
+      if (!seenUnusable.has(repo.id)) {
+        seenUnusable.add(repo.id);
+        unusable.push(repo.label);
+      }
+      continue;
+    }
     const folder = selection.folder?.trim() || "";
-    const pairKey = `${selection.repo_source_id}:${folder}`;
-    if (seen.has(pairKey)) continue;
-    seen.add(pairKey);
-    result.push({
+    const selectionKey = `${selection.repo_source_id}:${folder}`;
+    if (seen.has(selectionKey)) continue;
+    seen.add(selectionKey);
+    if (connectedIds && !connectedIds.has(selection.repo_source_id)) {
+      disconnected.push(repo.label);
+      continue;
+    }
+    connected.push({
       label: repo.label,
       source: {
         repo_source_id: selection.repo_source_id,
@@ -37,49 +59,82 @@ function plannerSourcesFromBoard(board: EddBoard): { label: string; source: Eval
       },
     });
   }
-  return result;
+  return { connected, disconnected, unusable };
 }
 
 /** Whether a failed create response may still have committed on the service. */
 function retryableCreateError(error: unknown): boolean {
-  return !(error instanceof DatasetRequestError) || error.status >= 500 || error.status === 429;
+  return !(error instanceof DatasetRequestError) || error.status >= 500 || error.status === 429 || error.status === 408;
 }
 
 /** Modal creating a new Eval Planner draft seeded from the current EDD board. */
 export function EddCreatePlanModal({
-  userId, board, hasUnsavedEdits, onClose,
+  userId, board, hasUnsavedEdits, pendingCreateIds, onClose,
 }: {
-  userId: string; board: EddBoard; hasUnsavedEdits: boolean; onClose: () => void;
+  userId: string;
+  board: EddBoard;
+  hasUnsavedEdits: boolean;
+  pendingCreateIds: RefObject<Map<string, string>>;
+  onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const router = useRouter();
+  const sources = useRepoSources(true);
   const mountedRef = useRef(true);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
-  const repoSources = plannerSourcesFromBoard(board);
+  const connectedIds = sources.lookupState === "ready"
+    ? new Set(sources.data?.map((source) => source.source_id) ?? [])
+    : null;
+  const {
+    connected: repoSources,
+    disconnected: disconnectedRepos,
+    unusable: unusableRepos,
+  } = plannerSourcesFromBoard(board, connectedIds);
   const [name, setName] = useState(board.name || board.id);
   const [description, setDescription] = useState(typeof board.goal === "string" ? board.goal : "");
-  const [scanRepos, setScanRepos] = useState(repoSources.length > 0);
+  const [scanRepos, setScanRepos] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const pendingRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
+  const hasSelectableAttachments = repoSources.length > 0 || disconnectedRepos.length > 0;
+  const waitingForConnections = hasSelectableAttachments && sources.lookupState === "waiting";
+  const connectionsFailed = hasSelectableAttachments && sources.lookupState === "failed";
+  const canScanConnected = sources.lookupState === "ready" && repoSources.length > 0;
+  const noUsableAttachments =
+    !waitingForConnections && !connectionsFailed && !canScanConnected && (disconnectedRepos.length > 0 || unusableRepos.length > 0);
+  const effectiveScan = scanRepos && canScanConnected;
+  const blockedByConnections = scanRepos && (waitingForConnections || connectionsFailed || noUsableAttachments);
+
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    nameInputRef.current?.focus();
+    return () => restoreVisibleFocus(opener, ["[data-edd-board-picker]"]);
+  }, []);
+
+  useEffect(/** Keep focus inside the dialog if a control disables while focused. */ () => {
+    const focused = document.activeElement;
+    if (focused === document.body || focused?.matches(":disabled")) {
+      (busy ? dialogRef.current : nameInputRef.current)?.focus();
+    }
+  }, [busy, blockedByConnections, sources.lookupState]);
 
   /** Create the Eval Planner draft and open it in `/tasks?section=eval-planner`. */
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmedName = name.trim();
-    if (busy || !trimmedName) return;
+    if (busy || !trimmedName || blockedByConnections) return;
     const trimmedDesc = description.trim();
-    const useSources = scanRepos && repoSources.length > 0;
-    const fingerprint = JSON.stringify([trimmedName, trimmedDesc, useSources, repoSources.map((r) => r.source)]);
-    const requestId = pendingRef.current?.fingerprint === fingerprint
-      ? pendingRef.current.requestId
-      : crypto.randomUUID();
-    pendingRef.current = { fingerprint, requestId };
+    const useSources = effectiveScan;
+    const fingerprint = JSON.stringify([board.id, trimmedName, trimmedDesc, useSources, repoSources.map((r) => r.source)]);
+    const pending = pendingCreateIds.current;
+    const requestId = pending.get(fingerprint) ?? crypto.randomUUID();
+    pending.set(fingerprint, requestId);
     const body: CreateEvalPlanInput = useSources
       ? {
           request_id: requestId,
@@ -97,7 +152,7 @@ export function EddCreatePlanModal({
     setError(undefined);
     try {
       const created = await createEvalPlan(body);
-      pendingRef.current = null;
+      pending.delete(fingerprint);
       queryClient.setQueryData(["eval-planner", userId, "draft", created.plan.id], created);
       void queryClient.invalidateQueries({ queryKey: ["eval-planner", userId, "list"] });
       if (mountedRef.current) {
@@ -107,7 +162,7 @@ export function EddCreatePlanModal({
         }
       }
     } catch (err) {
-      if (!retryableCreateError(err)) pendingRef.current = null;
+      if (!retryableCreateError(err)) pending.delete(fingerprint);
       if (mountedRef.current) setError(eddErrorMessage(err, "Could not create Eval Plan."));
     } finally {
       if (mountedRef.current) setBusy(false);
@@ -115,7 +170,23 @@ export function EddCreatePlanModal({
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Create Eval Plan" className={EDD_DIALOG}>
+    <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Create Eval Plan"
+      tabIndex={-1}
+      className={EDD_DIALOG}
+      onKeyDown={(event) => {
+        if (event.key === "Tab" && busy) {
+          event.preventDefault();
+          dialogRef.current?.focus();
+          return;
+        }
+        trapTab(event, dialogRef.current);
+        if (event.key === "Escape" && !busy) onClose();
+      }}
+    >
       <div className="surface-card grid max-h-[90vh] w-full max-w-lg min-w-0 gap-3 overflow-y-auto rounded-2xl p-5">
         <div className="flex items-start justify-between gap-2">
           <div className="grid min-w-0 gap-0.5">
@@ -135,6 +206,7 @@ export function EddCreatePlanModal({
           <label className="grid min-w-0 gap-1">
             <span className={EDD_LABEL}>Plan name</span>
             <input
+              ref={nameInputRef}
               className="input w-full min-w-0 text-[13px]"
               value={name}
               disabled={busy}
@@ -153,7 +225,25 @@ export function EddCreatePlanModal({
               onChange={(e) => setDescription(e.target.value)}
             />
           </label>
-          {repoSources.length > 0 ? (
+          {waitingForConnections ? (
+            <p role="status" className="text-[12px] text-muted">Checking connected GitHub repositories…</p>
+          ) : connectionsFailed ? (
+            <div className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
+              <Failure
+                text={eddErrorMessage(sources.error, "Could not verify connected GitHub repositories.")}
+                onRetry={() => void sources.refetch()}
+              />
+              <label className="flex items-center gap-2 text-[12px] text-muted">
+                <input
+                  type="checkbox"
+                  checked={scanRepos}
+                  disabled={busy}
+                  onChange={(e) => setScanRepos(e.target.checked)}
+                />
+                Scan attached GitHub repositories (uncheck to create a blank draft now)
+              </label>
+            </div>
+          ) : canScanConnected ? (
             <div className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
               <label className="flex items-center gap-2 text-[12.5px] font-medium text-text">
                 <input
@@ -166,21 +256,46 @@ export function EddCreatePlanModal({
               </label>
               <ul className="grid gap-1 text-[11.5px] text-muted">
                 {repoSources.map((item) => (
-                  <li key={`${item.source.repo_source_id}:${item.source.folder ?? ""}`} className="break-all font-mono">
+                  <li key={`${item.source.repo_source_id}:${item.source.ref ?? ""}:${item.source.folder ?? ""}`} className="break-all font-mono">
                     {item.label}
                   </li>
                 ))}
               </ul>
+            </div>
+          ) : noUsableAttachments ? (
+            <div className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
+              <p className="text-[12px] text-muted">
+                None of this board’s attached repositories have a usable connected GitHub selection. Remove or rescan them on the board, or uncheck scanning to create a blank Eval Plan draft.
+              </p>
+              <label className="flex items-center gap-2 text-[12px] text-muted">
+                <input
+                  type="checkbox"
+                  checked={scanRepos}
+                  disabled={busy}
+                  onChange={(e) => setScanRepos(e.target.checked)}
+                />
+                Scan attached GitHub repositories (uncheck to create a blank draft now)
+              </label>
             </div>
           ) : (
             <p className="text-[12px] text-muted">
               No connected GitHub repositories are attached to this board. This will create a blank Eval Plan draft you can configure in Eval Planner.
             </p>
           )}
+          {disconnectedRepos.length > 0 ? (
+            <p role="alert" className="text-[12px] text-warn">
+              Excluded disconnected {disconnectedRepos.length === 1 ? "repository" : "repositories"}: {disconnectedRepos.join(", ")}.
+            </p>
+          ) : null}
+          {unusableRepos.length > 0 ? (
+            <p role="alert" className="text-[12px] text-warn">
+              Excluded {unusableRepos.length === 1 ? "attachment" : "attachments"} without a saved GitHub selection: {unusableRepos.join(", ")}.
+            </p>
+          ) : null}
           {error ? <Failure text={error} /> : null}
           <div className="flex justify-end gap-2">
             <button type="button" className="button-secondary" disabled={busy} onClick={onClose}>Cancel</button>
-            <button type="submit" className="button-primary" disabled={busy || !name.trim()}>
+            <button type="submit" className="button-primary" disabled={busy || !name.trim() || blockedByConnections}>
               {busy ? "Creating…" : "Create & open plan"}
             </button>
           </div>
