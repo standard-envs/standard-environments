@@ -124,3 +124,8 @@ it("marks every white paper and docs surface as a light theme, so HeroUI recompu
   expect(surfaces.length).toBeGreaterThanOrEqual(9);
   expect(surfaces.filter((tag) => !tag.includes('data-theme="light"'))).toEqual([]);
 });
+
+it("turns the docs page white whichever stylesheet loads first", () => {
+  const module = readFileSync("src/components/docs/docs-surface.module.css", "utf8");
+  expect(module).toMatch(/\.docsSurface\[data-theme\] \{[^}]*--bg: var\(--white\)/);
+});

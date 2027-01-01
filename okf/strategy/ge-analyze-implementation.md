@@ -559,7 +559,7 @@ is given (the old 50 default and 200 ceiling are gone). Deleting from the list a
 clears the pick and any comparison the delete removed, and a failed relaunch keeps the
 pick. The report itself opens with a sticky header naming its date, plugin version and
 model, and "Viewing analysis N of M" when the run has several; the matching row in the
-list is marked Viewing. The report renders as one white sheet (`.paper.paper-report` in
+list is marked Viewing. The report renders as one white sheet (`.paper` and `.report` in
 `globals.css`): a lead sentence with the pass count and most common error cause, a
 key-figures band, then Patterns, Task analyses (one row per analysis page, grouping `results.csv`
 rows by `analysis_path`, and by `task_id` (or `task_name` in older reports) and configuration

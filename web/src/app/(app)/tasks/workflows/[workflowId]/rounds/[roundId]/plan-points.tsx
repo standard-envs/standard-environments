@@ -67,7 +67,7 @@ export function PlanPoints({
       {comparison && comparison.changes.size === 0 && comparison.removed.length === 0 ? (
         <p className="text-[11.5px] text-muted">No text changes since version {older?.version}.</p>
       ) : null}
-      <article aria-label="Plan" data-theme="light" className="paper paper-report report rounded-xl border px-4 py-3 sm:px-6">
+      <article aria-label="Plan" data-theme="light" className="paper report rounded-xl border px-4 py-3 sm:px-6">
         {blocks.map((block) => {
           const change = comparison?.changes.get(block.key);
           // Two points of one name share their comments; the first one carries them.

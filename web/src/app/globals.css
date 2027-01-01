@@ -32,20 +32,16 @@
 /* ─────────────────────────────────────────────────────────────────────────
    Theme variant
 
-   Dark is the default (dark-first, per SPEC §6.4): the root layout sets
-   `data-theme="dark"`, and HeroUI's bare `:root` is light. The `dark:` variant is wired to the same attribute so component
-   code can use it when a token pair is not worth minting.
+   Dark is the default (SPEC §6.4). The root layout sets `data-theme="dark"`, because HeroUI's bare `:root` is light;
+   `dark:` reads the same attribute, for when a token pair is not worth minting.
    ───────────────────────────────────────────────────────────────────────── */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* ─────────────────────────────────────────────────────────────────────────
-   Design tokens — the ONLY place a color literal may appear.
+   Design tokens — the ONLY place a color literal may appear, so a palette change is one edit here.
 
-   HeroUI's default theme supplies the neutrals (ADR-0131); what is set here
-   is our names for them and the colors we change. Every component references these through Tailwind utilities (`bg-panel`,
-   `text-muted`, `border-border`…). Hardcoding a hex, rgb, or oklch value
-   anywhere else is a lint-worthy bug — the whole point of a token layer is
-   that a palette change is one edit in one file.
+   HeroUI's default theme supplies the neutrals (ADR-0131); here are our names for them and the colors we change.
+   Components use the Tailwind utilities (`bg-panel`, `text-muted`, `border-border`…).
    ───────────────────────────────────────────────────────────────────────── */
 /* On every theme element, not only the root, so a nested `data-theme="light"` recomputes them. */
 :root,

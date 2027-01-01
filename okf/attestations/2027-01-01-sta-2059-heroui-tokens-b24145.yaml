@@ -138,3 +138,10 @@
   status: unknown
   method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
   details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:48:12.896550Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentence naming the report sheet's classes against globals.css and the report elements in analysis-report.tsx, analysis-task-report.tsx, ge-analysis-results.tsx and plan-points.tsx. The rest of the note was not reread."
+  details: "The paper-report class is gone; report sheets use .paper and .report."

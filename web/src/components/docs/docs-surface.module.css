@@ -1,6 +1,6 @@
 /* The reader is white paper: both users set `data-theme="light"`, and here the page itself turns white
    with gray insets, where the app's light page is gray with white cards. */
-.docsSurface {
+.docsSurface[data-theme] {
   --bg: var(--white);
   --background: var(--white);
   --panel: var(--surface-secondary);
