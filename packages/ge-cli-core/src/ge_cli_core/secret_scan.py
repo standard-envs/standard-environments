@@ -263,15 +263,21 @@ def _shape_in(text: str, searchers: Sequence[_Searcher], begin: int = 0) -> bool
     return any(searcher.found(text, begin) for searcher in searchers)
 
 
-def _leaks(name: str, data: bytes, platform: re.Pattern[str], begin: int = 0) -> bool:
-    """Whether *data*, read from a file called *name*, holds a credential; a shape match
-    must start at or after *begin*."""
+def _leaks(
+    name: str,
+    data: bytes,
+    platform: re.Pattern[str],
+    begin: int = 0,
+    *,
+    bindings: slice = slice(None),
+) -> bool:
+    """Check shapes from *begin* in the raw window and dotenv values in *bindings*."""
     text = data.decode("latin-1")
     return bool(
         _shape_in(text, (*_UPLOAD_SEARCHERS, _searcher(platform)), begin)
         or _has_jwt(text, begin)
         or (_CONFIG_NAMES.search(name) and _config_auth(name, data))
-        or (_template_name(name) and _template_secret(data))
+        or (_template_name(name) and _template_secret(data[bindings]))
     )
 
 
@@ -422,8 +428,7 @@ _OVERLAP = 64 * 1024
 
 
 class LeakScan:
-    """One file's bytes checked as they pass, in any chunk sizes; `found` is the
-    answer once the last chunk is fed."""
+    """Check one file in chunks of any size. Call close to judge the last binding."""
 
     def __init__(self, name: str, platform: re.Pattern[str]) -> None:
         """Check the file called *name* against the shapes and *platform*'s keys."""
@@ -432,6 +437,7 @@ class LeakScan:
         self._tail = b""
         self._pending: list[bytes] = []
         self._pending_bytes = 0
+        self._unfinished = 0
         self.found = False
 
     def feed(self, chunk: bytes) -> None:
@@ -446,14 +452,34 @@ class LeakScan:
     def close(self) -> bool:
         """Check whatever is still gathered; returns `found`."""
         if self._pending and not self.found:
-            self._check()
+            self._check(final=True)
+        elif self._unfinished and not self.found:
+            self.found = _template_secret(self._tail[-self._unfinished :])
+            self._unfinished = 0
         return self.found
 
-    def _check(self) -> None:
+    def _check(self, *, final: bool = False) -> None:
         """Scan the overlap plus the gathered bytes, then keep the new overlap and the
         byte before it, already judged, so the overlap's first run has its neighbour."""
         window = self._tail + b"".join(self._pending)
-        self.found = _leaks(self._name, window, self._platform, 1 if self._tail else 0)
+        start = len(self._tail) - self._unfinished
+        self._unfinished = 0
+        end = len(window)
+        if not final and _template_name(self._name):
+            boundary = max(window.rfind(b"\n", start), window.rfind(b"\r", start)) + 1
+            unfinished = end - max(start, boundary)
+            # A partial placeholder can look like a literal. Defer it while it
+            # fits in the overlap. Longer lines still get the partial-value check.
+            self._unfinished = min(unfinished, _OVERLAP)
+            if unfinished <= _OVERLAP:
+                end -= unfinished
+        self.found = _leaks(
+            self._name,
+            window,
+            self._platform,
+            1 if self._tail else 0,
+            bindings=slice(start, end),
+        )
         self._tail = window[-(_OVERLAP + 1) :]
         self._pending, self._pending_bytes = [], 0
 

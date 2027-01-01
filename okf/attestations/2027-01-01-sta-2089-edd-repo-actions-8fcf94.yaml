@@ -94,3 +94,15 @@
   kind: reread
   status: pass
   method: "Reread ADR-0133 after the library save changes. Checked the EDD routes, note and file allowances, claim signing and notices. Compared edd-library retries with save_edd_copy at 09b4fd08 and tree and note validators on the companion STA-2082 branch at 55bf7e4b."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:46:27.362208Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked branch grouping and request order in refinement_edd, per-folder filtering, shared budgets and cleanup in repo_tree_scan, and the credential scanner handling of partial dotenv lines. Compared tree fields with the companion validators at 57fb632e."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:46:27.362208Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked branch grouping and request order in refinement_edd, per-folder filtering, shared budgets and cleanup in repo_tree_scan, and the credential scanner handling of partial dotenv lines. Compared tree fields with the companion validators at 57fb632e."

@@ -861,13 +861,74 @@ async def test_generation_rejects_duplicate_selection_before_scanning(
     assert boards.store.log == []
 
 
+async def test_generation_pins_interleaved_folders_once(
+    boards: Boards, connected: _GitHub
+) -> None:
+    """Read one branch tip for sibling folders and preserve the caller's order."""
+    connected.routes[_ARCHIVE] = (
+        200,
+        _archive({"app/main.py": b"pass", "cli/run.py": b"run()"}),
+    )
+    sent = {
+        "repos": [
+            SELECTOR,
+            {"repo_source_id": SECOND},
+            {**SELECTOR, "folder": "cli", "role": "template", "notes": "tools"},
+            {**SELECTOR, "folder": "absent"},
+        ]
+    }
+    answer = await boards.ask("POST", GENERATE, sent)
+    assert (answer.status_code, connected.archives, connected.revoked) == (200, 1, 2)
+    (call,) = boards.calls
+    repos = json.loads(call.content)["repos"]
+    assert [repo["files"] for repo in repos] == [
+        {"main.py": "pass"},
+        {"tool.py": "pass"},
+        {"run.py": "run()"},
+        {},
+    ]
+    assert [repo["commit_sha"] for repo in repos] == [_SHA, "b" * 40, _SHA, _SHA]
+    assert (repos[2]["role"], repos[2]["notes"]) == ("template", "tools")
+
+
+@pytest.mark.parametrize(
+    ("files", "chars", "status"), [(2, 14, 200), (1, 14, 422), (2, 13, 422)]
+)
+async def test_overlapping_folders_charge_each_copy(
+    boards: Boards,
+    connected: _GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    files: int,
+    chars: int,
+    status: int,
+) -> None:
+    """Count app/x.py and x.py separately even though the archive stores one file."""
+    monkeypatch.setattr(refinement_edd, "_MAX_FILES", files)
+    monkeypatch.setattr(refinement_edd, "_MAX_CHARS", chars)
+    connected.routes[_ARCHIVE] = (200, _archive({"app/x.py": "é".encode()}))
+    sent = {"repos": [SELECTOR, {**SELECTOR, "folder": ""}]}
+    answer = await boards.ask("POST", GENERATE, sent)
+    assert (answer.status_code, connected.archives, connected.revoked) == (status, 1, 1)
+    if status == 200:
+        (call,) = boards.calls
+        assert [repo["files"] for repo in json.loads(call.content)["repos"]] == [
+            {"x.py": "é"},
+            {"app/x.py": "é"},
+        ]
+    else:
+        assert not boards.calls
+
+
 @pytest.mark.parametrize(("extra", "status"), [(0, 200), (-1, 422)])
+@pytest.mark.parametrize(("ref", "archives"), [("topic/ui", 1), ("main", 2)])
 async def test_generation_shares_expansion_across_folders(
     boards: Boards,
     connected: _GitHub,
     monkeypatch: pytest.MonkeyPatch,
     extra: int,
     status: int,
+    ref: str,
+    archives: int,
 ) -> None:
     """Count the full archives, including skipped paths, through the exact boundary."""
     data = _archive(
@@ -875,12 +936,12 @@ async def test_generation_shares_expansion_across_folders(
     )
     connected.routes[_ARCHIVE] = (200, data)
     monkeypatch.setattr(
-        harness_package, "MAX_UNPACKED", 2 * len(gzip.decompress(data)) + extra
+        harness_package, "MAX_UNPACKED", archives * len(gzip.decompress(data)) + extra
     )
     monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 0)
-    sent = {"repos": [SELECTOR, {**SELECTOR, "folder": "cli"}]}
+    sent = {"repos": [SELECTOR, {**SELECTOR, "ref": ref, "folder": "cli"}]}
     answer = await boards.ask("POST", GENERATE, sent)
-    assert (answer.status_code, connected.revoked) == (status, 2)
+    assert (answer.status_code, connected.revoked) == (status, archives)
     if status == 200:
         (call,) = boards.calls
         assert [repo["files"] for repo in json.loads(call.content)["repos"]] == [
@@ -891,6 +952,7 @@ async def test_generation_shares_expansion_across_folders(
         assert not boards.calls
         assert not any(entry.startswith("notify") for entry in boards.store.log)
 
+    monkeypatch.setattr(harness_package, "MAX_UNPACKED", len(gzip.decompress(data)))
     assert (await boards.ask("POST", SCAN, SELECTOR)).status_code == 200
 
 

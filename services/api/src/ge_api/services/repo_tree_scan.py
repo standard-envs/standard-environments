@@ -270,6 +270,29 @@ def _read_text(
     return "".join(pieces)
 
 
+@dataclass(slots=True)
+class _Folder:
+    """Accumulate detector inputs and omissions for one selected folder."""
+
+    start: int
+    files: dict[str, str] = field(default_factory=dict, repr=False)
+    omitted: Counter[str] = field(default_factory=Counter)
+
+    def result(self) -> ExtractedRepoTree:
+        """Report omissions without naming files or exposing their contents."""
+        descriptions = {
+            "nonregular": "non-regular archive entries",
+            "encoding": "matching files that are not UTF-8 text",
+            "credentials": "matching files with detected credentials",
+        }
+        warnings = tuple(
+            f"Skipped {description} ({self.omitted[kind]})."
+            for kind, description in descriptions.items()
+            if self.omitted[kind]
+        )
+        return ExtractedRepoTree(self.files, warnings, False)
+
+
 def extract_repo_tree(
     data: bytes | IO[bytes],
     *,
@@ -279,12 +302,25 @@ def extract_repo_tree(
     max_chars: int | None = None,
 ) -> ExtractedRepoTree:
     """Validate a GitHub tarball and keep eligible text below the optional folder."""
-    scope = _path_parts(folder) if folder else []
-    start = _detector_root(scope)
+    return _extract_repo_trees(
+        data, folders=[folder], budget=budget, max_files=max_files, max_chars=max_chars
+    )[0]
+
+
+def _extract_repo_trees(
+    data: bytes | IO[bytes],
+    *,
+    folders: list[str | None],
+    budget: SourceArchiveBudget | None,
+    max_files: int | None,
+    max_chars: int | None,
+) -> list[ExtractedRepoTree]:
+    """Read each member once and charge every selected copy of its path and text."""
+    scopes = [_path_parts(folder) if folder else [] for folder in folders]
+    selected = {tuple(scope): _Folder(_detector_root(scope)) for scope in scopes}
+    depths = {len(scope) for scope in scopes}
     root: str | None = None
     paths: dict[str, _ArchivePath] = {}
-    files: dict[str, str] = {}
-    omitted: Counter[str] = Counter()
     with source_archive(data, budget=budget) as tar:
         for member in tar:
             prefix, *parts = _path_parts(member.name)
@@ -296,41 +332,45 @@ def extract_repo_tree(
             _record_path(paths, member.name, member.isdir())
             if member.size < 0:
                 raise ValueError("Repository archive has a negative member size")
-            if (
-                member.isdir()
-                or parts[: len(scope)] != scope
-                or len(parts) <= len(scope)
-            ):
+            if member.isdir():
                 continue
-            path = PurePosixPath(*parts[start:])
-            if _excluded(parts) or not _detector_input(path):
+            matches: list[tuple[_Folder, str]] = []
+            for depth in depths:
+                if depth >= len(parts):
+                    continue
+                target = selected.get(tuple(parts[:depth]))
+                if target is None:
+                    continue
+                path = PurePosixPath(*parts[target.start :])
+                if _detector_input(path):
+                    matches.append((target, path.as_posix()))
+            if not matches or _excluded(parts):
                 continue
             if member.type not in _REGULAR_TYPES:
-                omitted["nonregular"] += 1
+                for target, _ in matches:
+                    target.omitted["nonregular"] += 1
                 continue
-            key = path.as_posix()
-            remaining = None if max_chars is None else max_chars - len(key)
-            if max_files is not None and len(files) >= max_files:
+            path_chars = sum(len(key) for _, key in matches)
+            remaining = (
+                None if max_chars is None else (max_chars - path_chars) // len(matches)
+            )
+            if max_files is not None and len(matches) > max_files:
                 remaining = -1
+            omitted: Counter[str] = Counter()
             text = _read_text(tar, member, "/".join(parts), remaining, omitted)
             if text is None:
+                for target, _ in matches:
+                    target.omitted.update(omitted)
                 continue
-            files[key] = text
+            for target, key in matches:
+                target.files[key] = text
+            if max_files is not None:
+                max_files -= len(matches)
             if max_chars is not None:
-                max_chars -= len(key) + len(text)
+                max_chars -= path_chars + len(text) * len(matches)
     if root is None:
         raise ValueError("Repository archive must have one directory root")
-    descriptions = {
-        "nonregular": "non-regular archive entries",
-        "encoding": "matching files that are not UTF-8 text",
-        "credentials": "matching files with detected credentials",
-    }
-    warnings = tuple(
-        f"Skipped {description} ({omitted[kind]})."
-        for kind, description in descriptions.items()
-        if omitted[kind]
-    )
-    return ExtractedRepoTree(files, warnings, False)
+    return [target.result() for target in selected.values()]
 
 
 # STA-2089, 2027-01-01: three local scans retained trees through simulated delivery,
@@ -356,7 +396,7 @@ def repo_scans(
         _SCANNING.add(owner)
     try:
         yield partial(
-            _scan_repo_tree, session, principal, github, SourceArchiveBudget()
+            _scan_repo_trees, session, principal, github, SourceArchiveBudget()
         )
     finally:
         with _SCAN_LOCK:
@@ -364,18 +404,18 @@ def repo_scans(
 
 
 class RepoScanner(Protocol):
-    """Read a selection using the connection and owner bound by repo_scans."""
+    """Read selected folders at one branch tip for the owner bound by repo_scans."""
 
     async def __call__(
         self,
         source_id: UUID,
         *,
-        folder: str | None = None,
+        folders: list[str | None],
         ref: str | None = None,
         expected_commit: str | None = None,
         max_files: int | None = None,
         max_chars: int | None = None,
-    ) -> ScannedRepoTree:
+    ) -> list[ScannedRepoTree]:
         """Authorize the owner and scan the selected branch tip."""
         ...
 
@@ -392,27 +432,29 @@ async def scan_repo_tree(
 ) -> ScannedRepoTree:
     """Authorize the owner and scan one GitHub archive at the selected branch tip."""
     with repo_scans(session, principal, github) as scanner:
-        return await scanner(
-            source_id, folder=folder, ref=ref, expected_commit=expected_commit
+        (tree,) = await scanner(
+            source_id, folders=[folder], ref=ref, expected_commit=expected_commit
         )
+        return tree
 
 
-async def _scan_repo_tree(
+async def _scan_repo_trees(
     session: AsyncSession,
     principal: Principal,
     github: GithubApp,
     budget: SourceArchiveBudget,
     source_id: UUID,
     *,
-    folder: str | None = None,
+    folders: list[str | None],
     ref: str | None = None,
     expected_commit: str | None = None,
     max_files: int | None = None,
     max_chars: int | None = None,
-) -> ScannedRepoTree:
+) -> list[ScannedRepoTree]:
     """Resolve and read one branch tip while the caller holds a scan slot."""
-    if folder:
-        _path_parts(folder)
+    for folder in folders:
+        if folder:
+            _path_parts(folder)
     if ref is not None:
         _path_parts(ref)
     source = await load_own_repo_source(session, principal, source_id)
@@ -428,11 +470,11 @@ async def _scan_repo_tree(
             raise ValueError("GitHub returned an invalid repository branch commit")
         if expected_commit is not None and revision != expected_commit:
             raise RepoTreeCommitMismatch(f"Repository branch moved to {revision}")
-        tree = await source_stream(
+        trees = await source_stream(
             partial(
-                extract_repo_tree,
+                _extract_repo_trees,
                 budget=budget,
-                folder=folder,
+                folders=folders,
                 max_files=max_files,
                 max_chars=max_chars,
             ),
@@ -445,12 +487,15 @@ async def _scan_repo_tree(
     finally:
         with anyio.CancelScope(shield=True):
             await source_operation(app.end())
-    return ScannedRepoTree(
-        source_id,
-        repo.full_name,
-        revision,
-        folder or None,
-        tree.files,
-        tree.warnings,
-        tree.truncated,
-    )
+    return [
+        ScannedRepoTree(
+            source_id,
+            repo.full_name,
+            revision,
+            folder or None,
+            tree.files,
+            tree.warnings,
+            tree.truncated,
+        )
+        for folder, tree in zip(folders, trees, strict=True)
+    ]

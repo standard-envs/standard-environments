@@ -291,14 +291,14 @@ async def delete_board(
 
 
 async def _scan(
-    scanner: RepoScanner, sent: ScanRepoRequest, max_files: int, max_chars: int
-) -> ScannedRepoTree:
-    """Read a branch tip under the caller's GitHub access."""
+    scanner: RepoScanner, group: list[ScanRepoRequest], max_files: int, max_chars: int
+) -> list[ScannedRepoTree]:
+    """Read the selected folders at one branch tip under the caller's access."""
     try:
         return await scanner(
-            sent.repo_source_id,
-            folder=sent.folder,
-            ref=sent.ref,
+            group[0].repo_source_id,
+            folders=[selection.folder for selection in group],
+            ref=group[0].ref,
             max_files=max_files,
             max_chars=max_chars,
         )
@@ -325,6 +325,8 @@ def _tree_payload(sent: ScanRepoRequest, tree: ScannedRepoTree) -> dict[str, Any
     # Escape branch slashes so they cannot move the folder boundary.
     branch = "default" if sent.ref is None else "branch/" + quote(sent.ref, safe="")
     path = f"{tree.source_id}/{branch}"
+    # RepoTreeSpec rejects scanner warnings. The response is the saved board,
+    # whose fields a client can send back on PUT.
     return {
         "repo_name": tree.full_name,
         "files": tree.files,
@@ -340,16 +342,23 @@ async def _tree_body(
 ) -> dict[str, Any]:
     """Reserve space for notes before sharing the remaining budget across scans."""
     selections = sent.repos if isinstance(sent, GenerateBoard) else [sent]
-    repos = []
     files_left = _MAX_FILES
     chars_left = _MAX_CHARS - sum(len(selection.notes) for selection in selections)
     if chars_left < 0:
         raise HTTPException(422, "Repository notes exceed the board's text limit.")
-    for selection in selections:
-        tree = await _scan(scanner, selection, files_left, chars_left)
-        files_left -= len(tree.files)
-        chars_left -= sum(len(path) + len(text) for path, text in tree.files.items())
-        repos.append(_tree_payload(selection, tree))
+    groups: dict[tuple[UUID, str | None], list[int]] = {}
+    for index, selection in enumerate(selections):
+        groups.setdefault((selection.repo_source_id, selection.ref), []).append(index)
+    repos: list[dict[str, Any]] = [{} for _ in selections]
+    for indexes in groups.values():
+        group = [selections[index] for index in indexes]
+        trees = await _scan(scanner, group, files_left, chars_left)
+        for index, tree in zip(indexes, trees, strict=True):
+            files_left -= len(tree.files)
+            chars_left -= sum(
+                len(path) + len(text) for path, text in tree.files.items()
+            )
+            repos[index] = _tree_payload(selections[index], tree)
     if isinstance(sent, GenerateBoard):
         return {
             "repos": repos,

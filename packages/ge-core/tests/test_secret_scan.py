@@ -227,6 +227,28 @@ def test_a_dotenv_template_ships_only_placeholders(line: bytes, found: bool) -> 
 
 
 @pytest.mark.parametrize(
+    ("first", "last", "expected"),
+    [
+        (b"API_KEY=${AP", b"I_KEY}\n", False),
+        (b'API_KEY="chang', b'eme"\r\n', False),
+        (b"API_KEY=${AP", b"I_KEY}", False),
+        (b"API_KEY=fixture", b"", True),
+        (b"API_KEY=", b"fixture\n", True),
+        (b"API_KEY=fixture\n# ", b"comment", True),
+    ],
+)
+def test_dotenv_binding_across_scan_windows(
+    monkeypatch: pytest.MonkeyPatch, first: bytes, last: bytes, expected: bool
+) -> None:
+    """Judge the complete binding even when a scan window ends inside its value."""
+    monkeypatch.setattr(secret_scan, "_SCAN_BYTES", len(first))
+    scan = LeakScan("app/.env.example", PLATFORM)
+    scan.feed(first)
+    scan.feed(last)
+    assert scan.close() is expected
+
+
+@pytest.mark.parametrize(
     ("text", "found"),
     [
         (b"[pypi]\nusername = __token__\npassword =\n    opaque-value\n", True),

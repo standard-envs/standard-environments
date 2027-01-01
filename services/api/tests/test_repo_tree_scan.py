@@ -19,6 +19,7 @@ from sqlalchemy.sql import Select
 from ge_api.db.tables import RepoSource
 from ge_api.services import repo_tree_scan as scan
 from ge_api.services.repo_sources import RepoSourceNotFound, SourceUnavailable
+from ge_cli_core import secret_scan
 from ge_core import github_app
 from ge_core.github_app import GithubApp, GithubAppConfig, GithubFileMissing
 from ge_core.ports.identity import Principal, Role
@@ -285,6 +286,18 @@ def test_streams_selected_text_across_utf8_and_credential_boundaries(
         "Skipped matching files that are not UTF-8 text (2).",
         "Skipped matching files with detected credentials (1).",
     )
+
+
+def test_keeps_a_template_placeholder_split_across_scan_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A placeholder crossing a 64 KiB archive read still belongs in the tree."""
+    monkeypatch.setattr(secret_scan, "_SCAN_BYTES", 65536)
+    prefix = b"#" + b" " * (65536 - 14) + b"\n"
+    content = prefix + b"API_KEY=${API_KEY}\n"
+    tree = scan.extract_repo_tree(_archive({".env.example": content}))
+    assert tree.warnings == ()
+    assert tree.files == {".env.example": content.decode()}
 
 
 def test_keeps_a_large_matching_file() -> None:

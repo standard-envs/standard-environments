@@ -63,7 +63,9 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    to `generate-from-trees` in one whole-board request. Generation rejects a repeated
    source, branch and folder combination with 422 before scanning. An empty folder
    and an omitted folder both select the root. Roles and notes do not distinguish
-   selections. Both POST routes use a fixed message
+   selections. Folders with the same source and `ref` share one access check,
+   branch lookup and archive. The service receives the trees in request order.
+   Both POST routes use a fixed message
    for a service refusal with status 402, 409 or 422 because a summary could quote code.
    DELETE `repos/{repo_id}` takes the board's repository ID. It starts with an
    ASCII letter or digit and may also contain dots, hyphens and underscores.

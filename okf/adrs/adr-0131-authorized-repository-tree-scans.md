@@ -45,6 +45,8 @@ exceed the budget stops the scan before the scanner adds it to the tree.
 Each `repo_scans` context shares one source archive expansion allowance across
 its sequential reads. This includes tar metadata, padding and skipped files.
 A single scan gets the same allowance as before. Tree-entry limits apply per archive.
+For several folders at one branch tip, the scanner decodes each eligible member
+once. It counts the path and text separately for each folder that includes it.
 
 To bound simultaneous readers and retained
 trees, each API process admits one scan request per owner and two in total. Both
