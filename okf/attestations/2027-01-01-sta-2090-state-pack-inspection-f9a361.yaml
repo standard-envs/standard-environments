@@ -19,3 +19,17 @@
   status: pass
   method: "Read the saved-artifact paragraph at lines 316-322 against tasks.json tasks-eval-library-artifacts-p; did not re-read the rest of docs-authoring.md"
   details: "Paragraph now names the state-pack inspection overview"
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T05:26:30.883127Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts paragraphs after resolving the rebase onto 36aa3a361; both keep the manifest-reload wording and the state-pack overview wording"
+  details: "Rebase conflict kept both wordings"
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T05:26:30.883127Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts paragraphs after resolving the rebase onto 36aa3a361; both keep the manifest-reload wording and the state-pack overview wording"
+  details: "Rebase conflict kept both wordings"
