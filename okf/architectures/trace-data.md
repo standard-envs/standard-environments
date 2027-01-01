@@ -1021,7 +1021,10 @@ Inside `/tasks?section=eval-library`, `EvalLibrary` (`eval-library.tsx`, STA-207
 (`view=artifacts`, optional `artifactSection` and `artifact=<section>/<id>`) using two
 buttons whose pressed state identifies the current view. The view is backed by
 `EvalArtifacts` (`eval-artifacts.tsx`) and `refinement-client.ts`. Section pills show
-counts when the unfiltered list has data. Manifest detail renders `files` and `scenario_files`
+counts when the unfiltered list has data. When a valid `artifactSection` filter is active,
+`selectionForSection` drops a selected artifact from a different section when parsing the
+URL (`parseLibraryUrl`) and clears it in both view state and URL updates (`updateNav`,
+STA-2114); `All` and an invalid `artifactSection` keep the selected artifact. Manifest detail renders `files` and `scenario_files`
 separately for `state-packs` with a copyable `se eval pull <section> <id> --revision <revision>`
 command. A state pack also renders `EvalArtifactPackOverview`
 (`eval-artifact-pack-overview.tsx`, STA-2090): Sanitized or Unsanitized when
