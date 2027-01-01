@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2110-user-menu-slot-nav"
+  at: "2027-01-01T10:20:20.493177Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched trace-data for app-sidebar, account menu, drawer, header slots and TraceGroupView. Compared the sidebar test diff with the trace page. Did not reread the rest of the note."
+  details: "The new cases exercise account header navigation. Trace routing and the trace group test are unchanged."

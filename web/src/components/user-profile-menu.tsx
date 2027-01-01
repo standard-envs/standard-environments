@@ -21,6 +21,11 @@ import { cn } from "@/lib/utils";
 const THEME_STORAGE_KEY = "ge.theme";
 const MENU_ITEM_CLASS = "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-muted transition-colors hover:bg-elev hover:text-text";
 
+/** Header actions can close the account menu and mobile drawer on navigation. */
+export interface UserMenuHeaderSlotProps {
+  readonly onNavigate?: () => void;
+}
+
 /** Optional navigation link appended inside the bottom-left user profile popover. */
 export interface UserMenuExtensionItem {
   readonly id: string;
@@ -93,7 +98,7 @@ export function UserProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
           {EXTRA_USER_MENU_HEADER_SLOTS.length > 0 && (
             <>
               <div className="peer flex flex-col gap-1 px-1 py-1 empty:hidden">
-                {EXTRA_USER_MENU_HEADER_SLOTS.map(/** Render each deployment header slot. */ (Slot, i) => <Slot key={i} />)}
+                {EXTRA_USER_MENU_HEADER_SLOTS.map(/** Render each deployment header slot. */ (Slot, i) => <Slot key={i} onNavigate={closeAll} />)}
               </div>
               <Separator className="my-1 bg-border-soft peer-empty:hidden" />
             </>
