@@ -194,6 +194,7 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
   const sources = useRepoSources(canWrite);
   const [sourceId, setSourceId] = useState("");
   const [branch, setBranch] = useState("");
+  const [folder, setFolder] = useState("");
   const [confirming, setConfirming] = useState<Confirmation>();
   const repos = attachedRepos(board);
   const disabled = writes.busy || Boolean(guard);
@@ -218,13 +219,18 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
     notice = <p role="alert" className="text-[12px] text-warn">{review?.problem ?? "Repositories changed. Cancel and review the new selections."}</p>;
   }
 
-  /** Scan the selected owner connection at the named branch or GitHub's default. */
+  /** Scan the selected owner connection at the named branch and optional subfolder. */
   function scan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canWrite || disabled || !sourceAvailable) return;
     const ref = branch.trim();
+    const subfolder = folder.trim();
     writes.submit(
-      () => scanEddRepo(board.id, { repo_source_id: sourceId, ...(ref && { ref }) }),
+      () => scanEddRepo(board.id, {
+        repo_source_id: sourceId,
+        ...(ref && { ref }),
+        ...(subfolder && { folder: subfolder }),
+      }),
       "Could not scan the repository.",
     );
   }
@@ -279,6 +285,10 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
             <label className="grid gap-1">
               <span className={EDD_LABEL}>Branch</span>
               <input className="input min-w-0 text-[12px]" value={branch} placeholder="Default branch" disabled={disabled} onChange={(e) => setBranch(e.target.value)} />
+            </label>
+            <label className="grid gap-1">
+              <span className={EDD_LABEL}>Subfolder</span>
+              <input className="input min-w-0 text-[12px]" value={folder} placeholder="Repository root" disabled={disabled} onChange={(e) => setFolder(e.target.value)} />
             </label>
             <Button type="submit" variant="secondary" disabled={disabled || !sourceAvailable}>Scan GitHub repo</Button>
             <Button type="button" variant="secondary" disabled={disabled || !choices?.length}

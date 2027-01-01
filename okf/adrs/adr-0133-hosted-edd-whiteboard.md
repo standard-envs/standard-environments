@@ -28,6 +28,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2089"
   - "https://linear.app/standard-environments/issue/STA-2113"
   - "https://linear.app/standard-environments/issue/STA-2116"
+  - "https://linear.app/standard-environments/issue/STA-2119"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -83,7 +84,10 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    Invalid characters give 404. The service checks length.
    In Hub, the Repositories panel lists attachments and discovery counts for readers and writers.
    It displays the stored GitHub branch and folder when available. Writers scan a connected
-   repository at its default or a named branch and confirm removal by attachment. Path, seed and
+   repository at its default or a named branch and an optional relative subfolder, and confirm
+   removal by attachment. Blank Branch or Subfolder values are trimmed and omitted so the request
+   targets GitHub's default branch or the repository root; nonblank Subfolder values keep nested
+   slashes and inner spaces. Path, seed and
    iteration drafts and in-progress board changes block repository writes. An open Delete board
    confirmation blocks repository writes for its target. A repository write also blocks Confirm
    delete for that board until it finishes, even if the viewer has switched boards. A repository

@@ -181,6 +181,113 @@ describe("EddWorkspace", () => {
     expect(scan).toHaveBeenCalledWith("payments-eval", { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" });
   });
 
+  it("scans a GitHub nested subfolder with inner spaces and displays the stored attachment", /** Preserve slashes and spaces while trimming outer blanks. */ async () => {
+    const folder = "services/pay ments/v2";
+    const attached = sampleBoard({
+      repos: [{
+        ...ATTACHED_REPO,
+        path: `${REPO_SOURCE_ID}/branch/topic%2Fui/services/pay%20ments/v2`,
+      }],
+    });
+    const read = vi.mocked(eddClient.fetchEddBoard);
+    const scan = vi.spyOn(eddClient, "scanEddRepo").mockImplementation(async () => {
+      read.mockResolvedValue(attached);
+      return attached;
+    });
+
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    fireEvent.change(panel.getByLabelText("Branch"), { target: { value: " topic/ui " } });
+    fireEvent.change(panel.getByLabelText("Subfolder"), { target: { value: `  ${folder}  ` } });
+    fireEvent.click(panel.getByRole("button", { name: "Scan GitHub repo" }));
+
+    expect(await panel.findByText(folder)).toBeVisible();
+    expect(panel.getByText("topic/ui")).toBeVisible();
+    expect(scan).toHaveBeenCalledExactlyOnceWith("payments-eval", {
+      repo_source_id: REPO_SOURCE_ID,
+      ref: "topic/ui",
+      folder,
+    });
+    const generate = vi.spyOn(eddClient, "generateEddBoard").mockResolvedValue(attached);
+    fireEvent.click(panel.getByRole("button", { name: GENERATE }));
+    const review = within(screen.getByRole("dialog", { name: GENERATE }));
+    expect(review.getByRole("listitem")).toHaveTextContent(/example\/payments.*topic\/ui.*services\/pay ments\/v2/);
+    fireEvent.click(review.getByRole("button", { name: "Confirm generation" }));
+    await waitFor(() => expect(generate).toHaveBeenCalledExactlyOnceWith("payments-eval", {
+      repos: [{ repo_source_id: REPO_SOURCE_ID, ref: "topic/ui", folder }],
+    }));
+  });
+
+  it("omits a blank or whitespace-only Subfolder from the scan request", /** Keep root scans free of empty folder keys. */ async () => {
+    const attached = sampleBoard({ repos: [{ ...ATTACHED_REPO, path: `${REPO_SOURCE_ID}/default` }] });
+    const scan = vi.spyOn(eddClient, "scanEddRepo").mockResolvedValue(attached);
+
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    const subfolder = panel.getByLabelText("Subfolder");
+    expect(subfolder).toHaveAttribute("placeholder", "Repository root");
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    fireEvent.change(panel.getByLabelText("Branch"), { target: { value: "   " } });
+    fireEvent.change(subfolder, { target: { value: "   " } });
+    fireEvent.click(panel.getByRole("button", { name: "Scan GitHub repo" }));
+
+    await waitFor(() => expect(scan).toHaveBeenCalledExactlyOnceWith("payments-eval", {
+      repo_source_id: REPO_SOURCE_ID,
+    }));
+  });
+
+  it("shows a rejected Subfolder path 422 inline and keeps the form editable", /** Surface backend path validation errors. */ async () => {
+    const scan = vi.spyOn(eddClient, "scanEddRepo").mockRejectedValue(
+      new DatasetRequestError("Invalid repository path, branch or archive.", 422),
+    );
+
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    fireEvent.change(panel.getByLabelText("Subfolder"), { target: { value: "../secrets" } });
+    fireEvent.click(panel.getByRole("button", { name: "Scan GitHub repo" }));
+
+    expect(await panel.findByRole("alert")).toHaveTextContent("Invalid repository path, branch or archive.");
+    expect(scan).toHaveBeenCalledExactlyOnceWith("payments-eval", {
+      repo_source_id: REPO_SOURCE_ID,
+      folder: "../secrets",
+    });
+    expect(panel.getByLabelText("Subfolder")).toBeEnabled();
+    expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeEnabled();
+    expect(screen.getByLabelText("Path name")).toBeEnabled();
+  });
+
+  it("blocks scanning with a Subfolder when the selected connection is stale or removed", /** Keep stale selections from submitting. */ async () => {
+    const available = useRepoSources.getMockImplementation()!();
+    const scan = vi.spyOn(eddClient, "scanEddRepo");
+    const retry = vi.fn();
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+
+    const { rerender } = renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    fireEvent.change(panel.getByLabelText("Subfolder"), { target: { value: "services/payments" } });
+
+    useRepoSources.mockReturnValue({
+      ...available,
+      lookupState: "failed",
+      isError: true,
+      error: new Error("Lookup failed"),
+      refetch: retry,
+    });
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    expect(panel.getByRole("button", { name: GENERATE })).toBeDisabled();
+    expect(panel.getByRole("alert")).toHaveTextContent("Lookup failed");
+
+    useRepoSources.mockReturnValue({ lookupState: "ready", data: [] });
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    const submit = panel.getByRole("button", { name: "Scan GitHub repo" });
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest("form")!);
+    expect(scan).not.toHaveBeenCalled();
+  });
+
   it("reviews every connected selection and generates the whole board after confirmation", /** Distinguish branches from folders. */ async () => {
     const user = userEvent.setup();
     const second = { ...ATTACHED_REPO, id: "second", path: REPO_SOURCE_ID + "/default/services/pay%20ments" };
@@ -470,6 +577,8 @@ describe("EddWorkspace", () => {
     expect(panel.getByText("1 discovered item")).toBeVisible();
     expect(panel.queryByRole("button")).not.toBeInTheDocument();
     expect(panel.queryByLabelText("GitHub repository")).not.toBeInTheDocument();
+    expect(panel.queryByLabelText("Branch")).not.toBeInTheDocument();
+    expect(panel.queryByLabelText("Subfolder")).not.toBeInTheDocument();
     expect(useRepoSources).toHaveBeenCalledWith(false);
   });
 
