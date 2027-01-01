@@ -1,0 +1,54 @@
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "codex/sta-2104"
+  at: "2027-01-01T07:56:13.791266Z"
+  kind: reread
+  status: pass
+  method: "Compared the EDD save and artifact access sections with SaveEddArtifact, BoardId, PortBase, SessionUser, _artifact_press, claim signing and service error handling. Checked the receipt in saveEddArtifact. Other sections and deployed storage were outside this check."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2104"
+  at: "2027-01-01T07:56:13.791266Z"
+  kind: reread
+  status: pass
+  method: "Compared the EDD save and artifact access sections with SaveEddArtifact, BoardId, PortBase, SessionUser, _artifact_press, claim signing and service error handling. Checked the receipt in saveEddArtifact. Other sections and deployed storage were outside this check."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2104"
+  at: "2027-01-01T07:56:13.791266Z"
+  kind: reread
+  status: pass
+  method: "Compared the EDD save and artifact access sections with SaveEddArtifact, BoardId, PortBase, SessionUser, _artifact_press, claim signing and service error handling. Checked the receipt in saveEddArtifact. Other sections and deployed storage were outside this check."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-2104"
+  at: "2027-01-01T07:56:13.791266Z"
+  kind: reread
+  status: pass
+  method: "Compared the EDD save and artifact access sections with SaveEddArtifact, BoardId, PortBase, SessionUser, _artifact_press, claim signing and service error handling. Checked the receipt in saveEddArtifact. Other sections and deployed storage were outside this check."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-2104"
+  at: "2027-01-01T07:56:15.367408Z"
+  kind: reread
+  status: pass
+  method: "Compared the EDD save entries with the generated write row, the client path, and the Tasks guide paragraph on scaffold options. Other entries were outside this check."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2104"
+  at: "2027-01-01T07:56:15.367408Z"
+  kind: reread
+  status: pass
+  method: "Compared the EDD save entries with the generated write row, the client path, and the Tasks guide paragraph on scaffold options. Other entries were outside this check."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-2104"
+  at: "2027-01-01T07:56:16.985130Z"
+  kind: reread
+  status: pass
+  method: "Traced the saved artifact notice in the refinement_evals row through _eval_press, RefinementService.write, notify_refinement and the Eval library and saved artifact subscriptions. Other events and live delivery were outside this check."
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "codex/sta-2104"
+  at: "2027-01-01T07:56:18.505909Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the team drafts ADR for eval-artifacts, EDD board, EDD whiteboard and the save helper names. No matches. Did not review the draft behavior."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-2104"
+  at: "2027-01-01T07:56:20.119219Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for eval-artifacts, EDD whiteboard, live-events, refinement_evals, saved artifacts and Eval library. The live-events source matched. Did not review guide persistence."

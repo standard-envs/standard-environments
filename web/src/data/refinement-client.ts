@@ -3,6 +3,7 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { DatasetRequestError, datasetJson, errorDetail } from "./dataset-client";
+import { assertEddBoardId, eddScaffoldPreviewInputSchema } from "./edd-client";
 import { workflowOutcomesSchema } from "./workflow-outcomes";
 
 // The refinement service's records become front-end types here and nowhere else (ADR-0086).
@@ -3195,6 +3196,12 @@ const saveEvalPlanArtifactRequestSchema = z.strictObject({
   world: evalArtifactWorldSchema.nullable().optional(),
   state_pack_id: z.string().nullable().optional(),
 });
+const saveEddArtifactRequestSchema = z.strictObject({
+  request_id: evalArtifactUuidSchema,
+  artifact_id: z.string().nullable().optional(),
+  include_scaffold: z.boolean().optional(),
+  port_base: eddScaffoldPreviewInputSchema.shape.port_base,
+});
 const saveEvalBuildArtifactRequestSchema = z.strictObject({
   request_id: evalArtifactUuidSchema,
 });
@@ -3206,6 +3213,11 @@ const deleteEvalArtifactRequestSchema = z.strictObject({
 
 const evalPlanSaveReceiptSchema = z.looseObject({
   section: z.literal("eval-plans"),
+  id: z.string(),
+  revision: z.string(),
+});
+const eddSaveReceiptSchema = z.looseObject({
+  section: z.literal("edd"),
   id: z.string(),
   revision: z.string(),
 });
@@ -3234,9 +3246,11 @@ const evalArtifactConflictSummarySchema = z.object({
 
 export type EvalArtifactWorld = z.infer<typeof evalArtifactWorldSchema>;
 export type SaveEvalPlanArtifactRequest = z.infer<typeof saveEvalPlanArtifactRequestSchema>;
+export type SaveEddArtifactRequest = z.infer<typeof saveEddArtifactRequestSchema>;
 export type SaveEvalBuildArtifactRequest = z.infer<typeof saveEvalBuildArtifactRequestSchema>;
 export type DeleteEvalArtifactRequest = z.infer<typeof deleteEvalArtifactRequestSchema>;
 export type EvalPlanSaveReceipt = z.infer<typeof evalPlanSaveReceiptSchema>;
+export type EddSaveReceipt = z.infer<typeof eddSaveReceiptSchema>;
 export type EvalBuildSaveReceipt = z.infer<typeof evalBuildSaveReceiptSchema>;
 export type EvalArtifactDeleteReceipt = z.infer<typeof evalArtifactDeleteReceiptSchema>;
 export type EvalArtifactConflict = z.infer<typeof evalArtifactConflictSchema>["detail"];
@@ -3294,6 +3308,18 @@ export async function saveEvalPlanArtifact(
   const checkedBody = saveEvalPlanArtifactRequestSchema.parse(body);
   const path = `/refinement/eval-artifacts/eval-plans/${encodeURIComponent(checkedPlanId)}/save`;
   return postEvalArtifact(path, checkedBody, evalPlanSaveReceiptSchema, signal);
+}
+
+/** Save an EDD board and its optional scaffold to the owner's Eval library. */
+export async function saveEddArtifact(
+  boardId: string,
+  body: SaveEddArtifactRequest,
+  signal?: AbortSignal,
+): Promise<EddSaveReceipt> {
+  const checkedBoardId = assertEddBoardId(z.string().parse(boardId));
+  const checkedBody = saveEddArtifactRequestSchema.parse(body);
+  const path = `/refinement/eval-artifacts/edd/${encodeURIComponent(checkedBoardId)}/save`;
+  return postEvalArtifact(path, checkedBody, eddSaveReceiptSchema, signal);
 }
 
 /** Save a copy of the owner's selected Eval library task by UUID. */

@@ -47,6 +47,7 @@ from ge_api.deps import (
     presented_api_key,
     require_refinement,
 )
+from ge_api.routers.refinement_edd import BoardId, PortBase
 from ge_api.services.api_keys import key_opens_workflow
 from ge_api.services.data_removals import (
     LANE_DELETING,
@@ -1899,6 +1900,14 @@ class SaveEvalPlan(ArtifactWrite):
     world: Literal["captured", "invented"] | None = None
 
 
+class SaveEddArtifact(ArtifactWrite):
+    """Select a saved copy of an EDD board and its optional scaffold."""
+
+    artifact_id: str | None = None
+    include_scaffold: bool = True
+    port_base: PortBase | None = None
+
+
 class DeleteEvalArtifact(ArtifactWrite):
     """Confirm removal of one exact revision."""
 
@@ -2029,6 +2038,20 @@ async def save_eval_plan_artifact(
     """Save a copy of the owner's selected draft version."""
     return await _artifact_press(
         principal, session, refinement, f"eval-plans/{plan_id}/save", sent
+    )
+
+
+@router.post("/eval-artifacts/edd/{board_id}/save", responses=_ARTIFACT_WRITE_RESPONSES)
+async def save_edd_artifact(
+    principal: SessionUser,
+    board_id: BoardId,
+    sent: SaveEddArtifact,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Save the owner's EDD board to the Eval library."""
+    return await _artifact_press(
+        principal, session, refinement, f"edd/{board_id}/save", sent
     )
 
 

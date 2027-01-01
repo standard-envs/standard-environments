@@ -32321,6 +32321,51 @@
         "title": "SandboxStage",
         "type": "string"
       },
+      "SaveEddArtifact": {
+        "additionalProperties": false,
+        "description": "Select a saved copy of an EDD board and its optional scaffold.",
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "include_scaffold": {
+            "default": true,
+            "title": "Include Scaffold",
+            "type": "boolean"
+          },
+          "port_base": {
+            "anyOf": [
+              {
+                "maximum": 64500.0,
+                "minimum": 1024.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Base"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "title": "SaveEddArtifact",
+        "type": "object"
+      },
       "SaveEvalPlan": {
         "additionalProperties": false,
         "description": "Select a draft version and the contents of its saved copy.",
@@ -58851,6 +58896,107 @@
           }
         },
         "summary": "List Eval Artifacts",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-artifacts/edd/{board_id}/save": {
+      "post": {
+        "description": "Save the owner's EDD board to the Eval library.",
+        "operationId": "saveEddArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "title": "Board Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveEddArtifact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Saveeddartifact",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "A signed-in browser session is required"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "newer_version"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "summary",
+                            "version"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A newer draft, a refusal sentence or request_conflict, artifact_unavailable, artifact_in_use, revision_changed"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Save Edd Artifact",
         "tags": [
           "refinement"
         ]
