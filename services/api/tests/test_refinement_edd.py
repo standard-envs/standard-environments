@@ -806,16 +806,20 @@ async def test_stops_at_the_first_tree_over_budget(
     files = dict.fromkeys((f"app/src/module_{i}.py" for i in range(count)), b"x" * size)
     connected.routes[_ARCHIVE] = (200, _archive(files))
     refs = ["topic/ui", "main", "release", "legacy"]
-    for ref in refs:
+    for index, ref in enumerate(refs):
+        revision = f"{index + 1:040x}"
         connected.routes[f"/repos/owner/repo/git/ref/heads/{ref}"] = (
             200,
-            {"object": {"sha": _SHA}},
+            {"object": {"sha": revision}},
         )
+        connected.routes[f"/repos/owner/repo/tarball/{revision}"] = connected.routes[
+            _ARCHIVE
+        ]
     generation = {"repos": [{**SELECTOR, "ref": ref} for ref in refs]}
     sent = SELECTOR if path == SCAN else generation
     answer = await boards.ask("POST", path, sent)
     assert (answer.status_code, connected.archives, boards.calls) == (422, scans, [])
-    assert connected.revoked == scans
+    assert connected.revoked == 1
 
 
 @pytest.mark.parametrize(("files", "chars"), [(1, 100), (2, 15)])
@@ -937,13 +941,22 @@ async def test_generation_shares_expansion_across_folders(
         {"app/main.py": b"pass", "cli/run.py": b"pass", "docs/image.png": bytes(12000)}
     )
     connected.routes[_ARCHIVE] = (200, data)
+    connected.routes["/repos/owner/repo/git/ref/heads/main"] = (
+        200,
+        {"object": {"sha": "a" * 40}},
+    )
+    connected.routes["/repos/owner/repo/tarball/" + "a" * 40] = (200, data)
     monkeypatch.setattr(
         harness_package, "MAX_UNPACKED", archives * len(gzip.decompress(data)) + extra
     )
     monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 0)
     sent = {"repos": [SELECTOR, {**SELECTOR, "ref": ref, "folder": "cli"}]}
     answer = await boards.ask("POST", GENERATE, sent)
-    assert (answer.status_code, connected.revoked) == (status, archives)
+    assert (answer.status_code, connected.archives, connected.revoked) == (
+        status,
+        archives,
+        1,
+    )
     if status == 200:
         (call,) = boards.calls
         assert [repo["files"] for repo in json.loads(call.content)["repos"]] == [
@@ -997,3 +1010,113 @@ async def test_notes_share_the_scan_character_budget(
         assert not any(entry.startswith("notify") for entry in boards.store.log)
         if not scans:
             assert boards.store.log == []
+
+
+@pytest.mark.parametrize(("pairs", "status"), [(20, 200), (21, 422)])
+async def test_generation_limits_source_ref_pairs_before_lookup(
+    boards: Boards, connected: _GitHub, pairs: int, status: int
+) -> None:
+    """Count each source and requested ref once, including the default selection."""
+    selections = [
+        {"repo_source_id": SECOND},
+        {"repo_source_id": SOURCE},
+        {**SELECTOR, "ref": "main"},
+    ]
+    for i in range(pairs - len(selections)):
+        ref = f"release-{i}"
+        connected.routes[f"/repos/owner/repo/git/ref/heads/{ref}"] = (
+            200,
+            {"object": {"sha": _SHA}},
+        )
+        selections.append({**SELECTOR, "ref": ref})
+    selections.extend(
+        {**SELECTOR, "ref": "main", "folder": f"src{i}"} for i in range(100 - pairs)
+    )
+    answer = await boards.ask("POST", GENERATE, {"repos": selections})
+    assert answer.status_code == status
+    if status == 422:
+        assert boards.store.log == boards.calls == []
+        assert connected.archives == connected.revoked == 0
+    else:
+        (call,) = boards.calls
+        assert len(json.loads(call.content)["repos"]) == 100
+        assert (
+            boards.store.log.count("read"),
+            connected.archives,
+            connected.revoked,
+        ) == (2, 1, 2)
+
+
+async def test_generation_reuses_branch_tips_and_archives(
+    boards: Boards, connected: _GitHub
+) -> None:
+    """Aliases and the live default share reads while preserving each shelf identity."""
+    requests: list[str] = []
+
+    async def record(request: httpx.Request) -> None:
+        """Count requests handled by the GitHub transport."""
+        requests.append(request.url.path)
+
+    connected.client.event_hooks["request"].append(record)
+    revision = "a" * 40
+    connected.routes["/repos/owner/repo/git/ref/heads/release"] = (
+        200,
+        {"object": {"sha": revision}},
+    )
+    connected.routes[f"/repos/owner/repo/tarball/{revision}"] = (
+        200,
+        _archive({"app/main.py": b"release"}),
+    )
+    selections = [
+        {"repo_source_id": SOURCE, "folder": "app"},
+        {**SELECTOR, "ref": "release"},
+        SELECTOR,
+        {**SELECTOR, "ref": "main"},
+    ]
+    answer = await boards.ask("POST", GENERATE, {"repos": selections})
+    assert answer.status_code == 200
+    (call,) = boards.calls
+    repos = json.loads(call.content)["repos"]
+    assert [(r["logical_path"], r["commit_sha"], r["files"]) for r in repos] == [
+        (f"{SOURCE}/default/app", _SHA, {"main.py": PRIVATE}),
+        (f"{SOURCE}/branch/release/app", revision, {"main.py": "release"}),
+        (f"{SOURCE}/branch/topic%2Fui/app", _SHA, {"main.py": PRIVATE}),
+        (f"{SOURCE}/branch/main/app", _SHA, {"main.py": PRIVATE}),
+    ]
+    assert (boards.store.log.count("read"), connected.revoked, connected.archives) == (
+        1,
+        1,
+        2,
+    )
+    assert requests.count(_ACCESS) == 1
+    assert sum(path.endswith("/access_tokens") for path in requests) == 1
+    assert sorted(
+        path.split("/heads/")[1] for path in requests if "/heads/" in path
+    ) == ["main", "release", "topic/ui"]
+
+
+@pytest.mark.parametrize(
+    ("files", "chars", "status"), [(2, 10, 200), (1, 10, 422), (2, 9, 422)]
+)
+async def test_generation_charges_each_alias_copy(
+    boards: Boards,
+    connected: _GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    files: int,
+    chars: int,
+    status: int,
+) -> None:
+    """Two aliases of one folder spend the file and text allowance twice."""
+    monkeypatch.setattr(refinement_edd, "_MAX_FILES", files)
+    monkeypatch.setattr(refinement_edd, "_MAX_CHARS", chars)
+    connected.routes[_ARCHIVE] = (200, _archive({"app/x.py": "é".encode()}))
+    sent = {"repos": [SELECTOR, {**SELECTOR, "ref": "main"}]}
+    answer = await boards.ask("POST", GENERATE, sent)
+    assert (answer.status_code, connected.archives, connected.revoked) == (status, 1, 1)
+    if status == 200:
+        (call,) = boards.calls
+        assert [r["files"] for r in json.loads(call.content)["repos"]] == [
+            {"x.py": "é"}
+        ] * 2
+    else:
+        assert not boards.calls

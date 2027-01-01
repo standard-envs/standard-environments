@@ -100,6 +100,9 @@ class ScanRepoRequest(_Sent):
 # STA-2089, 2027-01-01: local tests ran 101 scans on one board and sent 25.9 MB
 # for eight trees before a simulated refusal.
 _MAX_REPOS = 100
+# STA-2089, 2027-01-01: 100 branch aliases for one commit made 700 simulated
+# GitHub requests. Bound branch lookups even when the archives are small.
+_MAX_SCAN_GROUPS = 20
 _MAX_FILES = 5_000
 # STA-2089, 2027-01-01: a local request forwarded 8,000,001 note characters
 # before the service validator refused it. Share the tree allowance with notes.
@@ -137,6 +140,8 @@ class GenerateBoard(_Sent):
         selections = {(r.repo_source_id, r.ref, r.folder or None) for r in repos}
         if len(selections) != len(repos):
             raise ValueError("Select each repository branch and folder once.")
+        if len({(r.repo_source_id, r.ref) for r in repos}) > _MAX_SCAN_GROUPS:
+            raise ValueError("Too many repository and branch combinations.")
         return repos
 
 
@@ -293,12 +298,11 @@ async def delete_board(
 async def _scan(
     scanner: RepoScanner, group: list[ScanRepoRequest], max_files: int, max_chars: int
 ) -> list[ScannedRepoTree]:
-    """Read the selected folders at one branch tip under the caller's access."""
+    """Read the selected branches and folders under one connection's access."""
     try:
         return await scanner(
             group[0].repo_source_id,
-            folders=[selection.folder for selection in group],
-            ref=group[0].ref,
+            selections=[(selection.ref, selection.folder) for selection in group],
             max_files=max_files,
             max_chars=max_chars,
         )
@@ -346,9 +350,9 @@ async def _tree_body(
     chars_left = _MAX_CHARS - sum(len(selection.notes) for selection in selections)
     if chars_left < 0:
         raise HTTPException(422, "Repository notes exceed the board's text limit.")
-    groups: dict[tuple[UUID, str | None], list[int]] = {}
+    groups: dict[UUID, list[int]] = {}
     for index, selection in enumerate(selections):
-        groups.setdefault((selection.repo_source_id, selection.ref), []).append(index)
+        groups.setdefault(selection.repo_source_id, []).append(index)
     repos: list[dict[str, Any]] = [{} for _ in selections]
     for indexes in groups.values():
         group = [selections[index] for index in indexes]

@@ -274,9 +274,20 @@ def _read_text(
 class _Folder:
     """Accumulate detector inputs and omissions for one selected folder."""
 
-    start: int
+    folder: str | None
+    ref: str | None = None
+    scope: tuple[str, ...] = field(init=False)
+    start: int = field(init=False)
     files: dict[str, str] = field(default_factory=dict, repr=False)
     omitted: Counter[str] = field(default_factory=Counter)
+
+    def __post_init__(self) -> None:
+        """Validate the paths before looking up a connection."""
+        parts = _path_parts(self.folder) if self.folder else []
+        self.scope = tuple(parts)
+        self.start = _detector_root(parts)
+        if self.ref is not None:
+            _path_parts(self.ref)
 
     def result(self) -> ExtractedRepoTree:
         """Report omissions without naming files or exposing their contents."""
@@ -292,17 +303,18 @@ class _Folder:
         )
         return ExtractedRepoTree(self.files, warnings, False)
 
-
-def _select_folders(folders: list[str | None]) -> dict[tuple[str, ...], _Folder]:
-    """Validate each scope once and reserve one result per folder in request order."""
-    selected: dict[tuple[str, ...], _Folder] = {}
-    for folder in folders:
-        parts = _path_parts(folder) if folder else []
-        scope = tuple(parts)
-        if scope in selected:
-            raise ValueError("Duplicate repository folder")
-        selected[scope] = _Folder(_detector_root(parts))
-    return selected
+    def scanned(self, source_id: UUID, name: str, revision: str) -> ScannedRepoTree:
+        """Identify the source and commit of a selected folder."""
+        tree = self.result()
+        return ScannedRepoTree(
+            source_id,
+            name,
+            revision,
+            self.folder or None,
+            tree.files,
+            tree.warnings,
+            tree.truncated,
+        )
 
 
 def extract_repo_tree(
@@ -314,25 +326,30 @@ def extract_repo_tree(
     max_chars: int | None = None,
 ) -> ExtractedRepoTree:
     """Validate a GitHub tarball and keep eligible text below the optional folder."""
-    return _extract_repo_trees(
+    target = _Folder(folder)
+    _extract_repo_trees(
         data,
-        selected=_select_folders([folder]),
+        selected=[target],
         budget=budget,
         max_files=max_files,
         max_chars=max_chars,
-    )[0]
+    )
+    return target.result()
 
 
 def _extract_repo_trees(
     data: bytes | IO[bytes],
     *,
-    selected: dict[tuple[str, ...], _Folder],
+    selected: list[_Folder],
     budget: SourceArchiveBudget | None,
     max_files: int | None,
     max_chars: int | None,
-) -> list[ExtractedRepoTree]:
-    """Read each member once and charge every selected copy of its path and text."""
-    depths = {len(scope) for scope in selected}
+) -> tuple[int | None, int | None]:
+    """Fill each selection and return the remaining file and text allowances."""
+    scopes: dict[tuple[str, ...], list[_Folder]] = {}
+    for target in selected:
+        scopes.setdefault(target.scope, []).append(target)
+    depths = {len(scope) for scope in scopes}
     root: str | None = None
     paths: dict[str, _ArchivePath] = {}
     with source_archive(data, budget=budget) as tar:
@@ -352,12 +369,11 @@ def _extract_repo_trees(
             for depth in depths:
                 if depth >= len(parts):
                     continue
-                target = selected.get(tuple(parts[:depth]))
-                if target is None:
-                    continue
-                path = PurePosixPath(*parts[target.start :])
-                if _detector_input(path):
-                    matches.append((target, path.as_posix()))
+                targets = scopes.get(tuple(parts[:depth]))
+                if targets:
+                    path = PurePosixPath(*parts[targets[0].start :])
+                    if _detector_input(path):
+                        matches.extend((target, path.as_posix()) for target in targets)
             if not matches or _excluded(parts):
                 continue
             if member.type not in _REGULAR_TYPES:
@@ -384,7 +400,7 @@ def _extract_repo_trees(
                 max_chars -= path_chars + len(text) * len(matches)
     if root is None:
         raise ValueError("Repository archive must have one directory root")
-    return [target.result() for target in selected.values()]
+    return max_files, max_chars
 
 
 # STA-2089, 2027-01-01: three local scans retained trees through simulated delivery,
@@ -418,19 +434,18 @@ def repo_scans(
 
 
 class RepoScanner(Protocol):
-    """Read selected folders at one branch tip for the owner bound by repo_scans."""
+    """Read branch and folder pairs for the owner bound by repo_scans."""
 
     async def __call__(
         self,
         source_id: UUID,
         *,
-        folders: list[str | None],
-        ref: str | None = None,
+        selections: list[tuple[str | None, str | None]],
         expected_commit: str | None = None,
         max_files: int | None = None,
         max_chars: int | None = None,
     ) -> list[ScannedRepoTree]:
-        """Authorize the owner and scan the selected branch tip."""
+        """Authorize one connection and scan each resolved commit once."""
         ...
 
 
@@ -447,7 +462,7 @@ async def scan_repo_tree(
     """Authorize the owner and scan one GitHub archive at the selected branch tip."""
     with repo_scans(session, principal, github) as scanner:
         (tree,) = await scanner(
-            source_id, folders=[folder], ref=ref, expected_commit=expected_commit
+            source_id, selections=[(ref, folder)], expected_commit=expected_commit
         )
         return tree
 
@@ -459,39 +474,49 @@ async def _scan_repo_trees(
     budget: SourceArchiveBudget,
     source_id: UUID,
     *,
-    folders: list[str | None],
-    ref: str | None = None,
+    selections: list[tuple[str | None, str | None]],
     expected_commit: str | None = None,
     max_files: int | None = None,
     max_chars: int | None = None,
 ) -> list[ScannedRepoTree]:
-    """Resolve and read one branch tip while the caller holds a scan slot."""
-    selected = _select_folders(folders)
-    if ref is not None:
-        _path_parts(ref)
+    """Pin each branch once and read each distinct commit under one authorization."""
+    selected = [_Folder(folder, ref) for ref, folder in selections]
+    if len({(item.ref, item.scope) for item in selected}) != len(selected):
+        raise ValueError("Duplicate repository folder")
     source = await load_own_repo_source(session, principal, source_id)
     await session.commit()
     app = OneCallApp(github, "a repository tree scan")
     try:
         token, repo = await authorize_source_access(source, app)
-        branch = repo.default_branch if ref is None else ref
-        revision = await app.branch_head(token, repo.full_name, branch)
-        if revision is None:
-            raise GithubFileMissing("The selected repository branch has no commit")
-        if not is_exact_commit(revision):
-            raise ValueError("GitHub returned an invalid repository branch commit")
-        if expected_commit is not None and revision != expected_commit:
-            raise RepoTreeCommitMismatch(f"Repository branch moved to {revision}")
-        trees = await source_stream(
-            partial(
-                _extract_repo_trees,
-                budget=budget,
-                selected=selected,
-                max_files=max_files,
-                max_chars=max_chars,
-            ),
-            app.archive(token, repo.full_name, revision),
-        )
+        tips: dict[str, str] = {}
+        commits: dict[str, list[_Folder]] = {}
+        for item in selected:
+            branch = item.ref or repo.default_branch
+            if branch not in tips:
+                tip = await app.branch_head(token, repo.full_name, branch)
+                if tip is None:
+                    raise GithubFileMissing(
+                        "The selected repository branch has no commit"
+                    )
+                if not is_exact_commit(tip):
+                    raise ValueError(
+                        "GitHub returned an invalid repository branch commit"
+                    )
+                if expected_commit is not None and tip != expected_commit:
+                    raise RepoTreeCommitMismatch(f"Repository branch moved to {tip}")
+                tips[branch] = tip
+            commits.setdefault(tips[branch], []).append(item)
+        for revision, folders in commits.items():
+            max_files, max_chars = await source_stream(
+                partial(
+                    _extract_repo_trees,
+                    budget=budget,
+                    selected=folders,
+                    max_files=max_files,
+                    max_chars=max_chars,
+                ),
+                app.archive(token, repo.full_name, revision),
+            )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == httpx.codes.NOT_FOUND:
             raise GithubFileMissing("Repository or archive not found") from None
@@ -500,14 +525,6 @@ async def _scan_repo_trees(
         with anyio.CancelScope(shield=True):
             await source_operation(app.end())
     return [
-        ScannedRepoTree(
-            source_id,
-            repo.full_name,
-            revision,
-            folder or None,
-            tree.files,
-            tree.warnings,
-            tree.truncated,
-        )
-        for folder, tree in zip(folders, trees, strict=True)
+        item.scanned(source_id, repo.full_name, tips[item.ref or repo.default_branch])
+        for item in selected
     ]

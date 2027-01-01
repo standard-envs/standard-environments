@@ -235,6 +235,14 @@ def test_a_dotenv_template_ships_only_placeholders(line: bytes, found: bool) -> 
         (b"API_KEY=fixture", b"", True),
         (b"API_KEY=", b"fixture\n", True),
         (b"API_KEY=fixture\n# ", b"comment", True),
+        (b"PASSWORD=changeme\r", b"\nPORT=fixture", False),
+        (b"PORT=1\r", b"\nPASSWORD=fixture", True),
+        (b"PORT=1\v", b"PASSWORD=fixture", False),
+        (b"PASSWORD=changeme\f", b"fixture", True),
+        (b"PASSWORD=changeme\x1c", b"fixture\n", True),
+        (b"PASSWORD=changeme\x1d", b"fixture\r\n", True),
+        (b"PASSWORD=changeme\x1e", b"fixture\r", True),
+        (b"PORT=1\xc2\x85", b"PASSWORD=fixture", False),
     ],
 )
 def test_dotenv_binding_across_scan_windows(

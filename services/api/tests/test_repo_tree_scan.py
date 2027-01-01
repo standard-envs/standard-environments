@@ -415,7 +415,7 @@ class _GitHub:
                 self.revoked += 1
                 return httpx.Response(204)
             assert request.method == "GET"
-            if path == _ARCHIVE:
+            if path.startswith("/repos/owner/repo/tarball/"):
                 self.archives += 1
         status, value = self.routes.get(path, (404, {}))
         if isinstance(value, bytes):
@@ -444,7 +444,7 @@ async def test_duplicate_scopes_fail_before_lookup(
         ) as scanner,
         pytest.raises(ValueError),
     ):
-        await scanner(_SOURCE_ID, folders=folders)
+        await scanner(_SOURCE_ID, selections=[(None, folder) for folder in folders])
     assert github.archives == github.revoked == 0
     lookup.assert_not_awaited()
 

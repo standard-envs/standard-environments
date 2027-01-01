@@ -205,14 +205,17 @@ distinct from `topic` with folder `ui/app`. The commit SHA travels separately.
 A missing or foreign connection gives 404. Lost access, a missing branch tip or
 a GitHub 404 for the repository or pinned archive gives 409. Invalid paths or
 archives give 422 and other GitHub HTTP failures give 502.
-EDD groups selections by source ID and `ref` in order of first appearance.
+EDD groups selections by source ID in order of first appearance.
 It scans the groups sequentially under one [scanner slot](../adrs/adr-0131-authorized-repository-tree-scans.md).
-Each group uses one access check, branch tip and archive. Within that archive,
+Each group uses one access check. The scanner looks up each branch name once,
+then fetches one archive per distinct commit in that group. Within each archive,
 the scanner applies the detector rules relative to each selected folder, reads
 matching file text once and charges each copy to the file and character budgets.
 EDD sends the trees in request order. The scanner's omission counts stay local.
 Generation rejects duplicate selections before scanning, even when their roles
 or notes differ. An empty folder selects the same root as an omitted folder.
+More than 20 distinct source and `ref` pairs return 422 before lookup. A default
+selection and an explicit branch name count separately even if they share a tip.
 EDD counts the notes for every selection before looking up a connection.
 Each group gets the expansion, file and character budgets left after notes and earlier groups.
 Expansion includes the entire archive even for a single folder.

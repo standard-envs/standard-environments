@@ -415,8 +415,8 @@ class _TemplateScan:
 
     def feed(self, data: bytes) -> bool:
         """Judge complete lines and remember the last fragment for the next window."""
-        for part in data.decode("latin-1").splitlines(keepends=True):
-            line = part.rstrip("\n\r\v\f\x1c\x1d\x1e\x85")
+        for part in data.splitlines(keepends=True):
+            line = part.rstrip(b"\r\n").decode("latin-1")
             complete = len(line) < len(part)
             if self._line(line, complete):
                 return True
