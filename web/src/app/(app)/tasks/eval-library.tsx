@@ -84,9 +84,9 @@ function mergeProjectChoices(
 
 type LibraryView = "tasks" | "artifacts";
 
-/** Validate an artifact ID against the shared grammar and reject path dot-pairs. */
+/** Validate an artifact ID against the shared API grammar. */
 function safeArtifactId(raw: string | null | undefined): string | null {
-  if (!raw || raw.includes("..") || !ARTIFACT_ID_PATTERN.test(raw)) return null;
+  if (!raw || !ARTIFACT_ID_PATTERN.test(raw)) return null;
   return raw;
 }
 

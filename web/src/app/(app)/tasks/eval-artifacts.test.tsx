@@ -424,3 +424,32 @@ it("ignores invalid artifact URL parameters safely", async () => {
   expect(calls).toHaveLength(1);
   expect(calls[0]?.params.get("section")).toBeNull();
 });
+
+it("keeps artifact IDs containing .. open when clicked and on deep links", async () => {
+  const dottedId = "foo..bar";
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      return { body: rawListPage([rawSummary({ section: "eval-plans", id: dottedId, name: "Dotted Plan" })]) };
+    }
+    if (pathname === `/refinement/eval-artifacts/eval-plans/${dottedId}`) {
+      return {
+        body: rawPackManifest({
+          section: "eval-plans",
+          id: dottedId,
+          name: "Dotted Plan",
+          scenario_files: undefined,
+          files: { "plan.md": { bytes: 10, sha256: "1".repeat(64) } },
+        }),
+      };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  const user = userEvent.setup();
+  renderLibrary("/tasks?section=eval-library&view=artifacts");
+
+  await user.click(await screen.findByRole("button", { name: /Dotted Plan/ }));
+  expect(new URLSearchParams(window.location.search).get("artifact")).toBe(`eval-plans/${dottedId}`);
+  const detail = await screen.findByRole("region", { name: "Artifact detail" });
+  expect(within(detail).getByText(`se eval pull eval-plans ${dottedId} --revision ${REV_ONE}`)).toBeVisible();
+});
