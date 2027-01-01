@@ -14,10 +14,12 @@ sources:
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/architectures/live-events.md"
+  - "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-2071"
   - "https://linear.app/standard-environments/issue/STA-2104"
   - "https://linear.app/standard-environments/issue/STA-2109"
+  - "https://linear.app/standard-environments/issue/STA-2089"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -33,27 +35,37 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    `may_act` false. A stored change signs it true, as any owner's claim does.
    `sign` takes `may_act` only to narrow an owner's claim: it stays false for
    anyone who is not the owner.
-2. **What is stored.** Creating, updating or deleting a board, and appending an
-   iteration, are stored changes. They take a browser session, and on the
-   service's answer they queue `refinement_evals:<user id>` through
-   `notify_refinement`, which [live events](../architectures/live-events.md)
-   delivers on commit.
+2. **Stored changes** require a browser session. They include board creation,
+   updates, deletion, iterations, repository scans, generation and repository
+   removal. Each EDD write opts into `notify_on_ok` so even an unreadable 200
+   without a change header queues `refinement_evals:<user id>` once before
+   decoding. [Live events](../architectures/live-events.md) delivers it on commit.
 3. **Previews have their own call.** A brief, a validation and a scaffold preview
    store nothing and queue nothing. They go through `RefinementService.preview`,
    which always sends a POST (an empty object when the browser sent no body),
    always signs a claim that may not act, and passes on the service's 409 or 422
-   with its sentence. `read` picks GET or POST by the body and answers 503 for a
-   422, so a preview sent through it could go out as a GET or hide a refusal.
+   with a filtered sentence. By default, `read` picks GET or POST by the body
+   and answers 503 for a 422, so a preview sent through it could go out as a GET
+   or hide a refusal.
 4. **Who checks what.** The app checks that a board id in the address is lowercase
    letters, digits, `-` and `_`, starting with a letter or digit, and answers
    404 before the call when it is not. How long an id may be, and the id sent when
-   creating a board, are the service's to check; the app passes on its 404 or 422.
+   creating a board, are the service's to check. A refused create can return 422.
    A `port_base` outside 1024-64500 is answered 422 before the call, for a
    validation and a scaffold preview. A validation forwards its other fields as sent.
 5. **A missing board.** The service's own `not_found` for a board is answered 404.
-   A 404 that does not say `not_found` stays 503, the app's answer when the
-   service has no such address.
-6. **Saved copies.** Use the [Eval library write routes](adr-0132-eval-library-artifacts.md)
+   On routes with a missing-record message the client also recognizes
+   `file_gone` as 404. An unrecognized service 404 becomes 503.
+6. **GitHub repositories** come from the caller's own connections, even for
+   admins. Under `/boards/{board_id}`, POST `repos/scan-repo` refreshes one shelf
+   entry via `repos/scan-tree`. POST `generate` sends a nonempty list of
+   [scanned trees](../architectures/repo-sources.md#repository-scans-for-edd-and-eval-planner)
+   to `generate-from-trees` in one whole-board request. Both use a fixed message
+   for a service refusal with status 402, 409 or 422 because a summary could quote code.
+   DELETE `repos/{repo_id}` takes the board's repository ID. It starts with an
+   ASCII letter or digit and may also contain dots, hyphens and underscores.
+   Invalid characters give 404. The service checks length.
+7. **Saved copies.** Use the [Eval library write routes](adr-0132-eval-library-artifacts.md)
    to save a board with or without its scaffold. The save uses the same board ID
    format and port range as the scaffold preview and requires the owner's browser session.
    The service looks up a repeated `request_id` before it reads the board. The workspace
@@ -65,5 +77,5 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
 
 - An owner signed in with an API key can read and preview a board and cannot
   change one.
-- A page showing boards re-reads on `refinement_evals` for that owner. Nothing
-  in this proxy polls.
+- The owner's eval list and eval detail page subscribe to `refinement_evals`.
+  The proxy sends notices without polling.

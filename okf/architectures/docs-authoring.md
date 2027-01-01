@@ -69,7 +69,8 @@ verification is unavailable, without a verified account's views or actions. See
 [WorkOS auth foundation](../runbooks/workos-auth-foundation.md#user-and-request-flow).
 
 The Hub guide describes the owner-only EDD whiteboard API: its reads, previews, stored
-changes and refusals (STA-2071).
+changes and refusals (STA-2071). It also covers scanning a connected GitHub
+repository, generating a board and detaching a repository (STA-2089).
 The Hub guide describes the owner-only Eval Planner catalog and draft API, its
 search filters, draft actions, version conflicts and live notice (STA-2072).
 It also describes workflow trace search, scope, checks, conversion and the

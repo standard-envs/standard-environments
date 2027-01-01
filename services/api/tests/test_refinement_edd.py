@@ -3,24 +3,48 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
-from test_refinement_presses import Presses
-from test_refinement_routes import OWNER, SERVICE_URL, SHAREE, _claim, _Google
+from test_refinement_presses import SWITCH, Presses
+from test_refinement_routes import (
+    ADMIN,
+    NOW,
+    OWNER,
+    SERVICE_URL,
+    SHAREE,
+    _claim,
+    _Google,
+)
+from test_repo_tree_scan import _ACCESS, _ARCHIVE, _SHA, _archive, _GitHub
 
 from ge_api import deps
+from ge_api.db.tables import RepoSource
 from ge_api.routers import refinement_edd
 from ge_api.services import refinement_service
 from ge_api.services.refinement_service import RefinementService
 from ge_api.settings import ApiSettings
+from ge_core import github_app
 from ge_core.ports.identity import Principal
 
 BOARD = "board-1"
 ONE = f"/refinement/edd/boards/{BOARD}"
+SCAN = f"{ONE}/repos/scan-repo"
+GENERATE = f"{ONE}/generate"
+REMOVE = f"{ONE}/repos/Repo.v1-2"
+SOURCE, SECOND = str(UUID(int=20)), str(UUID(int=21))
+SELECTOR = {"repo_source_id": SOURCE, "folder": "app", "ref": "topic/ui"}
+ACTIONS = [
+    ("POST", SCAN, SELECTOR),
+    ("POST", GENERATE, {"repos": [SELECTOR]}),
+    ("DELETE", REMOVE, None),
+]
+PRIVATE = "print('private source')"
 BRIEF = f"{ONE}/brief"
 DOCUMENT = {"id": BOARD, "name": "Nightly"}
 PREVIEWS = [BRIEF, f"{ONE}/validate", f"{ONE}/scaffold-preview"]
@@ -29,6 +53,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 class Boards(Presses):
     """The app with the EDD router mounted over the same mocked service."""
+
+    github: _GitHub | None = None
 
     async def ask(
         self,
@@ -44,6 +70,8 @@ class Boards(Presses):
         app.include_router(refinement_edd.router)
         app.state.api_settings = settings
         app.state.services = self.services
+        if self.github:
+            app.state.github_app = self.github.app
         app.state.refinement_service = RefinementService(
             settings, httpx.MockTransport(self._service)
         )
@@ -257,7 +285,12 @@ async def test_a_key_cannot_change_a_board(boards: Boards) -> None:
     assert (answer.status_code, boards.calls) == (403, [])
 
 
-async def test_nobody_signed_in_is_refused(boards: Boards) -> None:
+@pytest.mark.parametrize(
+    ("method", "path", "body"), [("GET", "/refinement/edd/boards", None), *ACTIONS]
+)
+async def test_nobody_signed_in_is_refused(
+    boards: Boards, method: str, path: str, body: Any
+) -> None:
     """Break: a board list given to a caller the app does not know."""
 
     def nobody() -> Principal:
@@ -273,7 +306,7 @@ async def test_nobody_signed_in_is_refused(boards: Boards) -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        answer = await client.get("/refinement/edd/boards")
+        answer = await client.request(method, path, json=body)
     assert answer.status_code == 401
 
 
@@ -306,7 +339,348 @@ def test_the_document_lists_the_edd_routes() -> None:
         f"PUT {one}",
         f"DELETE {one}",
         f"POST {one}/iterations",
+        f"POST {one}/repos/scan-repo",
+        f"POST {one}/generate",
+        f"DELETE {one}/repos/{{repo_id}}",
         f"POST {one}/brief",
         f"POST {one}/validate",
         f"POST {one}/scaffold-preview",
     }
+
+
+@pytest.fixture
+async def connected(
+    boards: Boards, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[_GitHub]:
+    """Give the owner two repositories served by a GitHub mock transport."""
+    monkeypatch.setattr(github_app, "app_jwt", lambda _config: "test-app-jwt")
+    github = _GitHub()
+    boards.github = github
+    github.routes[_ARCHIVE] = (
+        200,
+        _archive(
+            {
+                "app/main.py": PRIVATE.encode(),
+                "app/.env": b"SECRET=hidden",
+                "other.py": b"pass",
+            }
+        ),
+    )
+    for source, repo in [(SOURCE, 22), (SECOND, 23)]:
+        boards.store.rows.append(
+            RepoSource(
+                source_id=UUID(source),
+                owner_id=OWNER.user_id,
+                installation_id=11,
+                github_repo_id=repo,
+                github_user_id=33,
+                full_name=f"stored/old-{repo}",
+                default_branch="old",
+                manifest_path="se.toml",
+                created_at=NOW,
+            )
+        )
+    github.routes.update(
+        {
+            "/repositories/23": (
+                200,
+                {
+                    "id": 23,
+                    "full_name": "owner/tools",
+                    "default_branch": "stable",
+                    "private": True,
+                },
+            ),
+            "/repos/owner/tools/collaborators/alice/permission": (
+                200,
+                {"permission": "read"},
+            ),
+            "/repos/owner/tools/git/ref/heads/stable": (
+                200,
+                {"object": {"sha": "b" * 40}},
+            ),
+            "/repos/owner/tools/tarball/" + "b" * 40: (
+                200,
+                _archive({"tool.py": b"pass"}),
+            ),
+        }
+    )
+    boards.answer = _ok
+    async with github.client:
+        yield github
+
+
+async def test_scan_attaches_filtered_branch(
+    boards: Boards, connected: _GitHub
+) -> None:
+    """Send the authorized folder and branch tip under an acting owner claim."""
+    connected.routes.pop("/repos/owner/repo/git/ref/heads/main")
+    answer = await boards.ask(
+        "POST", SCAN, {**SELECTOR, "role": "template", "notes": "seed"}
+    )
+    assert (answer.status_code, answer.json()) == (200, DOCUMENT)
+    (call,) = boards.calls
+    assert (call.method, call.url.path) == (
+        "POST",
+        f"/v1/edd/boards/{BOARD}/repos/scan-tree",
+    )
+    claim = _claim(call)
+    assert (claim["sub"], claim["owner"], claim["may_act"], claim["workflows"]) == (
+        OWNER.user_id,
+        OWNER.user_id,
+        True,
+        [],
+    )
+    assert json.loads(call.content) == {
+        "repo_name": "owner/repo",
+        "files": {"main.py": PRIVATE},
+        "source_id": SOURCE,
+        "commit_sha": _SHA,
+        "logical_path": f"{SOURCE}/branch/topic%2Fui/app",
+        "role": "template",
+        "notes": "seed",
+    }
+    assert boards.store.log == [
+        "read",
+        "commit",
+        "call",
+        "notify refinement_evals:owner",
+        "commit",
+    ]
+
+
+@pytest.mark.parametrize("placeholder", [None, False])
+async def test_generate_from_owner_sources(
+    boards: Boards, connected: _GitHub, placeholder: bool | None
+) -> None:
+    """Keep source order and omitted roles in the generation request."""
+    sent: dict[str, Any] = {"repos": [{"repo_source_id": SECOND}, SELECTOR]}
+    if placeholder is not None:
+        sent["include_agent_placeholder"] = placeholder
+    answer = await boards.ask("POST", GENERATE, sent)
+    assert answer.status_code == 200
+    (call,) = boards.calls
+    assert (call.method, call.url.path, _claim(call)["may_act"]) == (
+        "POST",
+        f"/v1/edd/boards/{BOARD}/generate-from-trees",
+        True,
+    )
+    assert json.loads(call.content) == {
+        "repos": [
+            {
+                "source_id": SECOND,
+                "repo_name": "owner/tools",
+                "logical_path": f"{SECOND}/default",
+                "commit_sha": "b" * 40,
+                "files": {"tool.py": "pass"},
+                "notes": "",
+            },
+            {
+                "source_id": SOURCE,
+                "repo_name": "owner/repo",
+                "logical_path": f"{SOURCE}/branch/topic%2Fui/app",
+                "commit_sha": _SHA,
+                "files": {"main.py": PRIVATE},
+                "notes": "",
+            },
+        ],
+        "include_agent_placeholder": placeholder is None,
+    }
+    assert boards.store.log == [
+        "read",
+        "commit",
+        "read",
+        "commit",
+        "call",
+        "notify refinement_evals:owner",
+        "commit",
+    ]
+
+
+@pytest.mark.parametrize("repo", ["Repo.v1-2", "a" * 129])
+async def test_remove_uses_board_repo_id_without_github(
+    boards: Boards, repo: str
+) -> None:
+    """Leave ID length to the service and notify once after removal."""
+    boards.answer = _ok
+    answer = await boards.ask("DELETE", f"{ONE}/repos/{repo}")
+    assert answer.status_code == 200
+    (call,) = boards.calls
+    assert (call.method, call.url.path, call.content, _claim(call)["may_act"]) == (
+        "DELETE",
+        f"/v1/edd/boards/{BOARD}/repos/{repo}",
+        b"",
+        True,
+    )
+    assert boards.store.log == ["call", "notify refinement_evals:owner", "commit"]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ACTIONS)
+async def test_repo_writes_require_browser_session(
+    boards: Boards, connected: _GitHub, method: str, path: str, body: Any
+) -> None:
+    """An API key cannot use a connected repo or change a board."""
+    answer = await boards.ask(
+        method, path, body, headers={"Authorization": "Bearer se_live"}
+    )
+    assert (answer.status_code, boards.calls, boards.store.log) == (403, [], [])
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ACTIONS)
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("readable", [True, False])
+async def test_repo_success_notifies_once(
+    boards: Boards,
+    connected: _GitHub,
+    method: str,
+    path: str,
+    body: Any,
+    named: bool,
+    readable: bool,
+) -> None:
+    """Notify once on a 200 even without a change header or readable body."""
+    headers = {"X-Refinement-Changed": "evals"} if named else {}
+    content = json.dumps(DOCUMENT) if readable else PRIVATE
+    boards.answer = lambda _: httpx.Response(200, content=content, headers=headers)
+    answer = await boards.ask(method, path, body)
+    assert answer.status_code == (200 if readable else 503)
+    assert PRIVATE not in answer.text
+    assert boards.store.log[boards.store.log.index("call") :] == [
+        "call",
+        "notify refinement_evals:owner",
+        "commit",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "body"), [(SCAN, SELECTOR), (GENERATE, {"repos": [SELECTOR]})]
+)
+async def test_admin_cannot_scan_another_owners_source(
+    boards: Boards, connected: _GitHub, path: str, body: Any
+) -> None:
+    """A foreign owner source is missing even for an admin."""
+    answer = await boards.ask("POST", path, body, who=ADMIN)
+    assert (answer.status_code, boards.calls, connected.archives) == (404, [], 0)
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        ("foreign", 404),
+        ("revoked", 409),
+        ("branch", 409),
+        ("down", 502),
+        ("archive", 422),
+    ],
+)
+async def test_invalid_second_source_prevents_generation(
+    boards: Boards, connected: _GitHub, failure: str, code: int
+) -> None:
+    """A failed second scan keeps both trees out of refinement."""
+    if failure == "foreign":
+        for row in boards.store.rows:
+            if isinstance(row, RepoSource) and row.source_id == UUID(SOURCE):
+                row.owner_id = SHAREE.user_id
+    elif failure == "revoked":
+        connected.routes[_ACCESS] = (200, {"permission": "none"})
+    elif failure == "branch":
+        connected.routes.pop("/repos/owner/repo/git/ref/heads/topic/ui")
+    elif failure == "down":
+        connected.routes[_ARCHIVE] = (503, PRIVATE.encode())
+    else:
+        connected.routes[_ARCHIVE] = (200, PRIVATE.encode())
+    sent = {"repos": [{"repo_source_id": SECOND}, SELECTOR]}
+    answer = await boards.ask("POST", GENERATE, sent)
+    assert (answer.status_code, boards.calls) == (code, [])
+    assert boards.store.log[:3] == ["read", "commit", "read"]
+    assert PRIVATE not in answer.text
+    assert not any(entry.startswith("notify") for entry in boards.store.log)
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (SCAN, {"repo_source_id": "bad"}),
+        (SCAN, {**SELECTOR, "role": "owner"}),
+        (SCAN, {**SELECTOR, "files": {}}),
+        (SCAN, {**SELECTOR, "folder": "../root"}),
+        (GENERATE, {"repos": []}),
+        (GENERATE, {"repos": [{**SELECTOR, "commit_sha": _SHA}]}),
+        (GENERATE, {"repos": [SELECTOR], "repo_ids": ["id"]}),
+    ],
+)
+async def test_invalid_repo_request(
+    boards: Boards, connected: _GitHub, path: str, body: Any
+) -> None:
+    """Refuse client-supplied tree data and malformed selectors before a scan."""
+    answer = await boards.ask("POST", path, body)
+    assert (answer.status_code, boards.calls, connected.archives) == (422, [], 0)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [f"{ONE}/repos/.invalid", f"{ONE}/repos/id%3Fquery", REMOVE.replace(BOARD, "Bad")],
+)
+async def test_bad_repo_address(boards: Boards, path: str) -> None:
+    """Do not forward an unsafe repository or board ID."""
+    answer = await boards.ask("DELETE", path)
+    assert (answer.status_code, boards.calls) == (404, [])
+
+
+@pytest.mark.parametrize(
+    ("path", "body"), [(SCAN, SELECTOR), (GENERATE, {"repos": [SELECTOR]})]
+)
+@pytest.mark.parametrize("code", [402, 404, 409, 422, 503])
+async def test_repo_refusal_hides_file_text(
+    boards: Boards,
+    connected: _GitHub,
+    caplog: pytest.LogCaptureFixture,
+    path: str,
+    body: Any,
+    code: int,
+) -> None:
+    """A service refusal must not echo a source line via a printable summary or logs."""
+    boards.answer = lambda _: httpx.Response(
+        code,
+        json={
+            "error": "not_found" if code == 404 else "bad_request",
+            "summary": PRIVATE,
+        },
+    )
+    answer = await boards.ask("POST", path, body)
+    assert answer.status_code == code
+    assert PRIVATE not in answer.text and PRIVATE not in caplog.text
+    assert len(boards.calls) == 1
+
+
+async def test_headerless_workflow_success_keeps_its_own_notification_rule(
+    boards: Boards,
+) -> None:
+    """A workflow press still needs the change header to name its updates."""
+    boards.answer = lambda _: httpx.Response(200, json={"format": 1, "lanes": []})
+    answer = await boards.press(OWNER, *SWITCH)
+    assert answer.status_code == 200
+    assert not any(entry.startswith("notify") for entry in boards.store.log)
+
+
+async def test_sibling_branch_and_folder_keep_distinct_identities(
+    boards: Boards, connected: _GitHub
+) -> None:
+    """A branch slash cannot turn a second shelf into a refresh of the first."""
+    connected.routes["/repos/owner/repo/git/ref/heads/topic"] = (
+        200,
+        {"object": {"sha": _SHA}},
+    )
+    sibling = {**SELECTOR, "ref": "topic", "folder": "ui/app"}
+    for pair in ([SELECTOR, sibling], [sibling, SELECTOR]):
+        answer = await boards.ask("POST", GENERATE, {"repos": pair})
+        assert answer.status_code == 200
+    paths = [
+        [r["logical_path"] for r in json.loads(call.content)["repos"]]
+        for call in boards.calls
+    ]
+    assert paths[0] == [
+        f"{SOURCE}/branch/topic%2Fui/app",
+        f"{SOURCE}/branch/topic/ui/app",
+    ]
+    assert paths[1] == paths[0][::-1]

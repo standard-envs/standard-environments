@@ -1,0 +1,18 @@
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T05:05:34.897450Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 against refinement_edd routes, refinement_service request and response handling, refinement_claim signing, session and repository checks, live_changes and eval page subscriptions. Compared the tree payloads with the companion EDD handlers."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T05:06:46.826774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for EDD, refinement, live-events, repo.source, whiteboard, GitHub and tasks.json. Only the live-events.md source matched. Checked the header without rereading documentation persistence or its implementation."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T05:23:34.048585Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 after integrating the planner changes. Compared default read and preview refusals and EDD notification timing with refinement_service and the EDD and planner routers."

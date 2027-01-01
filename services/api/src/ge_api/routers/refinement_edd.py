@@ -4,19 +4,27 @@ from __future__ import annotations
 
 import re
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
+from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_api.deps import (
     CurrentUser,
     DbSession,
+    Github,
     Refinement,
     SessionUser,
     require_refinement,
 )
 from ge_api.services.live_changes import notify_refinement
 from ge_api.services.refinement_claim import OwnedWorkflows
+from ge_api.services.refinement_service import NOT_ACCEPTED
+from ge_api.services.repo_sources import RepoSourceNotFound, SourceUnavailable
+from ge_api.services.repo_tree_scan import scan_repo_tree
+from ge_core.github_app import GithubFileMissing
 
 router = APIRouter(
     prefix="/refinement/edd",
@@ -26,6 +34,7 @@ router = APIRouter(
 
 #: What is safe in the service's address. How long an id may be is the service's rule.
 BOARD_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
+REPO_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 NO_SUCH_BOARD = "Board not found"
 _NO_BOARD: dict[int | str, dict[str, Any]] = {
     404: {"description": "Board not found, or refinement is not set up"}
@@ -68,6 +77,25 @@ class CreateBoard(_Sent):
     goal: str = ""
     template_id: str | None = None
     template_repo: str | None = None
+
+
+class ScanRepoRequest(_Sent):
+    """A connected GitHub source and the branch and folder to scan."""
+
+    repo_source_id: UUID
+    folder: str | None = None
+    ref: str | None = None
+    role: Literal["target_repo", "template", "legacy_agent", "recon_notes"] | None = (
+        None
+    )
+    notes: str = ""
+
+
+class GenerateBoard(_Sent):
+    """The repositories for whole-board generation."""
+
+    repos: list[ScanRepoRequest] = Field(min_length=1)
+    include_agent_placeholder: bool = True
 
 
 class LogIteration(_Sent):
@@ -220,6 +248,142 @@ async def delete_board(
     )
 
 
+async def _scan(
+    sent: ScanRepoRequest, principal: SessionUser, session: DbSession, github: Github
+) -> dict[str, Any]:
+    """Read a branch tip under the caller's GitHub access and build a shelf entry."""
+    try:
+        tree = await scan_repo_tree(
+            session,
+            principal,
+            github,
+            sent.repo_source_id,
+            folder=sent.folder,
+            ref=sent.ref,
+        )
+    except RepoSourceNotFound:
+        raise HTTPException(404, "Repository source not found") from None
+    except (SourceUnavailable, GithubFileMissing):
+        raise HTTPException(
+            409, "The repository or branch is no longer available."
+        ) from None
+    except httpx.HTTPError:
+        raise HTTPException(502, "Could not read the repository from GitHub.") from None
+    except ValueError:
+        raise HTTPException(
+            422, "Invalid repository path, branch or archive."
+        ) from None
+
+    # Escape branch slashes so they cannot move the folder boundary.
+    branch = "default" if sent.ref is None else "branch/" + quote(sent.ref, safe="")
+    path = f"{tree.source_id}/{branch}"
+    return {
+        "repo_name": tree.full_name,
+        "files": tree.files,
+        "source_id": str(tree.source_id),
+        "commit_sha": tree.commit_sha,
+        "logical_path": f"{path}/{quote(tree.folder)}" if tree.folder else path,
+        **sent.model_dump(include={"role", "notes"}, exclude_none=True),
+    }
+
+
+async def _send_trees(
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+    path: str,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """Keep service refusal summaries private because they could quote file contents."""
+    try:
+        return await _change(
+            principal, session, refinement, "POST", path, body, missing=NO_SUCH_BOARD
+        )
+    except HTTPException as exc:
+        if exc.status_code in (402, 409, 422):
+            raise HTTPException(exc.status_code, NOT_ACCEPTED) from None
+        raise
+
+
+@router.post(
+    "/boards/{board_id}/repos/scan-repo",
+    summary="Attach or refresh one GitHub repository on an EDD board",
+    responses={**_NO_BOARD, **_REFUSED},
+)
+async def scan_repo(
+    board_id: BoardId,
+    sent: ScanRepoRequest,
+    principal: SessionUser,
+    session: DbSession,
+    github: Github,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Refresh the repository shelf without regenerating the board."""
+    tree = await _scan(sent, principal, session, github)
+    return await _send_trees(
+        principal,
+        session,
+        refinement,
+        f"/v1/edd/boards/{board_id}/repos/scan-tree",
+        tree,
+    )
+
+
+@router.post(
+    "/boards/{board_id}/generate",
+    summary="Generate an EDD board from connected GitHub repositories",
+    responses={**_NO_BOARD, **_REFUSED},
+)
+async def generate_board(
+    board_id: BoardId,
+    sent: GenerateBoard,
+    principal: SessionUser,
+    session: DbSession,
+    github: Github,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Send the whole set once every repository has been authorized and scanned."""
+    repos = [await _scan(repo, principal, session, github) for repo in sent.repos]
+    return await _send_trees(
+        principal,
+        session,
+        refinement,
+        f"/v1/edd/boards/{board_id}/generate-from-trees",
+        {"repos": repos, "include_agent_placeholder": sent.include_agent_placeholder},
+    )
+
+
+@router.delete(
+    "/boards/{board_id}/repos/{repo_id}",
+    summary="Remove a repository from an EDD board",
+    responses={
+        404: {
+            "description": "Board or repository not found, or refinement is not set up"
+        }
+    },
+)
+async def remove_repo(
+    board_id: BoardId,
+    repo_id: str,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Detach a board repository by its shelf ID."""
+    missing = "Board or repository not found"
+    if not REPO_ID_RE.fullmatch(repo_id):
+        raise HTTPException(404, missing)
+    return await _change(
+        principal,
+        session,
+        refinement,
+        "DELETE",
+        f"/v1/edd/boards/{board_id}/repos/{repo_id}",
+        None,
+        missing=missing,
+    )
+
+
 @router.post(
     "/boards/{board_id}/iterations",
     response_model=dict[str, Any],
@@ -332,5 +496,6 @@ async def _change(
         body,
         tell,
         method=method,
+        notify_on_ok=True,
         missing=missing,
     )

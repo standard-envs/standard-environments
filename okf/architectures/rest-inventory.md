@@ -119,6 +119,10 @@ STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as 
 
 STA-2071 (2027-01-01) adds ten operations tagged `refinement` under `/refinement/edd`. STA-2079 calls all ten from `web/src/data/edd-client.ts`, so the three GETs are `page-read` and the four mutations stay `write`. Three of the reads are POSTs that store nothing (`brief`, `validate`, `scaffold-preview`), so each has a `routes` mark, and the same call moves them to `page-read`.
 
+STA-2089 adds three EDD writes under `/refinement/edd/boards/{board_id}`.
+The inventory lists `edd-client.ts` for POST `repos/scan-repo`, POST `generate`
+and DELETE `repos/{repo_id}` because the board helper appends a variable suffix.
+
 STA-2072 (2027-01-01) adds seven Eval Planner operations tagged `refinement`: four reads
 and three `write` routes. STA-2091 calls all seven from
 `web/src/data/eval-planner-client.ts`, so the four reads are `page-read`.

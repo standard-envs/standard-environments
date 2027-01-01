@@ -243,6 +243,7 @@ class RefinementService:
         team_problems: bool = False,
         artifact_write: bool = False,
         gzip_body: AsyncIterator[bytes] | None = None,
+        notify_on_ok: bool = False,
         method: Literal["POST", "PUT", "DELETE"] = "POST",
         may_act: bool | None = None,
         conflict_version: bool = False,
@@ -270,10 +271,11 @@ class RefinementService:
             raise _unavailable(workflows, exc) from None
         named = reply.headers.get(_CHANGED)
         if named is not None:
-            # Every 200 of an action names what changed, by the service's contract:
-            # the workflow, then the rounds. The service sends no empty name.
+            # The first name is the workflow or subject, followed by any rounds.
             await changed([name.strip() for name in named.split(",")[1:]])
-        elif reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
+        elif (notify_on_ok and reply.status_code == httpx.codes.OK) or (
+            reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR
+        ):
             await changed([])
         if gzip_body is not None:
             _refuse(reply, missing, 401, 403, 413)
@@ -305,7 +307,11 @@ class RefinementService:
         try:
             return _records(reply)
         except _NoAnswer as exc:
-            if reply.status_code == httpx.codes.OK and named is None:
+            if (
+                not notify_on_ok
+                and named is None
+                and reply.status_code == httpx.codes.OK
+            ):
                 await changed([])
             raise _unavailable(workflows, exc) from None
 
