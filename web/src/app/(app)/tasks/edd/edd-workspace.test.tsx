@@ -291,7 +291,7 @@ describe("EddWorkspace", () => {
       total_bytes: 2048,
       files: ["docker-compose.yaml", "SEED_AGENT_PROMPT.md"],
       file_sizes: { "docker-compose.yaml": 1024, "SEED_AGENT_PROMPT.md": 1024 },
-      services: [{ name: "billing-db", backing: "postgres", port: 18101, seed_ready: true }],
+      services: [{ service_name: "billing-db", backing: "postgres", container_port: 5432, host_port: null, seed_ready: true }],
       validation: { verdict: "ready", checks: [] },
       seed_prompt_markdown: "# Seed Prompt\n\nStart billing-db first.",
     });
@@ -590,6 +590,25 @@ describe("EddWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Log iteration" }));
 
     await waitFor(() => expect(logSpy).toHaveBeenCalledWith("payments-eval", expect.objectContaining({ path_results: { "path-1": "fail" } })));
+  });
+
+  it.each(["services", "validation"])("lists the service's own service records from a preview's %s", async (place) => {
+    const user = userEvent.setup();
+    const services = [
+      { service_name: "billing-db", backing: "postgres", container_port: 5432, host_port: null, seed_ready: true },
+      { service_name: "stripe-api", backing: "http_stub", container_port: 8080, host_port: 18101, seed_ready: false },
+    ];
+    vi.spyOn(eddClient, "validateEddBoard").mockResolvedValue({ ok: true, verdict: "ready", checks: [] });
+    vi.spyOn(eddClient, "previewEddScaffold").mockResolvedValue({
+      port_base: 18100, files: [], ...(place === "services" && { services }),
+      validation: { verdict: "ready", checks: [], ...(place === "validation" && { services }) },
+    });
+
+    renderWorkspace();
+    await user.click(await screen.findByRole("button", { name: "Validate & Compose" }));
+
+    expect((await screen.findByText("stripe-api")).closest("tr")).toHaveTextContent("stripe-apihttp stub18101Needs seed");
+    expect(screen.getByText("billing-db").closest("tr")).toHaveTextContent("billing-dbpostgres—Ready");
   });
 
   it("never shows one port base's preview under another", async () => {

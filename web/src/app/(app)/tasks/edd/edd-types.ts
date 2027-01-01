@@ -192,14 +192,16 @@ export function parseScaffoldPreview(data: EddScaffoldPreviewResponse) {
   const fileSizes: Record<string, number> = {};
   for (const [k, v] of Object.entries(rawSizes)) if (typeof v === "number") fileSizes[k] = v;
   const files = Array.isArray(data.files) ? data.files.filter((f): f is string => typeof f === "string") : Object.keys(fileSizes).sort();
-  const services = Array.isArray(data.services)
-    ? data.services.map(asRecord).filter((s): s is Record<string, unknown> => Boolean(s && typeof s.name === "string")).map((s) => ({
-      name: String(s.name), backing: asString(s.backing, "http_mock"),
-      port: typeof s.port === "number" ? s.port : null,
+  const validation = asRecord(data.validation);
+  // The hosted service names the services once, inside the validation.
+  const rawServices = data.services ?? validation?.services;
+  const services = Array.isArray(rawServices)
+    ? rawServices.map(asRecord).filter((s): s is Record<string, unknown> => Boolean(s && typeof s.service_name === "string")).map((s) => ({
+      name: String(s.service_name), backing: asString(s.backing, "http_stub"),
+      port: typeof s.host_port === "number" ? s.host_port : null,
       seed_ready: typeof s.seed_ready === "boolean" ? s.seed_ready : undefined,
     }))
     : [];
-  const validation = asRecord(data.validation);
   return {
     portBase: typeof data.port_base === "number" ? data.port_base : undefined,
     verdict: asString(validation?.verdict),

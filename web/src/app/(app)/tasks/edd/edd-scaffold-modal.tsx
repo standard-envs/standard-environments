@@ -147,7 +147,7 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
                   <div className="overflow-x-auto rounded-[10px] border border-border-soft">
                     <table className="w-full border-collapse text-left text-[12px]">
                       <thead className="bg-elev font-mono text-[10.5px] uppercase tracking-[0.06em] text-faint">
-                        <tr><th className="px-3 py-2">Service</th><th className="px-3 py-2">Backing</th><th className="px-3 py-2">Port</th><th className="px-3 py-2">Seed</th></tr>
+                        <tr><th className="px-3 py-2">Service</th><th className="px-3 py-2">Backing</th><th className="px-3 py-2">Host port</th><th className="px-3 py-2">Seed</th></tr>
                       </thead>
                       <tbody className="divide-y divide-border-soft">
                         {scaffold.services.map((svc) => (
