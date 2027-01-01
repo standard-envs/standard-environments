@@ -60,3 +60,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched okf/graph.json: adr-0128 sources_from refinement-client.ts at line 118441. Did not read the note body; the change adds no team-draft behavior."
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:31:31.992932Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR after restoring the save and delete paragraph from origin/main lines 44-47; the state-pack paragraph at lines 44-48 stays"
+  details: "Restored the browser-session paragraph the rebase dropped"

@@ -47,6 +47,10 @@ A state-pack manifest adds the pack's opening fields: `gym`, `project`,
 artifacts view shows those fields for a state pack and labels the copy
 **Browse & pull only**. That label is not permission to run the pack.
 
+Require the owner's browser session for saves and deletions. Send a request
+UUID with each change so the owner can retry it after a lost response. Pin a
+plan save to the draft version and a deletion to the manifest revision.
+A build save selects the task by UUID.
 
 ## Consequences
 

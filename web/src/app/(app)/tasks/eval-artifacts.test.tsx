@@ -376,7 +376,6 @@ it("renders a state pack that omits privacy and readiness, and recovers a missin
     throw new Error(`unexpected path ${pathname}`);
   });
 
-  const user = userEvent.setup();
   renderLibrary("/tasks?section=eval-library&view=artifacts&artifact=state-packs/bare-pack");
   const overview = await screen.findByRole("region", { name: "State pack overview" });
   expect(within(overview).getByText("Browse & pull only")).toBeVisible();
@@ -389,7 +388,6 @@ it("renders a state pack that omits privacy and readiness, and recovers a missin
   cleanup();
   renderLibrary("/tasks?section=eval-library&view=artifacts&artifact=state-packs/missing");
   expect(await screen.findByText("Eval artifact not found.")).toBeVisible();
-  void user;
 });
 
 const NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again.";
