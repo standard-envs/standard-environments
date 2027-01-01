@@ -89,7 +89,7 @@ export function WorkflowFolder({ workflowId, requireRefinement = true, children 
         {folder.isError ? (
           <Failure text="Could not load this workflow." onRetry={retry} />
         ) : (
-          <p role="status" className="font-mono text-[11px] text-faint">Loading workflow…</p>
+          <p role="status" className="text-xs text-faint">Loading workflow…</p>
         )}
       </div>,
     );
@@ -297,7 +297,7 @@ function LaneList({
         {query.isError ? (
           <Failure text="Could not load this workflow's lanes." onRetry={retry} />
         ) : (
-          <p className="font-mono text-[11px] text-faint">Loading lanes…</p>
+          <p className="text-xs text-faint">Loading lanes…</p>
         )}
         <UploadedGroups groups={groups} />
       </>
@@ -322,7 +322,7 @@ function LaneList({
       ) : null}
       {shown.length > 0 ? <LaneLegend /> : null}
       {shown.length > 0 ? (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border-soft">
           {shown.map(({ name, lane }) => (
             <WorkflowLaneRow
               key={name}
@@ -339,11 +339,11 @@ function LaneList({
           ))}
         </ul>
       ) : entries.length > 0 ? (
-        <p className="font-mono text-[11px] text-faint">
+        <p className="text-xs text-faint">
           Every lane is off: untick Hide to see them.
         </p>
       ) : !query.isError ? (
-        <p className="font-mono text-[11px] text-faint">No runs yet.</p>
+        <p className="text-xs text-faint">No runs yet.</p>
       ) : null}
       <UploadedGroups groups={groups} />
     </>

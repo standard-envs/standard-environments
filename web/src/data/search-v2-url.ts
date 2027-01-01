@@ -7,6 +7,7 @@ import { BENCHMARK_TASK_SEARCH_PATH } from "@/lib/benchmark-views";
 
 import { trimSearchSeparators } from "./dataset-facets-zero";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
+import { normalizeZeroSearchWords } from "./zero-search-codec";
 
 /** Shared URL state for Benchmark and Task Search v2 pages. */
 export interface RankedUrlState {
@@ -150,9 +151,9 @@ export function hasAnySearchV2Filter(filters: SearchFilterState): boolean {
   );
 }
 
-/** True when `/benchmarks` should query Search v2 instead of Zero Browse mode. */
+/** Select ranked Zero reads for keywords, advanced filters or multi-select taxonomy. */
 export function shouldUseRankedBenchmarkSearch(state: RankedUrlState): boolean {
-  if (state.q.length > 0) return true;
+  if (normalizeZeroSearchWords(state.q).length > 0) return true;
   if (hasAdvancedSearchV2Filters(state.filters)) return true;
   return state.filters.domain.length > 1 || state.filters.capability.length > 1;
 }

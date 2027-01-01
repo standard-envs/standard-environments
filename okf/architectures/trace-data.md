@@ -66,8 +66,8 @@ sources:
   - resource: "web/src/components/workflow-lane-row.tsx"
   - resource: "web/src/components/workflow-lane-delete.tsx"
   - resource: "web/src/components/workflow-proxy-line.tsx"
-  - resource: "web/src/app/(app)/tasks/workflows/layout.tsx"
-  - resource: "web/src/app/(app)/tasks/workflows/workflows-nav-shell.tsx"
+  - resource: "web/src/components/app-sidebar.tsx"
+  - resource: "web/src/lib/nav.ts"
   - resource: "web/src/app/(app)/tasks/workflows/workflow-addresses.ts"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/page.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/settings/page.tsx"
@@ -90,6 +90,9 @@ sources:
   - resource: "web/src/data/refinement-status-client.ts"
   - resource: "web/src/components/refinement-availability.tsx"
   - resource: "web/src/app/(app)/tasks/evals-list.tsx"
+  - resource: "web/src/app/(app)/tasks/eval-artifacts.tsx"
+  - resource: "web/src/app/(app)/tasks/eval-artifact-write.ts"
+  - resource: "web/src/app/(app)/tasks/edd/edd-library.tsx"
   - resource: "web/src/app/(app)/tasks/evals/[evalId]/eval-files.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/page.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.tsx"
@@ -104,7 +107,7 @@ covers:
   - "web/src/components/workflow-lane-row.test.tsx"
   - "web/src/data/workflow-runs-client.test.ts"
   - "web/src/app/(app)/tasks/workflows/workflow-route-ids.test.tsx"
-  - "web/src/app/(app)/tasks/workflows/workflows-nav-shell.test.tsx"
+  - "web/src/components/app-sidebar.test.tsx"
   - "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.test.tsx"
   - "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.test.tsx"
   - "packages/ge-core/tests/test_trace_convert.py"
@@ -140,6 +143,7 @@ covers:
   - "web/src/components/refinement-availability.test.tsx"
   - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.test.tsx"
   - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-compare.test.tsx"
+  - "web/src/app/(app)/tasks/eval-artifacts.test.tsx"
   - "services/api/tests/test_refinement_status.py"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
   - "services/api/tests/test_trace_uploads.py"
@@ -836,8 +840,8 @@ no further call. They answer 404 while `GE_API_REFINEMENT_SERVICE_URL` is empty.
 settings and the key are in [the runbook](../runbooks/refinement-service.md).
 
 `GET /refinement/status` requires an authenticated caller and returns `configured` from
-whether the app has a service URL; it does not check service reachability. Refinements, Evals
-and the Eval library read this first: false shows `Refinement is not switched on yet.` without mounting
+whether the app has a service URL; it does not check service reachability. Refinements, Evals,
+Eval planner and the Eval library read this first: false shows `Refinement is not switched on yet.` without mounting
 their lists or live subscriptions. A status refusal with 401 or 403 shows an access message;
 other status errors offer Retry. The page keeps the last answer (on, off or refused) while it
 reads the status again and when that read fails, so a loaded list and its live subscription stay
@@ -956,6 +960,113 @@ answers 404 `Eval not found` before calling the service. Invalid filters answer 
 an unconfigured service answers 404, and an unreachable or erroring service answers 503
 with the same sentence as the other refinement reads.
 
+**Saved Eval library artifacts** ([ADR-0132](../adrs/adr-0132-eval-library-artifacts.md)).
+For every lane, `GET /refinement/eval-artifacts` signs the caller as owner with no
+workflows. It forwards supplied `section`, `q`, `before` and positive `limit` values.
+The service accepts up to 500 items per page and defaults to 50. Send
+`next` back as `before` with the same filters. The section is `eval-plans`, `edd`,
+`state-packs` or `eval-builds`. Append `/{section}/{id}` to read the manifest.
+The app checks IDs against `^[a-z0-9][a-z0-9._-]*$`. The service enforces the
+96-character maximum. Append `/file` with `path` for a preview or
+`/archive` for a streamed gzip tar. Both require the manifest's `revision` as 64
+lowercase hexadecimal digits. A pack lists `files` and `scenario_files` separately. For `state-packs` the
+manifest also carries `gym`, `project`, `save_id`, `captured_at`, `repo`
+(`work_repo`, `base_ref`, `base_sha`, `issue_count`) and `privacy` (`tier`,
+`sanitized`, `redacted`, `contains_db_dump`, `excluded_count`).
+
+Without a service address these routes return 404. With one, an anonymous request
+gets 401. Missing and foreign artifacts both give 404. A changed revision or
+unavailable artifact gives 409, invalid selectors give 422 and a service outage
+before streaming gives 503. Discard a download that breaks off.
+
+With refinement configured, `POST /refinement/eval-artifacts/state-packs/{pack_id}/save`
+accepts a session or a personal API key for a contributor, dev or admin.
+Workflow keys get 403. The app signs the caller as acting owner with no
+workflows. Send a query UUID `request_id` and a raw `application/gzip` tar.
+The bridge and API stop uploads over 16 MiB with 413. Invalid IDs, UUIDs or
+media types give 422. Retry with the same UUID and bytes after a lost response.
+
+`se eval push state-packs <source_dir> [--id ID] [--json]` checks the manifest ID
+against the folder name or supplied ID and requires `privacy.sanitized` to be
+true. It verifies the files and SHA-256 digests in both tables, preserves
+scenario executability in the tar and prints a pull command pinned to the
+returned revision.
+
+On every lane, the following POSTs under `/refinement/eval-artifacts` require
+a browser session (API keys get 403). The app signs for the caller as acting
+owner with no workflows. Send a UUID `request_id` and reuse it with the same
+body to retry a lost response. Extra fields and duplicate aliases give 422.
+
+- `/eval-plans/{plan_id}/save` takes the draft's nonnegative integer
+  `expected_version`. Plan IDs match `^[a-z0-9][a-z0-9_-]*$`. Optional fields
+  are `artifact_id`, `include_scaffold` (default true), `gym_id`, `world`
+  (`captured` or `invented`) and `state_pack_id` (alias `state_pack`).
+  Omit the pack to use the draft's link or send null to save without it.
+- `/edd/{board_id}/save` takes an [EDD board ID](../adrs/adr-0133-hosted-edd-whiteboard.md)
+  and returns 404 for an invalid ID. Optional fields are `artifact_id` (string or null),
+  `include_scaffold` (boolean, default true) and `port_base` (integer from 1024 to
+  64500 or null). The web client expects section `edd`, `id` and `revision` in the receipt.
+- `/eval-builds/{task_id}/save` takes a task UUID and just the request ID.
+- `/{section}/{id}/delete` takes `confirm` set to JSON true and the manifest's
+  64 lowercase hexadecimal digits as `expected_version` (alias `revision`).
+
+On 409, `detail` carries `error: newer_version`, an integer `version` and a safe
+`summary` for a stale draft with a version number. Other conflicts give a
+sentence or a code (`request_conflict`, `artifact_unavailable`, `artifact_in_use`,
+`revision_changed`). An unreadable success gives 503 and still sends the
+[owner's eval notice](live-events.md).
+
+Inside `/tasks?section=eval-library`, `EvalLibrary` (`eval-library.tsx`, STA-2073) keeps
+**Tasks** as the default view and adds a URL-synced **Saved artifacts** view
+(`view=artifacts`, optional `artifactSection` and `artifact=<section>/<id>`) using two
+buttons whose pressed state identifies the current view. The view is backed by
+`EvalArtifacts` (`eval-artifacts.tsx`) and `refinement-client.ts`. Section pills show
+counts when the unfiltered list has data. When a valid `artifactSection` filter is active,
+`selectionForSection` drops a selected artifact from a different section when parsing the
+URL (`parseLibraryUrl`) and clears it in both view state and URL updates (`updateNav`,
+STA-2114); `All` and an invalid `artifactSection` keep the selected artifact. Manifest detail renders `files` and `scenario_files`
+separately for `state-packs` with a copyable `se eval pull <section> <id> --revision <revision>`
+command. A state pack also renders `EvalArtifactPackOverview`
+(`eval-artifact-pack-overview.tsx`, STA-2090): Sanitized or Unsanitized when
+`privacy.sanitized` is boolean, the privacy tier, Redacted and Contains database
+dump when those flags are set, and a fixed **Browse & pull only** chip that does
+not authorize running an eval. Contents counts `initial_state/` files, scenario
+files and executable scenario entries, shows `repo.issue_count` when it is a
+non-negative integer, and marks `initial_state/application.dump`,
+`initial_state/prior-job.json` and `*.bundle` paths present or absent. Inline
+previews render API-returned text or `binary`/`truncated`/`withheld`
+states with **Reload manifest** when an initial preview returns 409 or 404. A failed
+manifest reload leaves the preview as it was. A successful reload with the same revision
+retries the selected preview.
+A failed Show more request retries its page cursor. The pull command requires a matching
+manifest section and ID and a 64-digit lowercase hexadecimal revision. It quotes each
+selector as a shell argument.
+`refinement_evals:<user_id>` refreshes the list and open manifest. The preview key includes
+the selected file's revision and sits outside that refresh. If an explicit preview refetch
+fails and leaves cached data, the preview stays visible with **Retry**.
+
+On every lane, the owner artifact manifest offers **Delete** once the read validates
+the selected section, ID and revision. The dialog displays a revision prefix and
+pins the full revision and request UUID. **Keep** closes the dialog. **Retry delete**
+resubmits the same request after a network failure, an unreadable success, a 408,
+429 or 5xx response. Reopening the dialog on the still-open manifest keeps that
+retry available with its original UUID and revision. A revision conflict offers
+**Reload manifest** and requires fresh confirmation after that read succeeds. A failed reload keeps the conflict
+visible. Other refusals keep the selected manifest and dialog open. A successful
+delete evicts the manifest cache entry, invalidates the owner's saved lists and
+counts, clears the matching URL selection and shows **Artifact deleted.** (STA-2100).
+Selecting an artifact or changing the section or committed search clears the notice.
+The save and delete controls accept one submission at a time.
+
+In [Eval planner](../adrs/adr-0134-hosted-eval-planner.md), `refinement_evals:<user_id>`
+refreshes the owner's draft list and selected draft. Catalog queries use separate keys.
+A 401 or 403 on a draft read hides its cached content. A 503 keeps a loaded draft
+visible with Retry. The receipt links to Saved artifacts with `artifactSection=eval-plans`
+and the saved copy's ID in `artifact`.
+Convert, Seeds and Previews use the same selected draft and its read state. Traces
+reads the viewer's workflow list, filters it to owned workflows and refreshes that
+list on `trace_folders:<user_id>`. A session selection stays local to its workflow.
+
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
 UUID for owner-only isolation, and refreshes live on `refinement_evals:<user_id>`. Missing
@@ -968,6 +1079,17 @@ when `has_map`/`map_eval` is present), confirmed/unconfirmed publication history
 `safeHttpsUrl`-filtered PR links, gate rounds via `RoundLine` and `fetchEvalReasons`, and
 original task files via `TaskFilesBrowser` (`eval-files.tsx`) with `All files`/`Tests`
 filtering plus binary, >256 KB truncated, withheld, `still_running` and `files_lost` states.
+On every lane, the owner's task page offers **Save to library** once the task loads.
+**Retry save** reuses the request UUID after the same unconfirmed outcomes as deletion.
+Other write refusals leave the task details open. On success the page invalidates the
+owner's saved artifact queries and **Open saved artifact** opens the manifest with
+`view=artifacts`, `artifactSection=eval-builds` and the returned ID as `artifact` (STA-2100).
+On every lane, a loaded EDD board offers the same **Save to library** in a dialog with the
+scaffold and port base options (STA-2109). **Retry save** repeats the kept body after the same
+unconfirmed outcomes, until an option or the board's `updated_at` changes. Other refusals keep
+the options, and a 404 also re-reads the board. On success the page puts the receipt on the
+cached board and invalidates that board and the owner's saved artifact queries.
+**Open saved artifact** uses `artifactSection=edd` and the ID in the board's `eval_artifact`.
 When a confirmed publication receipt names an `evals/<name>` folder and repository ID (or
 legacy repository name), `EvalLibraryFilesSection` (`eval-library-compare.tsx`, STA-1899)
 adds lazy **Original**, **Current (Git)** and **Compare** views over `fetchCommittedEvalTree`
@@ -1925,12 +2047,14 @@ preserving objects that another live record or its manifest still references.
 ## The Workflows panel on Hub
 
 `/tasks?section=workflows` (the **Workflows** sidebar section on Hub) shows the
-Workflows panel (`web/src/components/agent-traces.tsx`, labeled "Workflows") for every signed-in
+Workflows panel (`web/src/components/agent-traces.tsx`, labeled "Workflows list") for every signed-in
 user. Neither the section nor a group's page checks the refinement plugin's
 launch switch or saved conversations. Both use the API's folder permissions
 on every lane. After the first successful folder list read, the section shows
 the upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the list,
-even when the list is empty. A failed first read shows an alert with Retry.
+even when the list is empty. The upload card includes the amber masking notice.
+A nonempty list has its own card with a divider between workflows.
+A failed first read shows an alert with Retry.
 The page labels trace folders as "workflows" (while keeping "folder" for local
 disk directory pickers). `CreateWorkflowForm` and `WorkflowSetupPanel`
 (`web/src/components/workflow-keys.tsx`) let any signed-in user create a

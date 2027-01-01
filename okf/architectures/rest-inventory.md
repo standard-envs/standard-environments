@@ -37,7 +37,7 @@ A POST that only reads and does not end in `/preview` is labelled `write` until 
 ## Call sites
 
 The ranked reads at `/search/benchmarks` and `/search/tasks` are both
-`page-read` with `src/data/search-v2-client.ts` as their call site. The
+`api-read` with no web data call site. The
 `search` root also makes the scanner list the relative `/search?q=…` in
 `docs-client.ts` under `unresolved`. That helper prepends `/docs` at runtime.
 
@@ -106,7 +106,34 @@ STA-1886 (2026-12-29) adds two operations tagged `refinement`, both called from 
 
 STA-1871 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/eval-library` and `GET /refinement/eval-library/{task_id}` (`page-read`).
 
+STA-2067 adds four GETs under `/refinement/eval-artifacts`, and STA-2073 calls the list,
+manifest and file preview from `web/src/data/refinement-client.ts`, making those three
+`page-read` while the gzip download stays `file-or-stream`.
+STA-2084 adds three `write` POSTs there for plan saves, build saves and confirmed deletion.
+STA-2093 calls those three POSTs from `web/src/data/refinement-client.ts` (`saveEvalPlanArtifact`, `saveEvalBuildArtifact`, `deleteEvalArtifact`).
+STA-2092 adds one `write` POST there to upload a State Pack.
+STA-2104 adds `POST /refinement/eval-artifacts/edd/{board_id}/save` as a `write`
+called by `saveEddArtifact` in `web/src/data/refinement-client.ts`.
+
 STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as a `refinement` page read from `web/src/data/refinement-client.ts` (`page-read`).
+
+STA-2071 (2027-01-01) adds ten operations tagged `refinement` under `/refinement/edd`. STA-2079 calls all ten from `web/src/data/edd-client.ts`, so the three GETs are `page-read` and the four mutations stay `write`. Three of the reads are POSTs that store nothing (`brief`, `validate`, `scaffold-preview`), so each has a `routes` mark, and the same call moves them to `page-read`.
+
+STA-2089 adds three EDD writes under `/refinement/edd/boards/{board_id}`.
+The inventory lists `edd-client.ts` for POST `repos/scan-repo`, POST `generate`
+and DELETE `repos/{repo_id}` because the board helper appends a variable suffix.
+
+STA-2072 (2027-01-01) adds seven Eval Planner operations tagged `refinement`: four reads
+and three `write` routes. STA-2091 calls all seven from
+`web/src/data/eval-planner-client.ts`, so the four reads are `page-read`.
+STA-2095 adds trace search and three stateless preview POSTs as `api-read`,
+plus scope, convert and checks as `write`. The preview marks are in
+`web/scripts/rest-inventory.marks.json`.
+STA-2098 calls all seven (`GET /refinement/eval-planner/traces` and POST
+`/scope`, `/convert`, `/checks`, `/brief`, `/scaffold-preview` and
+`/gym-preview` on `/refinement/eval-planner/plans/{plan_id}`) from
+`web/src/data/eval-planner-client.ts`, so the trace search and the three
+previews are `page-read` and scope, convert and checks stay `write`.
 
 STA-1898 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/evals/{eval_id}/resume-form` (`page-read`) and `POST /refinement/evals/{eval_id}/resume` (`write`). The form supplies the workflow and lane for the existing credentials read, and the write accepts optional credential IDs by role.
 

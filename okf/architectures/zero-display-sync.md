@@ -104,6 +104,7 @@ covers:
   - "web/src/app/(app)/settings/api-keys-runs.test.tsx"
   - "web/src/lib/zero-api-key-runs.test.tsx"
   - "services/zero/tests/gateway-key-runs.test.ts"
+  - "services/zero/tests/search.test.ts"
   - "web/src/data/dataset-pipeline-hooks.ts"
   - "web/src/data/plugin-cards-hooks.ts"
   - "web/src/data/plugin-cards-zero.ts"
@@ -120,8 +121,6 @@ covers:
   - "services/api/tests/test_dataset_pipeline_ordering.py"
   - "web/src/components/repo-imports.tsx"
   - "web/src/data/person-names-hooks.ts"
-  - "web/src/data/search-v2-zero.ts"
-  - "web/src/data/search-v2-zero.test.tsx"
   - "services/api/src/ge_api/db/tables/activity.py"
   - "services/api/src/ge_api/db/tables/canonical_datasets.py"
   - "services/api/src/ge_api/services/canonical_task_counts.py"
@@ -895,12 +894,29 @@ shows a dash labelled Unavailable: with no replica, before the first answer, whi
 withdrawal. A write to a grade's own rows hides `counted` alone, so until the pass answers, a seat it scores reads as
 Ungraded.
 
+## Ranked search queries
+
+The server requires `audience:signed_in` for the four
+[packed search](catalog-search-index.md#packed-rows-for-ranking-over-zero) queries.
+The signed-out registry exposes none of them.
+
+- `search.word({word})` reads one lowercase alphanumeric token from
+  `benchmark_search_words`. Adding a word can reuse the first word's query.
+- `search.facets({axes})` reads `benchmark_search_facets` for a nonempty,
+  sorted list of distinct axes. Both queries require a current publication.
+  The writer must restrict packed hits and facets to members visible to every
+  signed-in account because the query returns each packed list whole.
+- `search.keyedTasks({})` reads `task_search_keyed` where the viewer holds
+  a matching `task_keys` grant.
+- `search.members({members})` accepts a nonempty list of distinct pairs sorted
+  by lowercase dataset GUID and then by nonnegative integer ordinal. It requires
+  a current publication, a matching task key and a task at the pinned ID and
+  digest. The task can include MCP names and `signed_in` metrics for that version.
+
 ## Ranked search display
 
-The signed-in display hooks in `web/src/data/search-v2-zero.ts` take the loaded
-[ranked hits](catalog-search-index.md#ranked-paging-and-withdrawals) in server order.
-When using `useZeroRankedBenchmarks`, pass `omitDisplayMetrics: true` to
-`searchBenchmarks` to skip the [API summary lookup](catalog-search-index.md#ranked-http-search).
+The [ranked pages](catalog-search-index.md#ranked-paging-and-withdrawals)
+use `search.members` for pins and `search.tasks` for keyed hits.
 Under [ADR-0124](../adrs/adr-0124-every-page-reads-from-zero.md), the server
 requires the signed-in key for both reads. `search.benchmarks` selects requested
 current publications. `search.tasks` selects requested tasks with a read key
@@ -912,12 +928,8 @@ A missing metric leaves the hit with `empirical_metrics: null`.
 `search.tasks` also joins `task_search_mcps` by task ID and digest. Zero publishes
 those two columns and `names`. The source metadata documents stay out of the publication.
 Run the [backfill before enabling this read](../adrs/adr-0130-task-mcp-search-projection.md).
-For each visible task in a complete answer, the hook replaces the ranked MCP names
-with the matching row's names, or `[]` if that row is absent or either key differs.
-
-The hooks omit missing parents and task versions whose digest differs from the
-ranked hit, and report `withdrawn` when they omit a hit. A viewer mismatch
-withdraws the whole page. Key changes and metric updates can lag until they
+The browser omits missing cards and checks the task ID and digest before
+showing related MCP names. Key changes and metric updates can lag until they
 replicate. See [ADR-0123](../adrs/adr-0123-add-to-live-sync-in-place.md) for
 how Zero copies the added tables.
 

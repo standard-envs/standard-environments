@@ -454,10 +454,12 @@ The fork dialog uses `visibility` because admins can edit a published benchmark 
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
 one domain and one capability select. The count (`N benchmarks`, `N found` under a filter) sits on a line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291). Community and My benchmarks use the same `TileGrid` as the Library.
+In My benchmarks, Shared with me and My organization, each tile has a frame and the grid has none.
 Cards wrap to fit their container and stay within 28rem each. A card, here and under My benchmarks, shows its task count, a
 description clamped to two lines, and its primary domain and capabilities as two chips and a `+N` chip whose title names
 the rest (2026-12-02, STA-290). A chip wider than its row truncates its label and keeps the whole label in its `title`. React keys each chip by its axis and term key, since the registry may list one label on two axes. The detail header lists every domain and capability.
 The Library and Community pages link to Library, Community and [Task Search](../architectures/catalog-search-index.md#task-search) beside Start A Campaign.
+Links to Library and Tasks disable route prefetch when they carry query parameters. Community links omit those parameters.
 Start A Campaign still offers Library and Community. Each Community card the viewer can launch that holds a task offers Start A Campaign too.
 A campaign on a published benchmark pins its members at start, and every member edit that can add then appends
 the members whose task the campaign has no tile of to each live campaign (`_mark_member_boards`
@@ -1294,7 +1296,8 @@ alike. The retry lineage (`agent_receipts._parent_job`) follows a replacement's
 `predecessor_job_id` where an agent retry follows `retry_of_job_id`, but only while no
 slot still runs that predecessor: a succeeded batch job whose void trials were rerun
 keeps its counted trials, and the reruns (one-slot jobs) take the next rounds of the
-same group. A slot's failed
+same group. The shared retry query selects job IDs in its existence checks
+so the ranked search job can use it with column grants. A slot's failed
 attempts are therefore superseded once a later attempt succeeds: they count as attempts
 but neither as error trials nor as retained usage, on private rounds and the public dataset
 leaderboard alike. Completed-round members name a
@@ -1576,8 +1579,9 @@ now follows origin vN without a new version." Close and Escape cannot dismiss it
 opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
 path for assistive technology. A refusal stays shown above the list, even when the reread plan
 fails to load. The dialog renders on
-`document.body`: inside the task page header, whose backdrop blur contains fixed children, its
-overlay took the header's size and covered "Keep my copy".
+`document.body`: inside the task page header, whose backdrop blur contained fixed children, its
+overlay took the header's size and covered "Keep my copy". The header has had no blur since
+2027-01-01 (ADR-0131), and the dialog stays on `document.body`.
 
 A benchmark's owner can update every behind fork in it at once (#1841, third slice, 2026-11-15).
 `GET /custom-benchmarks/{id}/behind-forks` (`fork_updates.behind_forks`) lists, in member order,

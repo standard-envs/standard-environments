@@ -715,6 +715,8 @@ it("keeps stored app lane counts and newest time beside mismatched service count
   renderPage();
 
   const mac = await screen.findByRole("listitem", { name: "mac lane" });
+  expect(mac.parentElement).toHaveClass("divide-y");
+  expect(mac).not.toHaveClass("border");
   expect(await within(mac).findByText("12 runs · 3 not refined yet")).toBeInTheDocument();
   expect(within(mac).getByText(/^Stored: 5 runs · newest /)).toBeInTheDocument();
 

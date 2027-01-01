@@ -1,46 +1,12 @@
-.docsSurface {
-  --bg: oklch(1 0 0);
-  --panel: oklch(0.975 0.004 240);
-  --elev: oklch(0.96 0.005 240);
-  --elev2: oklch(0.93 0.006 240);
-  --border: oklch(0.72 0.008 240);
-  --border-soft: oklch(0.9 0.006 240);
-  --text: oklch(0.14 0.012 250);
-  --muted: oklch(0.42 0.012 250);
-  --faint: oklch(0.5 0.012 250);
-  --accent: oklch(0.48 0.13 235);
-  --accent-dim: oklch(0.48 0.13 235 / 0.1);
-  --accent-fg: oklch(0.99 0 0);
-  --ok: oklch(0.43 0.12 145);
-  --ok-dim: oklch(0.43 0.12 145 / 0.09);
-  --err: oklch(0.48 0.14 26);
-  --err-dim: oklch(0.48 0.14 26 / 0.09);
-  --warn: oklch(0.47 0.11 78);
-  --warn-dim: oklch(0.47 0.11 78 / 0.1);
-
-  --background: var(--bg);
-  --foreground: var(--text);
-  --surface: var(--panel);
-  --surface-foreground: var(--text);
-  --surface-secondary: var(--elev);
-  --surface-secondary-foreground: var(--text);
-  --surface-tertiary: var(--elev2);
-  --surface-tertiary-foreground: var(--text);
-  --overlay: var(--elev);
-  --overlay-foreground: var(--text);
-  --default: var(--elev2);
-  --default-foreground: var(--text);
-  --accent-foreground: var(--accent-fg);
-  --field-background: var(--panel);
-  --field-foreground: var(--text);
-  --field-placeholder: var(--faint);
-  --field-border: var(--border);
-  --focus: var(--accent);
-  --link: var(--accent);
-  --separator: var(--border-soft);
+/* The reader is white paper: both users set `data-theme="light"`, and here the page itself turns white
+   with gray insets, where the app's light page is gray with white cards. */
+.docsSurface[data-theme] {
+  --bg: var(--white);
+  --background: var(--white);
+  --panel: var(--surface-secondary);
+  --elev: var(--default);
 
   color: var(--text);
-  color-scheme: light;
   background-color: var(--bg);
   scrollbar-color: var(--border) var(--bg);
 }
@@ -59,7 +25,7 @@
 .docsSurface input:not([type="checkbox"]):not([type="radio"]),
 .docsSurface textarea,
 .docsSurface select {
-  border-color: var(--border);
+  border-color: var(--field-border);
 }
 
 .docsSurface input::placeholder,
@@ -75,7 +41,7 @@
 
 .docsSurface [aria-current="page"] {
   background-color: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
   font-weight: 500;
 }
 

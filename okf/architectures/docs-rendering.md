@@ -105,16 +105,16 @@ invalid diagrams retain their source as a readable fallback.
 
 ## Reader
 
-The app header opens a resizable documentation pane beside the mounted app.
-The dock's `aside`, workspace and wrapper use `overflow-clip`, not `overflow-hidden`, so a passage jump or an app reveal scrolls only the reader pane or the app's own pane, never the shell that holds the header.
+The bottom-left account menu (`UserProfileMenu`) opens a resizable documentation pane on the right of the mounted workspace on `xl+` viewports (`>= 1280px`, `DOCS_MODAL_QUERY = "(max-width: 1279px)"`, `data-theme="light"`, [ADR-0132](../adrs/adr-0132-persistent-left-navigation.md)).
+The dock's `aside`, workspace and wrapper use `overflow-clip`, not `overflow-hidden`, so a passage jump or an app reveal scrolls only the reader pane or the app's own pane, never the shell that holds the sidebar.
 The authenticated shell and documentation render immediately; no benchmark
 cache opens before routed app content. A cross-tab account change removes the private reader,
 editor, recovery state and command palette, leaving role-neutral navigation and Reload.
 It also unmounts Zero and live-event providers so their old-account connections close.
 Since 2026-12-16 the same happens for a change another tab announces before the shell mounts, which the document's early token mint hears ([ADR-0057](../adrs/adr-0057-document-start-token-mint.md)).
 An in-tab identity change, dev switch or verified sign-in alike, unmounts account-scoped content, replaces the tab's query cache with an empty one and remounts before the new identity renders; a same-identity rerender or token refresh keeps it.
-Narrow screens use a modal reader, make the app header and workspace inert,
-and suspend the command palette. Focus wraps among visible modal controls,
+Narrow screens (`<= 1279px`) use a modal reader, make the sidebar, mobile header and workspace inert,
+suspend the command palette, and return focus to `[data-docs-trigger]`, `[data-user-menu-trigger]`, or `[data-mobile-nav-trigger]` on close. Focus wraps among visible modal controls,
 including disclosure summaries.
 Navigation starts open and its manual collapse state is saved locally. Search,
 hierarchy, section links and ordinary inline guide links remain in the pane;
@@ -146,7 +146,7 @@ passage. Generated selections always carry `docsBlock`; an empty value means
 a whole guide. Direct whole-guide URLs without a fragment gain that empty marker
 before a later workspace fragment is written, so closing Docs preserves output links. App navigation retains a selected guide in the URL,
 including same-route filter changes. Legacy fragment passages are carried into fallback URLs as docsBlock. The reader uses its
-own white paper palette (`docs-surface.module.css`) in both app themes and receives published live updates. Page rows and section
+own white page in both app themes (a nested `data-theme="light"`, turned white by `docs-surface.module.css`) and receives published live updates. Page rows and section
 rows keep one left edge, with the expand control after the label. A target's `audience` (`write`, `admin` or `owner`) matches the
 settings section it opens, so a reader never gets a control for a section they cannot see.
 `DOCS_TARGETS` omits links to Settings sections absent from the build, including links

@@ -432,7 +432,7 @@ it.each([USER, "other"])("shows current activity for owner %s without loading ro
     workflow({ id: SECOND, name: "Tests", own: owner === USER, lanes: undefined, open: undefined, active: [], review: [] }),
   ] });
   renderSection();
-  await screen.findByText("3 waiting for a round");
+  expect(await screen.findByText("3 waiting for a round")).toHaveClass("rounded-full", "bg-warn-dim", "text-warn");
   await act(async () => markReady());
   const row = screen.getByRole("listitem", { name: "Refactors" });
   expect(row).toHaveTextContent("4 lanes total");
@@ -442,7 +442,10 @@ it.each([USER, "other"])("shows current activity for owner %s without loading ro
     "eastPR status unconfirmed", "masterStarts at the next wake", "westImporting", "buildnew_phase",
   ]);
   expect(row).toHaveTextContent("2 plans waiting for review: mac, master");
-  expect(screen.getByRole("listitem", { name: "Tests" })).toHaveTextContent("Nothing running");
+  const idle = within(screen.getByRole("listitem", { name: "Tests" })).getByText("Nothing running");
+  expect(idle).toHaveClass("rounded-full", "bg-default", "text-muted");
+  expect(idle).not.toHaveClass("border");
+  expect(idle).not.toHaveClass("shadow-sm");
   expect(screen.getByRole("listitem", { name: "Tests" })).not.toHaveTextContent(/waiting for a round|lanes total/);
   expect(within(row).queryByRole("button", { name: "Setup" }) !== null).toBe(owner === USER);
   expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows"]);

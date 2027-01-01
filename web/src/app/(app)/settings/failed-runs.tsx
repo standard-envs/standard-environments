@@ -165,7 +165,7 @@ export function FailedRuns() {
         cannot be brought back.
       </p>
 
-      <section className="surface-card space-y-3 p-4">
+      <section className="space-y-3">
         <h2 className="text-[12.5px] font-medium">Filter</h2>
         <div className="flex flex-wrap items-end gap-4 text-[12px]">
           <fieldset className="flex gap-3">
@@ -268,7 +268,7 @@ export function FailedRuns() {
               </Button>
             </div>
           ) : (
-            <Button variant="danger" onClick={() => setConfirming(true)}>
+            <Button variant="danger-soft" onClick={() => setConfirming(true)}>
               Purge {runs(acts)}…
             </Button>
           )}
@@ -281,7 +281,7 @@ export function FailedRuns() {
         </p>
       ) : null}
       {purge.data ? (
-        <section className="surface-card space-y-2 p-4">
+        <section className="space-y-2">
           <h2 className="text-[12.5px] font-medium">Last purge</h2>
           <ResultSummary result={purge.data} />
         </section>

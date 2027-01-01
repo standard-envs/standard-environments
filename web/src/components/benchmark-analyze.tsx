@@ -518,10 +518,22 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
       <h3 className="text-sm font-semibold text-text [overflow-wrap:anywhere]">{c.label}</h3>
       {isPending ? <p className="text-sm text-muted">Loading report status…</p> : error ? <p role="alert" className="text-sm text-err [overflow-wrap:anywhere]">{error.message}</p> : null}
       {data?.newest?.status && data.newest.status !== "ready" ? (
-        <p className="flex flex-wrap items-center gap-2 text-sm text-muted [overflow-wrap:anywhere]">
-          Latest {ANALYZE_NAME}: <Chip tone={ANALYSIS_TONE[data.newest.status]}>{data.newest.status}</Chip>
-          {data.newest.error ? <span className="text-err">{data.newest.error}</span> : null}
-        </p>
+        <div className="space-y-2">
+          <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            Latest {ANALYZE_NAME}: <Chip tone={ANALYSIS_TONE[data.newest.status]}>{data.newest.status}</Chip>
+          </p>
+          {/* On 2026-12-31, a failed analysis error pushed run history and report below a 390px phone viewport. */}
+          {data.newest.error ? (
+            <div
+              role="region"
+              aria-label={`Latest ${ANALYZE_NAME} error for ${c.label}`}
+              tabIndex={0}
+              className="max-h-40 min-w-0 overflow-y-auto whitespace-pre-wrap rounded-[var(--radius)] border border-err/40 bg-err-dim px-3 py-2 text-sm text-err [overflow-wrap:anywhere] focus-visible:-outline-offset-2"
+            >
+              {data.newest.error}
+            </div>
+          ) : null}
+        </div>
       ) : null}
       {data ? <AnalysisList runLabel={c.label} analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
       {data?.ready ? <>

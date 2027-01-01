@@ -1,0 +1,34 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-2051-refinement-job-mcp-relay"
+  at: "2027-01-01T01:05:02.752448Z"
+  kind: reread
+  status: pass
+  method: "STA-2051 partial reread: checked ADR-0092 decisions 5, 8, 19, 20 and 22 and the new alternative, the threat model's refinement relay row, TM-40 row and the Linear MCP acceptance record, and the AuthKit-exempt refinement route list in workos-auth-foundation.md against live_refinement_job, linear_job and connected_job in refinement_jobs.py, plugin_of in refinement_credentials.py, web/src/app/api/internal/refinement/[...path]/route.ts, web/src/proxy.ts and web/src/lib/proxy-matcher.ts. Searched services/api/src for an MCP job route and found none. Did not re-read the other sections or verify deployed behavior."
+  details: "Added the job MCP path to the relay and both proxy matchers, split live_refinement_job out of linear_job, and recorded the 2027-01-01 Linear MCP acceptance."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-2051-refinement-job-mcp-relay"
+  at: "2027-01-01T01:05:02.752448Z"
+  kind: reread
+  status: pass
+  method: "STA-2051 partial reread: checked ADR-0092 decisions 5, 8, 19, 20 and 22 and the new alternative, the threat model's refinement relay row, TM-40 row and the Linear MCP acceptance record, and the AuthKit-exempt refinement route list in workos-auth-foundation.md against live_refinement_job, linear_job and connected_job in refinement_jobs.py, plugin_of in refinement_credentials.py, web/src/app/api/internal/refinement/[...path]/route.ts, web/src/proxy.ts and web/src/lib/proxy-matcher.ts. Searched services/api/src for an MCP job route and found none. Did not re-read the other sections or verify deployed behavior."
+  details: "Added the job MCP path to the relay and both proxy matchers, split live_refinement_job out of linear_job, and recorded the 2027-01-01 Linear MCP acceptance."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-2051-refinement-job-mcp-relay"
+  at: "2027-01-01T01:05:02.752448Z"
+  kind: reread
+  status: pass
+  method: "STA-2051 partial reread: checked ADR-0092 decisions 5, 8, 19, 20 and 22 and the new alternative, the threat model's refinement relay row, TM-40 row and the Linear MCP acceptance record, and the AuthKit-exempt refinement route list in workos-auth-foundation.md against live_refinement_job, linear_job and connected_job in refinement_jobs.py, plugin_of in refinement_credentials.py, web/src/app/api/internal/refinement/[...path]/route.ts, web/src/proxy.ts and web/src/lib/proxy-matcher.ts. Searched services/api/src for an MCP job route and found none. Did not re-read the other sections or verify deployed behavior."
+  details: "Added the job MCP path to the relay and both proxy matchers, split live_refinement_job out of linear_job, and recorded the 2027-01-01 Linear MCP acceptance."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-2051-refinement-job-mcp-relay"
+  at: "2027-01-01T01:05:04.206538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because its covers list holds web/src/proxy.test.ts, which gained three refinement MCP matcher cases. Searched the note for refinement and proxy.test and found only that covers entry; read lines 1-48. Did not review document persistence, the page and image API or uploads."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-2051-refinement-job-mcp-relay"
+  at: "2027-01-01T01:11:19.061663Z"
+  kind: reread
+  status: pass
+  method: "STA-2051 partial reread: re-read all of decision 22 after adding its no-session sentence, against the POST export, the forwarded request headers and the three answer headers in web/src/app/api/internal/refinement/[...path]/route.ts and live_refinement_job in refinement_jobs.py. Did not re-read the other decisions this time."
+  details: "Decision 22 now says the relay takes only POST and sends no Mcp- header back."

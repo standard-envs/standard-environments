@@ -2,59 +2,89 @@
 @import "@heroui/styles/themes/default";
 @import "@heroui/styles/utilities";
 @import "@heroui/styles/variants";
+@import "@heroui/styles/base/overlay-motion.css";
+/* No input.css: HeroUI's `.input` would restyle our own `.input` class. */
 @import "@heroui/styles/components/accordion.css";
+@import "@heroui/styles/components/avatar.css";
 @import "@heroui/styles/components/button.css";
 @import "@heroui/styles/components/card.css";
 @import "@heroui/styles/components/chip.css";
+@import "@heroui/styles/components/drawer.css";
+@import "@heroui/styles/components/dropdown.css";
 @import "@heroui/styles/components/empty-state.css";
+@import "@heroui/styles/components/label.css";
+@import "@heroui/styles/components/list-box-item.css";
+@import "@heroui/styles/components/list-box-section.css";
+@import "@heroui/styles/components/list-box.css";
+@import "@heroui/styles/components/menu-item.css";
+@import "@heroui/styles/components/menu-section.css";
+@import "@heroui/styles/components/menu.css";
+@import "@heroui/styles/components/modal.css";
+@import "@heroui/styles/components/popover.css";
+@import "@heroui/styles/components/select.css";
 @import "@heroui/styles/components/separator.css";
 @import "@heroui/styles/components/surface.css";
+@import "@heroui/styles/components/switch.css";
 @import "@heroui/styles/components/tabs.css";
+@import "@heroui/styles/components/textarea.css";
+@import "@heroui/styles/components/textfield.css";
 
 /* ─────────────────────────────────────────────────────────────────────────
    Theme variant
 
-   Dark is the default (dark-first, per SPEC §6.4). `[data-theme="light"]`
-   opts out. The `dark:` variant is wired to the same attribute so component
-   code can use it when a token pair is not worth minting.
+   Dark is the default (SPEC §6.4). The root layout sets `data-theme="dark"`, because HeroUI's bare `:root` is light;
+   `dark:` reads the same attribute, for when a token pair is not worth minting.
    ───────────────────────────────────────────────────────────────────────── */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* ─────────────────────────────────────────────────────────────────────────
-   Design tokens — the ONLY place a color literal may appear.
-
-   Ported verbatim from .notes/NEXT-GEN/prototypes/workbench.html. Every
-   component references these through Tailwind utilities (`bg-panel`,
-   `text-muted`, `border-border`…). Hardcoding a hex, rgb, or oklch value
-   anywhere else is a lint-worthy bug — the whole point of a token layer is
-   that a palette change is one edit in one file.
+   Design tokens — the ONLY place a color literal may appear; components use the utilities (`bg-panel`, `text-muted`…).
+   HeroUI's default theme supplies the neutrals (ADR-0131); here are our names for them and the colors we change.
    ───────────────────────────────────────────────────────────────────────── */
+/* On every theme element, not only the root, so a nested `data-theme="light"` recomputes them. */
+:root,
+[data-theme] {
+  --bg: var(--background);
+  --panel: var(--surface);
+  --elev: var(--surface-secondary);
+  --elev2: var(--default);
+  --border-soft: var(--separator);
+  --text: var(--foreground);
+  /* HeroUI's blue, darkened until a white label reads at 4.5:1; hover darkens for the same reason. */
+  --accent: oklch(0.56 0.195 253.83);
+  --accent-hover: color-mix(in oklab, var(--accent) 90%, var(--black));
+  --accent-dim: var(--accent-soft);
+  --accent-fg: var(--accent-foreground);
+  --danger-hover: color-mix(in oklab, var(--danger) 90%, var(--black));
+  --link: var(--accent-soft-foreground);
+  --field-placeholder: var(--faint);
+  --ok-dim: color-mix(in oklab, var(--ok) 10%, transparent);
+  --err-dim: color-mix(in oklab, var(--err) 10%, transparent);
+  --warn-dim: color-mix(in oklab, var(--warn) 10%, transparent);
+  --model-dim: color-mix(in oklab, var(--model) 10%, transparent);
+  --cost-dim: color-mix(in oklab, var(--cost) 10%, transparent);
+}
+
 :root {
-  color-scheme: dark;
-  --bg: oklch(0.235 0.012 242);
-  /* The conversation's terminal screen, one tonal step darker than the page. */
-  --screen: oklch(0.19 0.012 245);
-  --panel: oklch(0.27 0.015 242);
-  --elev: oklch(0.305 0.018 242);
-  --elev2: oklch(0.34 0.018 242);
-  --border: oklch(0.43 0.025 238);
-  --border-soft: oklch(0.355 0.018 240);
-  --text: oklch(0.965 0.012 232);
-  --muted: oklch(0.85 0.02 234);
-  --faint: oklch(0.77 0.018 235);
-  --accent: oklch(0.79 0.125 230);
-  --accent-dim: color-mix(in oklab, var(--accent) 16%, transparent);
-  --accent-fg: oklch(0.16 0.025 235);
+  --radius-lg: 16px;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  /* HeroUI's modal and drawer read this from its base.css, which we leave out because it recolors every border. */
+  --z-index-overlay: 100000;
+}
+
+[data-theme="dark"] {
+  /* The conversation's terminal screen: the page's own color, since nothing is darker. */
+  --screen: var(--background);
+  --muted: oklch(0.82 0.01 286);
+  --faint: oklch(0.705 0.015 286.067);
+  --danger: oklch(0.58 0.1967 24.63);
+  --field-border: oklch(0.56 0.012 286);
   --ok: #4ac26b;
-  --ok-dim: #4ac26b1a;
   --err: #f68079;
-  --err-dim: #f4645c1a;
   --warn: #d6a53a;
-  --warn-dim: #d6a53a1a;
   --model: #b197fc;
-  --model-dim: #b197fc1a;
   --cost: #56cfe1;
-  --cost-dim: #56cfe11a;
   --scrim: #000000a6;
   --entity-aqua: oklch(0.8 0.12 205);
   --entity-teal: oklch(0.78 0.14 165);
@@ -62,64 +92,19 @@
   --entity-amber: oklch(0.84 0.15 78);
   --entity-coral: oklch(0.75 0.17 32);
   --entity-rose: oklch(0.76 0.15 355);
-
-  --radius: 10px;
-  --radius-lg: 16px;
-  --mono: ui-monospace, "SF Mono", Menlo, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
-
-  /* HeroUI semantic aliases. The component package stays framework-native,
-     while both old and new surfaces speak one visual language. */
-  --background: var(--bg);
-  --foreground: var(--text);
-  --surface: var(--panel);
-  --surface-foreground: var(--text);
-  --surface-secondary: var(--elev);
-  --surface-secondary-foreground: var(--text);
-  --surface-tertiary: var(--elev2);
-  --surface-tertiary-foreground: var(--text);
-  --overlay: var(--elev);
-  --overlay-foreground: var(--text);
-  --default: var(--elev2);
-  --default-foreground: var(--text);
-  --accent-foreground: var(--accent-fg);
-  --field-background: var(--elev);
-  --field-foreground: var(--text);
-  --field-placeholder: var(--faint);
-  --field-border: oklch(0.59 0.025 238);
-  --focus: var(--accent);
-  --link: var(--accent);
-  --separator: var(--border-soft);
 }
 
 [data-theme="light"] {
-  color-scheme: light;
-  /* Light mode is a white working canvas. Baby blue signals navigation,
-     focus, borders, and selected controls instead of tinting every pane. */
-  --bg: oklch(1 0 0);
-  --screen: var(--bg);
-  --panel: oklch(0.995 0.002 230);
-  --elev: oklch(0.975 0.006 230);
-  --elev2: oklch(0.945 0.012 230);
-  --border: oklch(0.86 0.025 230);
-  --border-soft: oklch(0.925 0.014 230);
-  --text: oklch(0.18 0.035 240);
-  --muted: oklch(0.36 0.035 238);
-  --faint: oklch(0.43 0.035 235);
-  --accent: oklch(0.48 0.13 235);
-  --accent-dim: color-mix(in oklab, var(--accent) 12%, transparent);
-  --accent-fg: #ffffff;
-  --field-border: oklch(0.6 0.025 230);
-  --ok: #197a35;
-  --ok-dim: #1a7f3712;
-  --err: #cd222e;
-  --err-dim: #cf222e12;
-  --warn: #8f6000;
-  --warn-dim: #9a670012;
-  --model: #7048b8;
-  --model-dim: #7048b812;
-  --cost: #08748a;
-  --cost-dim: #08799012;
+  --screen: var(--surface);
+  --muted: oklch(0.35 0.012 285.9);
+  --faint: oklch(0.41 0.014 285.9);
+  --danger: oklch(0.58 0.2328 25.74);
+  --field-border: oklch(0.62 0.01 286);
+  --ok: #166b2f;
+  --err: #b91c28;
+  --warn: #7d5300;
+  --model: #6a43b0;
+  --cost: #07687c;
   --scrim: #1c1c2166;
   --entity-aqua: oklch(0.52 0.14 220);
   --entity-teal: oklch(0.48 0.13 165);
@@ -144,46 +129,9 @@
   --chart-7: var(--entity-amber);
 }
 
-/* The mat around white paper: a few steps lighter than the page (darker in light mode). */
-:root { --paper-mat: oklch(0.3 0.013 242); --paper-mat-size: 4px; }
-[data-theme="light"] { --paper-mat: oklch(0.955 0.01 235); --paper-mat-size: 2px; }
-/* Light mode: paper stays white on the white page; tracks, rules and table rows take a pale blue. */
-[data-theme="light"] .paper {
-  --panel: oklch(1 0 0);
-  --elev: oklch(0.955 0.013 235);
-  --elev2: oklch(0.935 0.016 235);
-  --border: oklch(0.86 0.02 235);
-  --border-soft: oklch(0.91 0.016 235);
-  --text: oklch(0.27 0.06 248);
-  --muted: oklch(0.35 0.05 248);
-  --faint: oklch(0.41 0.045 248);
-}
-
-/* The Paper Rule (DESIGN.md): evidence a reader studies sits on white paper with ink
-   text, in either theme. Every token a descendant reads is restated here. */
+/* The Paper Rule (DESIGN.md): evidence a reader studies sits on white paper with ink text, in either
+   theme. Each paper element also sets `data-theme="light"`, which supplies every other token. */
 .paper {
-  --bg: oklch(0.975 0.004 240);
-  --panel: oklch(1 0 0);
-  --elev: oklch(0.965 0.004 240);
-  --elev2: oklch(0.94 0.005 240);
-  --border: oklch(0.86 0.01 240);
-  --border-soft: oklch(0.9 0.006 240);
-  --text: oklch(0.14 0.012 250);
-  --muted: oklch(0.22 0.012 250);
-  --faint: oklch(0.3 0.012 250);
-  --accent: oklch(0.48 0.13 235);
-  --accent-dim: oklch(0.48 0.13 235 / 0.1);
-  --accent-fg: oklch(1 0 0);
-  --ok: #197a35;
-  --ok-dim: #1a7f3712;
-  --err: #cd222e;
-  --err-dim: #cf222e12;
-  --warn: #8f6000;
-  --warn-dim: #9a670012;
-  --model: #7048b8;
-  --model-dim: #7048b812;
-  --cost: #08748a;
-  --cost-dim: #08799012;
   --chart-1: oklch(0.76 0.1 220);
   --chart-2: oklch(0.78 0.1 170);
   --chart-3: oklch(0.86 0.1 140);
@@ -191,40 +139,18 @@
   --chart-5: oklch(0.82 0.08 50);
   --chart-6: oklch(0.75 0.1 295);
   --chart-7: oklch(0.84 0.11 80);
-  --background: oklch(0.955 0.005 240);
-  --foreground: var(--text);
-  --surface: var(--panel);
-  --surface-foreground: var(--text);
-  --default: var(--elev2);
-  --default-foreground: var(--text);
-  --field-background: var(--panel);
-  --field-foreground: var(--text);
-  --field-border: oklch(0.7 0.01 240);
-  --link: var(--accent);
-  --focus: var(--accent);
-  --separator: var(--border-soft);
   background-color: var(--panel);
-  box-shadow: 0 0 0 var(--paper-mat-size) var(--paper-mat);
+  box-shadow: var(--surface-shadow);
   color: var(--text);
-  color-scheme: light;
 }
 
+/* The hairline in the shadow is a paper card's edge, so its own border takes no color. */
+.paper.paper { border-color: transparent; }
 
-/* A paper card's own edge is the mat colour, so edge and mat read as one band. */
-.paper.paper { border-color: var(--paper-mat); }
+/* Code on paper keeps a dark editor surface.
+   Review note (#5275) — @heroui/styles@3.2.9 defines --snow and --eclipse in themes/default/variables.css:14–15. */
+.paper pre { background: var(--eclipse); color: var(--snow); border: 0; border-radius: 8px; padding: 12px 16px; font-size: 13px; line-height: 1.6; }
 
-/* Code on paper keeps the app's dark editor surface (the harness source viewer's look),
-   so a fenced block reads as code rather than as more white page. */
-.paper pre { background: oklch(0.235 0.012 242); color: oklch(0.93 0.012 232); border: 0; border-radius: 8px; padding: 12px 16px; font-size: 13px; line-height: 1.6; }
-
-/* Report paper (GE Analyze): white like every paper card; only its tables and rows
-   take a blue tint, so a report reads as a document with blue-ruled tables. */
-.paper.paper-report {
-  --elev: oklch(0.965 0.016 235);
-  --elev2: oklch(0.93 0.026 235);
-  --border: oklch(0.86 0.025 235);
-  --border-soft: oklch(0.91 0.018 235);
-}
 .report .markdown-heading { margin-top: 1.4em; margin-bottom: 0.4em; font-weight: 600; color: var(--text); }
 .report h1.markdown-heading { font-size: 1.125rem; }
 .report h2.markdown-heading { font-size: 1rem; }
@@ -248,6 +174,7 @@
   --color-elev2: var(--elev2);
   --color-border: var(--border);
   --color-border-soft: var(--border-soft);
+  --color-field-border: var(--field-border);
   --color-text: var(--text);
   --color-muted: var(--muted);
   --color-faint: var(--faint);
@@ -265,6 +192,9 @@
   --color-cost: var(--cost);
   --color-cost-dim: var(--cost-dim);
   --color-scrim: var(--scrim);
+  /* A fill dark enough for a white label is hard to read as text, so text takes its own shade. */
+  --text-color-accent: var(--accent-soft-foreground);
+  --text-color-danger: var(--err);
 
   --radius-token: var(--radius);
   --radius-token-lg: var(--radius-lg);
@@ -280,19 +210,13 @@
   }
 
   body {
-    background:
-      radial-gradient(circle at 14% -10%, var(--accent-dim), transparent 32rem),
-      var(--bg);
+    background: var(--bg);
     color: var(--text);
     font-family: var(--sans);
     font-size: 15px;
-    font-weight: 500;
+    font-weight: 400;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
-  }
-
-  [data-theme="light"] body {
-    background: var(--bg);
   }
 
   /* Dense dev-tool register: thin, low-contrast scrollbars that do not
@@ -370,7 +294,6 @@
     background: color-mix(in oklab, var(--entity-color) 11%, transparent);
     padding: 2px 8px;
     color: color-mix(in oklab, var(--entity-color) 82%, var(--text));
-    box-shadow: 0 2px 8px color-mix(in oklab, var(--entity-color) 8%, transparent);
     font-family: var(--mono);
     font-size: 11.5px;
     font-weight: 550;
@@ -390,31 +313,20 @@
   .app-atmosphere {
     position: relative;
     isolation: isolate;
-    background:
-      linear-gradient(180deg, color-mix(in oklab, var(--accent) 4%, transparent), transparent 11rem),
-      var(--bg);
-  }
-
-  [data-theme="light"] .app-atmosphere {
     background: var(--bg);
   }
 
   .workspace-header {
     border-bottom: 1px solid var(--border);
-    background:
-      linear-gradient(105deg, color-mix(in oklab, var(--accent) 12%, transparent), transparent 48%),
-      color-mix(in oklab, var(--panel) 92%, transparent);
-    box-shadow: 0 1px 0 color-mix(in oklab, var(--accent) 8%, transparent);
-    backdrop-filter: blur(18px);
+    background: var(--panel);
   }
 
+  /* The shadow draws the edge; the clear border lets a card that needs a tone take a border color. */
   .surface-card {
-    border: 1px solid var(--border);
+    border: 1px solid transparent;
     border-radius: var(--radius-lg);
-    background:
-      linear-gradient(145deg, color-mix(in oklab, var(--accent) 5%, transparent), transparent 45%),
-      var(--panel);
-    box-shadow: 0 18px 55px color-mix(in oklab, var(--bg) 70%, transparent);
+    background: var(--panel);
+    box-shadow: var(--surface-shadow);
   }
 
   .input {
@@ -434,33 +346,32 @@
   .button-primary,
   .button-secondary {
     display: inline-flex;
-    min-height: 30px;
+    min-height: 28px;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius);
-    padding: 5px 11px;
-    font-size: 12px;
-    font-weight: 650;
-    transition: 140ms ease;
+    border-radius: 9999px;
+    padding: 0 11px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 100ms ease;
   }
 
   .button-primary {
-    border: 1px solid var(--accent);
     background: var(--accent);
     color: var(--accent-fg);
-    box-shadow: 0 8px 24px color-mix(in oklab, var(--accent) 20%, transparent);
   }
 
   .button-secondary {
-    border: 1px solid var(--border);
-    background: var(--elev);
+    background: var(--default);
     color: var(--text);
   }
 
-  .button-primary:hover,
+  .button-primary:hover {
+    background: var(--accent-hover);
+  }
+
   .button-secondary:hover {
-    transform: translateY(-1px);
-    border-color: var(--accent);
+    background: var(--default-hover);
   }
 
   main table tbody tr {
@@ -468,7 +379,7 @@
   }
 
   main table tbody tr:hover {
-    background: color-mix(in oklab, var(--accent) 5%, transparent);
+    background: var(--fill-hover);
   }
 
   main input::placeholder,
@@ -495,7 +406,7 @@
 }
 
 /* Source tokens use the app palette in both themes. */
-.harness-code .hljs-keyword, .harness-code .hljs-selector-tag { color: var(--color-accent); }
+.harness-code .hljs-keyword, .harness-code .hljs-selector-tag { color: var(--accent-soft-foreground); }
 .harness-code .hljs-string, .harness-code .hljs-attr { color: #3a9968; }
 .harness-code .hljs-comment, .harness-code .hljs-quote { color: var(--color-faint); }
 .harness-code .hljs-number, .harness-code .hljs-literal { color: #b77a40; }

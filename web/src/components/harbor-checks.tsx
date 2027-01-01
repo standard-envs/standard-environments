@@ -67,7 +67,7 @@ export function HarborChecks({ devUserId, subject }: { devUserId: string; subjec
           Harbor checks unavailable: {card.error.message}
         </span>
       ) : null}
-      {/* On document.body: the header's backdrop blur makes it the containing block of a fixed child, which clips the card. */}
+      {/* On document.body: a header with a blur or transform contains its fixed children, which would clip the card. */}
       {open && data?.run ? createPortal(<ReportCard run={data.run} onClose={() => setOpen(false)} />, document.body) : null}
     </div>
   );
@@ -87,7 +87,7 @@ function ReportCard({ run, onClose }: { run: Run; onClose: () => void }) {
     return () => window.removeEventListener("keydown", close);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-scrim p-6" onClick={onClose}>
       <section
         ref={cardRef}
         role="dialog"

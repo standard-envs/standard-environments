@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0119: Rank Benchmark and Task search with two Tantivy indexes"
-description: "Use one ranked API for keywords, advanced filters and individual tasks. Keep live Library browsing on Zero and take permissions and revisions from PostgreSQL."
+description: "Amend the ranked Tantivy decision to prepare search projections in a short-lived job and serve ranked search through normal Zero reads."
 tags: [adr, search, catalog, zero]
 timestamp: "2026-12-29"
 status: stable
@@ -20,6 +20,23 @@ links:
 ---
 
 # ADR-0119: Rank Benchmark and Task search with two Tantivy indexes
+
+## Amendment on 2026-12-31
+
+For [STA-1347](https://linear.app/standard-environments/issue/STA-1347), replace
+query-time Tantivy on the main VM with whole-word ranked search over normal Zero
+WebSockets. The existing short-lived Cloud Run job precomputes publication words
+and facets and a keyed projection for tasks outside current publications.
+The API leaves the legacy pair unloaded during the transition. The [ranked pages](../architectures/catalog-search-index.md#ranked-search-over-zero)
+use Zero for search and display name, benchmark, task or filter match badges.
+Fill the tables in the first release and add them to Zero in the second release.
+Edits to tasks outside current publications, and late changes to runs that signed-in
+users can read, leave a durable mark that requests a build. A private run on a task
+outside current publications leaves none.
+When a pinned task stops being readable by every signed-in account, the same
+transaction deletes the packed rows of each benchmark that pins it. Those benchmarks
+return to ranked search at the next build.
+The sections below record the earlier Phase 1 design.
 
 ## Decision and scope
 

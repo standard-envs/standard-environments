@@ -1,5 +1,7 @@
-/** Match evidence kind emitted by Search v2 (`MatchReason.kind`). */
+/** Match evidence from the ranked API or the Zero reader. */
 export type SearchMatchReasonKind =
+  | "name"
+  | "benchmark"
   | "exact"
   | "prefix"
   | "coverage"
@@ -51,7 +53,7 @@ export type SearchFacetAxis =
   | "difficulty"
   | "empirical_difficulty";
 
-/** Controlled filter state matching `RankedSearchQuery` plus empirical difficulty. */
+/** Facet selections and runtime bounds shared by Library and Task Search. */
 export interface SearchFilterState {
   readonly appSlug: readonly string[];
   readonly mcp: readonly string[];

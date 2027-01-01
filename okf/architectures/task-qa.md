@@ -176,13 +176,15 @@ the registry row's existing Harbor agent identity. Run analysis, Skill refinemen
 and Task QA share that mapping without importing the catalog back into the registry.
 Antigravity keeps its own OAuth subscription, live model and effort choices.
 The same capability check rejects unsupported settings and session creation.
-The recent-runs list fits four collapsed summaries; older rows and expanded report files scroll
+In the Plugins grid, Harbor checks follows the plugin tiles and reads its own settings.
+Both kinds of detail page have an All plugins control above the form.
+Dividers separate recent runs. The recent-runs list fits four collapsed summaries; older rows and expanded report files scroll
 inside that viewport, which adjusts when summaries wrap and counts the list's own row gap
 between rows (`FourRowScroll`), so a fourth row is never clipped; in a table, a visible caption
 counts with the header (2026-10-19), and `grid` mode groups multi-column cards into visual rows
 with the list's vertical padding (`paddingTop`, plus `paddingBottom` when all rows fit). Its default
 four rows are exported as `FOUR_ROW_SCROLL_DEFAULT_ROWS` for callers that prioritize row reads.
-Settings navigation scrolls horizontally on narrow screens, and the plugin content stays within its column.
+Settings navigation lives in the contextual Settings sidebar (inside the navigation drawer on narrow screens), and the plugin content stays within its column.
 Settings passes the `GE_WEB_OPEN_SIGN_UP` flag to People; Plugins does not use it.
 Settings → Activity (owner only, 2026-11-05) counts conversational sessions by `plugin` and status,
 next to run plugins and skill2env. It reads the session rows as they are and writes nothing
@@ -225,12 +227,12 @@ Public benchmarks have no equivalent repository-details panel or Task QA tab, so
 resize control is private-only.
 The conversation is one terminal window in the mono family on the app's theme tokens,
 so it follows light and dark. It has a 1px border with 12px corners, sits 12px inside its
-pane, has a screen one step darker than the page in dark mode, and has a title bar naming the
+pane, has the page's own near-black as its screen in dark mode and white in light mode, and has a title bar naming the
 plugin and the conversation (`TerminalTitle` in `conversation.tsx`). The start view before a conversation exists is the
 same window. Each message is a bordered bubble (`.turn`, `.userMessage` and `.assistantMessage`
-in `conversation.module.css`). The person's message is on the right on a sky tint, after a
+in `conversation.module.css`). The person's message is on the right on a blue tint, after a
 `>` prompt. The agent's answer is on the left in a neutral bubble, under the plugin's name in
-the model color. The composer is a box with a 1px border, and the border turns sky on focus.
+the model color. The composer is a box with a 1px border, and the border turns blue on focus.
 Task QA and the Benchmark builder share this view.
 The transcript is one centered column between the header and the composer. Each answer
 keeps its sources in a collapsed `Sources · N` disclosure with its feedback buttons, so

@@ -81,6 +81,8 @@ from ge_api.routers import (
     plugin_sources,
     prompt_workspaces,
     refinement,
+    refinement_edd,
+    refinement_eval_planner,
     refinement_sessions,
     repo_sources,
     review,
@@ -922,8 +924,10 @@ def create_app(
     app.include_router(traces.router)
     app.include_router(workflows.router)
     app.include_router(refinement.router)
+    app.include_router(refinement_eval_planner.router)
     app.include_router(refinement.app_owned_router)
     app.include_router(refinement_sessions.router)
+    app.include_router(refinement_edd.router)
     app.include_router(observability.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)

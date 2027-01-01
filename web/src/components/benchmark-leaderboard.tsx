@@ -221,8 +221,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           <LeaderboardColumns labels={COLUMNS} hidden={hidden} toggle={toggle} />
           {/* FourRowScroll observes the table, so roster changes in later row groups remeasure the viewport. */}
           <FourRowScroll label="Benchmark leaderboard rounds" rowSelector=":scope > table > tbody > tr:not(:has(> th[scope=rowgroup]))" rowHeight={heightWithGroupHeading}>
-          <table aria-label="Benchmark leaderboard" className="w-full bg-[color:color-mix(in_oklab,var(--panel),gray_12%)] text-left">
-            <thead className="sticky top-0 z-10 bg-[color:color-mix(in_oklab,var(--panel),gray_20%)] text-muted">
+          <table aria-label="Benchmark leaderboard" className="w-full bg-elev text-left">
+            <thead className="sticky top-0 z-10 bg-elev2 text-muted">
               <tr>
                 {showRank && <th scope="col" className="px-2 py-1 font-normal">Rank</th>}
                 {visibleColumns.map((heading) => (

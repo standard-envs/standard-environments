@@ -1,0 +1,116 @@
+- note: "okf/adrs/adr-0132-persistent-left-navigation.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:44.778354Z"
+  kind: reread
+  status: pass
+  method: "Re-read every edited paragraph of all eight notes against web/src/lib/app-path.ts, web/src/lib/nav.ts, web/src/components/app-shell.tsx, web/src/components/app-sidebar.tsx, web/src/components/user-profile-menu.tsx, web/src/components/shell-footer-extensions.tsx, web/src/components/docs/docs-dock.tsx, web/src/lib/docs-context.tsx, web/src/app/(app)/tasks/tasks-sections.ts, web/src/app/(app)/tasks/tasks-surface.tsx, and web/src/app/(app)/settings/settings-surface.tsx; unread sections of long architecture notes were not re-read."
+  details: "Updated navigation shell, default /tasks landing, right-docked xl DocsDock, contextual Settings sidebar, and Workspace guide title per ADR-0132 (STA-2060)."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:44.778354Z"
+  kind: reread
+  status: pass
+  method: "Re-read every edited paragraph of all eight notes against web/src/lib/app-path.ts, web/src/lib/nav.ts, web/src/components/app-shell.tsx, web/src/components/app-sidebar.tsx, web/src/components/user-profile-menu.tsx, web/src/components/shell-footer-extensions.tsx, web/src/components/docs/docs-dock.tsx, web/src/lib/docs-context.tsx, web/src/app/(app)/tasks/tasks-sections.ts, web/src/app/(app)/tasks/tasks-surface.tsx, and web/src/app/(app)/settings/settings-surface.tsx; unread sections of long architecture notes were not re-read."
+  details: "Updated navigation shell, default /tasks landing, right-docked xl DocsDock, contextual Settings sidebar, and Workspace guide title per ADR-0132 (STA-2060)."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:44.778354Z"
+  kind: reread
+  status: pass
+  method: "Re-read every edited paragraph of all eight notes against web/src/lib/app-path.ts, web/src/lib/nav.ts, web/src/components/app-shell.tsx, web/src/components/app-sidebar.tsx, web/src/components/user-profile-menu.tsx, web/src/components/shell-footer-extensions.tsx, web/src/components/docs/docs-dock.tsx, web/src/lib/docs-context.tsx, web/src/app/(app)/tasks/tasks-sections.ts, web/src/app/(app)/tasks/tasks-surface.tsx, and web/src/app/(app)/settings/settings-surface.tsx; unread sections of long architecture notes were not re-read."
+  details: "Updated navigation shell, default /tasks landing, right-docked xl DocsDock, contextual Settings sidebar, and Workspace guide title per ADR-0132 (STA-2060)."
+- note: "okf/adrs/adr-0111-public-guides-from-checked-in-files.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:44.778354Z"
+  kind: reread
+  status: pass
+  method: "Re-read every edited paragraph of all eight notes against web/src/lib/app-path.ts, web/src/lib/nav.ts, web/src/components/app-shell.tsx, web/src/components/app-sidebar.tsx, web/src/components/user-profile-menu.tsx, web/src/components/shell-footer-extensions.tsx, web/src/components/docs/docs-dock.tsx, web/src/lib/docs-context.tsx, web/src/app/(app)/tasks/tasks-sections.ts, web/src/app/(app)/tasks/tasks-surface.tsx, and web/src/app/(app)/settings/settings-surface.tsx; unread sections of long architecture notes were not re-read."
+  details: "Updated navigation shell, default /tasks landing, right-docked xl DocsDock, contextual Settings sidebar, and Workspace guide title per ADR-0132 (STA-2060)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:44.778354Z"
+  kind: reread
+  status: pass
+  method: "Re-read every edited paragraph of all eight notes against web/src/lib/app-path.ts, web/src/lib/nav.ts, web/src/components/app-shell.tsx, web/src/components/app-sidebar.tsx, web/src/components/user-profile-menu.tsx, web/src/components/shell-footer-extensions.tsx, web/src/components/docs/docs-dock.tsx, web/src/lib/docs-context.tsx, web/src/app/(app)/tasks/tasks-sections.ts, web/src/app/(app)/tasks/tasks-surface.tsx, and web/src/app/(app)/settings/settings-surface.tsx; unread sections of long architecture notes were not re-read."
+  details: "Updated navigation shell, default /tasks landing, right-docked xl DocsDock, contextual Settings sidebar, and Workspace guide title per ADR-0132 (STA-2060)."
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:44.778354Z"
+  kind: reread
+  status: pass
+  method: "Re-read every edited paragraph of all eight notes against web/src/lib/app-path.ts, web/src/lib/nav.ts, web/src/components/app-shell.tsx, web/src/components/app-sidebar.tsx, web/src/components/user-profile-menu.tsx, web/src/components/shell-footer-extensions.tsx, web/src/components/docs/docs-dock.tsx, web/src/lib/docs-context.tsx, web/src/app/(app)/tasks/tasks-sections.ts, web/src/app/(app)/tasks/tasks-surface.tsx, and web/src/app/(app)/settings/settings-surface.tsx; unread sections of long architecture notes were not re-read."
+  details: "Updated navigation shell, default /tasks landing, right-docked xl DocsDock, contextual Settings sidebar, and Workspace guide title per ADR-0132 (STA-2060)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:44.778354Z"
+  kind: reread
+  status: pass
+  method: "Re-read every edited paragraph of all eight notes against web/src/lib/app-path.ts, web/src/lib/nav.ts, web/src/components/app-shell.tsx, web/src/components/app-sidebar.tsx, web/src/components/user-profile-menu.tsx, web/src/components/shell-footer-extensions.tsx, web/src/components/docs/docs-dock.tsx, web/src/lib/docs-context.tsx, web/src/app/(app)/tasks/tasks-sections.ts, web/src/app/(app)/tasks/tasks-surface.tsx, and web/src/app/(app)/settings/settings-surface.tsx; unread sections of long architecture notes were not re-read."
+  details: "Updated navigation shell, default /tasks landing, right-docked xl DocsDock, contextual Settings sidebar, and Workspace guide title per ADR-0132 (STA-2060)."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:44.778354Z"
+  kind: reread
+  status: pass
+  method: "Re-read every edited paragraph of all eight notes against web/src/lib/app-path.ts, web/src/lib/nav.ts, web/src/components/app-shell.tsx, web/src/components/app-sidebar.tsx, web/src/components/user-profile-menu.tsx, web/src/components/shell-footer-extensions.tsx, web/src/components/docs/docs-dock.tsx, web/src/lib/docs-context.tsx, web/src/app/(app)/tasks/tasks-sections.ts, web/src/app/(app)/tasks/tasks-surface.tsx, and web/src/app/(app)/settings/settings-surface.tsx; unread sections of long architecture notes were not re-read."
+  details: "Updated navigation shell, default /tasks landing, right-docked xl DocsDock, contextual Settings sidebar, and Workspace guide title per ADR-0132 (STA-2060)."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:48.781062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes with rg for Hub, DEFAULT_APP_PATH, /benchmarks?docs, top right, horizontal strip, TasksNavShell, WorkflowsNavShell, docs-dock, and sidebar; zero app-navigation references found (only Docker Hub and GitHub). Notes were not read in full."
+  details: "Dependency-only impact from landing/src/lib/llms.ts, docs_public.json, and adr-0090-sandboxes.md copy updates."
+- note: "okf/adrs/adr-0117-app-search-indexing.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:48.781062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes with rg for Hub, DEFAULT_APP_PATH, /benchmarks?docs, top right, horizontal strip, TasksNavShell, WorkflowsNavShell, docs-dock, and sidebar; zero app-navigation references found (only Docker Hub and GitHub). Notes were not read in full."
+  details: "Dependency-only impact from landing/src/lib/llms.ts, docs_public.json, and adr-0090-sandboxes.md copy updates."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:48.781062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes with rg for Hub, DEFAULT_APP_PATH, /benchmarks?docs, top right, horizontal strip, TasksNavShell, WorkflowsNavShell, docs-dock, and sidebar; zero app-navigation references found (only Docker Hub and GitHub). Notes were not read in full."
+  details: "Dependency-only impact from landing/src/lib/llms.ts, docs_public.json, and adr-0090-sandboxes.md copy updates."
+- note: "okf/runbooks/main-vm.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T01:44:48.781062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes with rg for Hub, DEFAULT_APP_PATH, /benchmarks?docs, top right, horizontal strip, TasksNavShell, WorkflowsNavShell, docs-dock, and sidebar; zero app-navigation references found (only Docker Hub and GitHub). Notes were not read in full."
+  details: "Dependency-only impact from landing/src/lib/llms.ts, docs_public.json, and adr-0090-sandboxes.md copy updates."
+- note: "okf/adrs/adr-0115-new-user-onboarding-questions.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T02:10:45.673777Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0115-new-user-onboarding-questions.md (lines 1-66, in full) against web/src/components/profile-gate.tsx (lines 1-97, in full). Other sources listed in adr-0115 (API services, profile_schemas.py, profile-hooks.ts, app-analytics, zero queries) were not modified in this branch and were not re-read."
+  details: "ProfileGate adds ProfileDisplayNameContext and useProfileDisplayName() from its existing useProfile read; WelcomeForm, onboardingPending, profileComplete, and PostHog onboarding behavior described by ADR-0115 are unchanged."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "antigravity/sta-2060-persistent-sidebar"
+  at: "2027-01-01T03:49:52.476303Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0112-analytics-consent-choice.md (lines 1-106, in full) against web/src/components/analytics-consent.tsx (lines 180-214, AnalyticsChoicesButton). Other sources listed in adr-0112 were not modified and not re-read."
+  details: "Added optional onOpen callback to AnalyticsChoicesButton so mobile Settings drawer closes before reopening the consent bar; consent storage, GTM/PostHog loading, and ConsentBar behavior are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "agent3"
+  at: "2027-01-01T08:13:41.050988Z"
+  kind: reread
+  status: pass
+  method: "Read task-qa.md lines 164-196, 356-370, 1312-1326 against web/src/app/(app)/settings/settings-sections.ts lines 1-45 and web/src/components/app-sidebar.tsx; updated line 187 to reflect the contextual Settings sidebar and mobile drawer. The rest of the 1758-line note was not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent3"
+  at: "2027-01-01T08:16:41.804629Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check because task-qa.md line 187 changed for contextual Settings sidebar. Read lines 28-44 and 306-318 and searched for settings/horizontal/sidebar; Settings -> Plugins references remain accurate. Rest of the 328-line note was not re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent3"
+  at: "2027-01-01T08:16:45.185324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check because task-qa.md line 187 changed for contextual Settings sidebar. Read lines 1-25 and searched the 54-line note for settings/horizontal/sidebar (no hits). Rest of the note was not re-read."

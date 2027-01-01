@@ -231,6 +231,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   and resumes with `Last-Event-ID`. They copy three values the module cannot import: the
   reasoning levels, the model-segment pattern and the key placeholder. A test pins each
   to its owner (`ge-core`, the gateway runtime and the API), so a change there fails it.
+- **Native cursor model (STA-2039).** `ge_cli_core.live_models.LiveTailCursor` defaults
+  the local log generation to zero and omits zero from serialized cursors. See the
+  [worker loop](../runbooks/worker-loop.md#implemented-path-source-checked-2026-09-25).
 - **`ge-cli-core`, CLI cutover (STA-802).** `human_review`, `harness_package` and `repo_manifest`
   moved by `git mv` to the package root, and every importer imports from `ge_cli_core`.
   - `ge-cli-core` declares `packaging==26.4`, `pathspec==1.1.1`, `pydantic==2.14.4` and

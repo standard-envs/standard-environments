@@ -84,6 +84,23 @@ def boundary_object_name(sequence: int) -> str:
     return f"batches/{sequence:08d}{_BOUNDARY_SUFFIX}"
 
 
+def _relay_record(record: bytes) -> bytes:
+    """Omit the local cursor generation for strict readers from older releases."""
+    if b'"generation":' not in record:
+        return record
+    try:
+        data = json.loads(record)
+    except (ValueError, RecursionError):
+        return record
+    cursor = data.get("cursor") if isinstance(data, dict) else None
+    if not isinstance(cursor, dict) or "generation" not in cursor:
+        return record
+    del cursor["generation"]
+    return (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode(
+        errors="backslashreplace"
+    )
+
+
 def live_prefix(job_id: UUID | str, phase: str) -> str:
     """The batch bucket's named-object prefix holding a phase's live stream."""
     return f"jobs/{UUID(str(job_id))}/{phase}/live/"
@@ -281,7 +298,8 @@ class LiveRelayPush:
         for record in records:  # the sequence never restarts, even on a rewrite
             state.sequence += 1
             await self._store.write(
-                f"{self._prefix}{name}/batches/{state.sequence:08d}.jsonl", record
+                f"{self._prefix}{name}/batches/{state.sequence:08d}.jsonl",
+                _relay_record(record),
             )
             written += 1
         state.offset = offset

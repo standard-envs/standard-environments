@@ -52,6 +52,7 @@ and with a plain header action button in place of `EndCampaignAction`, `Campaign
   `datasetId` and `customBenchmarkId` from `recordedCampaign` in `src/fixture.ts` for the board's Benchmark button link.
 - `src/style.css` imports `web/src/app/globals.css`, adds web's components as Tailwind sources and
   turns off CSS transitions and animations, because each scene is drawn from the frame number alone.
+  `src/root.tsx` sets `data-theme="dark"` on the page, since HeroUI's theme is light without it.
 - Data is recorded from dev's API into `fixtures/*.raw.json` and parsed with the app's own
   `campaignWireSchema`/`campaignFromWire` and `campaignTaskWireSchema`/`taskFromWire` (`src/fixture.ts`), so fixtures keep production's
   shape. Pages that need a server are screenshots in `public/screens/`, listed in `fixtures/screens.json`.

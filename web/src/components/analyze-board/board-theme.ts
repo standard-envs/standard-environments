@@ -60,11 +60,6 @@ export function contrast(ink: string, fill: string, under?: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** The darkest of *colors* by WCAG luminance. */
-export function darkest(colors: readonly string[]): string {
-  return colors.reduce((best, c) => (luminance(c) < luminance(best) ? c : best));
-}
-
 /** Whichever of *inks* has the higher contrast on *fill*, a translucent fill laid over *under*. */
 export function inkOn(fill: string, inks: readonly string[], under?: string): string {
   return inks.reduce((best, ink) => (contrast(ink, fill, under) > contrast(best, fill, under) ? ink : best));

@@ -11,11 +11,13 @@ sources:
   - "web/src/app/(app)/tasks/tasks-sections.ts"
   - "web/src/app/(app)/tasks/tasks-extensions.ts"
   - "web/src/app/(app)/tasks/tasks-surface.tsx"
-  - "web/src/app/(app)/tasks/tasks-nav-shell.tsx"
   - "web/src/app/(app)/tasks/eval-library.tsx"
+  - "web/src/app/(app)/tasks/eval-artifacts.tsx"
+  - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-workspace.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-library.tsx"
   - "web/src/app/(app)/tasks/tasks-surface-extensions.tsx"
-  - "web/src/app/(app)/tasks/workflows/layout.tsx"
-  - "web/src/app/(app)/tasks/workflows/workflows-nav-shell.tsx"
   - "web/src/app/(app)/tasks/traces/[groupId]/page.tsx"
   - "web/src/app/(app)/tasks/benchmarks-pane.tsx"
   - "web/src/app/(app)/tasks/tasks-pane.tsx"
@@ -35,9 +37,13 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1109"
   - "https://linear.app/standard-environments/issue/STA-1110"
   - "https://linear.app/standard-environments/issue/STA-1911"
+  - "https://linear.app/standard-environments/issue/STA-2100"
 ---
 
 # ADR-0072: Hub sidebar navigation and category views on /tasks
+
+Superseded by [ADR-0132](adr-0132-persistent-left-navigation.md) (STA-2060, 2027-01-01).
+For Eval planner in the persistent sidebar, see [ADR-0134](adr-0134-hosted-eval-planner.md).
 
 Agreed in [STA-1106](https://linear.app/standard-environments/issue/STA-1106) on 2026-12-21. Implemented across [STA-1108](https://linear.app/standard-environments/issue/STA-1108), [STA-1109](https://linear.app/standard-environments/issue/STA-1109), and [STA-1110](https://linear.app/standard-environments/issue/STA-1110).
 
@@ -57,13 +63,17 @@ in the browser. Existing drafts still open in the editor used by Edit and Fork t
    - **My benchmarks** (`benchmarks`, default on `/tasks`) — shows the benchmark count badge and hosts **My benchmarks**, conditional **Shared with me** (`?tab=shared`), and conditional **My organization** benchmarks (`?tab=organization`).
    - **Tasks** (`?section=tasks`) — shows the authored-task count badge and consolidates **Tasks** (default), **Drafts** (`?tab=drafts`), **Forks** (`?tab=forks`), and conditional **My organization** tasks (`?tab=organization`) into a `role="tablist"` sub-tab bar inside the pane.
    - **Evals** (`?section=evals`) — no count badge; lists the caller's evals where refinement is set up and is blank elsewhere (STA-1394, [ADR-0086](adr-0086-refinement-service.md)). The `tasks-evals` docs target points here.
-   - **Eval library** (`?section=eval-library`) — no count badge; lists the caller's own eval tasks newest first in viewer-local date groups with search, project, status, publication and file filters, cursor `Show more`, and links to each eval page's task anchor where refinement is set up; elsewhere it shows the shared refinement-off/refusal status message (STA-1872). The `tasks-eval-library` docs target points here.
+   - **Eval library** (`?section=eval-library`) — no count badge; defaults to **Tasks**, listing the caller's own eval tasks newest first in viewer-local date groups with search, project, status, publication and file filters, cursor `Show more`, and links to each eval page's task anchor where refinement is set up, and adds a URL-synced **Saved artifacts** view (`?view=artifacts`, optional `artifactSection` and `artifact`) for owner artifact browsing, preview and pinned `se eval pull` copy (STA-2073); elsewhere it shows the shared refinement-off/refusal status message (STA-1872). The `tasks-eval-library` docs target points here.
+     When a valid `artifactSection` filter is active, a selected artifact from another section is dropped in URL parsing and cleared in both view state and URL updates (STA-2114); `All` and an invalid `artifactSection` keep the selected artifact.
+     Signed-in owners can choose **Save to library** on an Eval library task and follow **Open saved artifact** to its saved build. The **Saved artifacts** manifest offers **Delete** for a matching, valid revision. It clears that artifact's selection after confirmation and a successful response. Session authorization and revision checks follow [ADR-0132](adr-0132-eval-library-artifacts.md).
+   - **EDD** (`?section=edd`) — no count badge; hosts the caller's Eval-Driven Development boards (`Paths & Probes`, `Seed First`, `Agent Loop & Briefs`, and read-only `Board` summary) plus Brief and Validate & Compose preview dialogs where refinement is set up; elsewhere it shows the shared refinement-off/refusal status message (STA-2083, [ADR-0133](adr-0133-hosted-edd-whiteboard.md)). `?board=` and `?view=` name what it shows; a board that is answered 404, also after it had loaded, reads "Board not found." with no Retry and hides Delete board, Brief, Validate & Compose and Save to library, and so does an id no board can have, before any answer, so a crafted link cannot reach the copied `se eval pull edd` command. Unsaved work is kept per board in the mounted workspace (`edd-drafts.tsx`), and a save lays only the edited fields over a fresh read of the board. The `tasks-edd` docs target points here.
+     Every signed-in owner, read-only identities included, can choose **Save to library** on a loaded board and follow **Open saved artifact** to the copy (STA-2109). The link and the pinned `se eval pull` command come from the board's stored `eval_artifact`. Session authorization follows [ADR-0132](adr-0132-eval-library-artifacts.md).
    - **Workflows** (`?section=workflows`) — shows **Agent traces** (`AgentTraces`) without a count badge for every signed-in user. The API checks folder access independently of plugin settings ([STA-1136](https://linear.app/standard-environments/issue/STA-1136)).
    - **Refinements** (`?section=refinements`) — shown to every signed-in user with no count badge. The `tasks-refinements` docs target points here (STA-1947), and `Refinements` wraps its content in a focusable `data-docs-target="tasks-refinements"` container. `?section=refinement-sessions` redirects here; the admins' `Collect sessions` switch and collected runs moved to Settings → Plugins → Workflow refinement ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)).
    - **Deployment sections** — `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx` (`EXTRA_TASKS_SECTION_BODY`) let a deployment append sections after the core ones at build time via `composeTasksSections` (verified at module load by `verifyTasksSectionBodies`), optionally filtered by `audience` (`sectionVisibleTo`, refusing disallowed direct URLs with `"{label}: not available for this identity."`) and receiving the raw `?tab=` parameter without sidebar counts; `audience` hides a section on the page and is not an access check (the API behind a section enforces access). Set `docsFollowTarget` on a deployment section to give its sidebar link a docs Follow key. A server may add sections below the core ones ([ADR-0090](adr-0090-sandboxes.md)).
 2. **Category-aligned placement and scoped reads**:
    - Split `OrganizationWork` (`web/src/app/(app)/tasks/organization-work.tsx`) around one shared `useSharedOrganization` hook so `BenchmarksPane` reads teammates' benchmarks into `OrganizationBenchmarksCard` (under **My benchmarks**) and `OrganizationTasks` reads teammates' tasks (under **Tasks**), preserving zero reads for accounts not in a shared organization.
-   - Scope section-specific queries (`useSharedBenchmarks`, `useOrganizationBenchmarks`, `useDraftList`, `usePersonNames`, `OrganizationTasks`, `AgentTraces`) to their owning section while keeping header/sidebar counts on the shared shell. `useInfiniteOwnTaskRows`, `useOwnTaskRows`, and `useCustomBenchmarks` are enabled only on `benchmarks` and `tasks` (plus `useInfiniteOwnTaskRows` and `useOwnTaskRows` while `picked.size > 0`), and the `benchmarks` and `tasks` sidebar counts render only while their corresponding query is enabled, so inactive sections (`evals`, `eval-library`, `workflows`, `refinements`, and deployment sections) neither issue those REST reads on cold load nor display stale cached counts after an invalidation.
+   - Scope section-specific queries (`useSharedBenchmarks`, `useOrganizationBenchmarks`, `useDraftList`, `usePersonNames`, `OrganizationTasks`, `AgentTraces`) to their owning section while keeping header/sidebar counts on the shared shell. `useInfiniteOwnTaskRows`, `useOwnTaskRows`, and `useCustomBenchmarks` are enabled only on `benchmarks` and `tasks` (plus `useInfiniteOwnTaskRows` and `useOwnTaskRows` while `picked.size > 0`), and the `benchmarks` and `tasks` sidebar counts render only while their corresponding query is enabled, so inactive sections (`evals`, `eval-library`, `edd`, `workflows`, `refinements`, and deployment sections) neither issue those REST reads on cold load nor display stale cached counts after an invalidation.
 3. **Preserved shared shell state**:
    - Keep `IdentityTasksSurface` mounted (keyed only by `identity.userId`) across `?section=` and `?tab=` switches so the benchmark form state, its lock with `SelectionRun` and the picks across **Tasks** and **Forks** survive section changes.
    - Remove the `/tasks`-only `FourRowScroll` caps and `SectionHeaderBar` collapse toggles once `Tasks`, `Drafts`, `Forks`, and `My organization` tasks live in separate full-height sub-tabs (preserving sticky headers, `Tasks` infinite scroll, and `Forks` / `My organization` pagination).

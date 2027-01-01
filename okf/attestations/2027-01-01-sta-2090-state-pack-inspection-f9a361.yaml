@@ -1,0 +1,69 @@
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T04:33:24.035531Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against refinement-client.ts statePackOverviewOf and eval-artifact-pack-overview.tsx; did not re-read the rest of trace-data.md beyond the saved-artifacts section"
+  details: "State pack overview fields and Browse & pull only label"
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T04:33:24.035531Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against refinement-client.ts statePackOverviewOf and eval-artifact-pack-overview.tsx; did not re-read the rest of trace-data.md beyond the saved-artifacts section"
+  details: "State pack overview fields and Browse & pull only label"
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T04:36:56.694210Z"
+  kind: reread
+  status: pass
+  method: "Read the saved-artifact paragraph at lines 316-322 against tasks.json tasks-eval-library-artifacts-p; did not re-read the rest of docs-authoring.md"
+  details: "Paragraph now names the state-pack inspection overview"
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T05:26:30.883127Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts paragraphs after resolving the rebase onto 36aa3a361; both keep the manifest-reload wording and the state-pack overview wording"
+  details: "Rebase conflict kept both wordings"
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T05:26:30.883127Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts paragraphs after resolving the rebase onto 36aa3a361; both keep the manifest-reload wording and the state-pack overview wording"
+  details: "Rebase conflict kept both wordings"
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:27:48.479153Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts sections after rebasing onto main dd3362a0f; kept STA-2084 save/delete wording and the state-pack overview wording together"
+  details: "Rebase onto main after STA-2073 merged"
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:27:48.479153Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts sections after rebasing onto main dd3362a0f; kept STA-2084 save/delete wording and the state-pack overview wording together"
+  details: "Rebase onto main after STA-2073 merged"
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:27:48.479153Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-artifacts sections after rebasing onto main dd3362a0f; kept STA-2084 save/delete wording and the state-pack overview wording together"
+  details: "Rebase onto main after STA-2073 merged"
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:28:46.782566Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/graph.json: adr-0128 sources_from refinement-client.ts at line 118441. Did not read the note body; the change adds no team-draft behavior."
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "grok/sta-2090-state-pack-inspection"
+  at: "2027-01-01T06:31:31.992932Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR after restoring the save and delete paragraph from origin/main lines 44-47; the state-pack paragraph at lines 44-48 stays"
+  details: "Restored the browser-session paragraph the rebase dropped"

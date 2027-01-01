@@ -815,7 +815,7 @@ export function OpenRouterModelCombobox({
           value={query}
           disabled={disabled}
           placeholder="Search models…"
-          className="h-7 min-w-0 flex-1 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+          className="h-7 min-w-0 flex-1 max-w-[280px] rounded-sm border border-field-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
           onChange={(event) => {
             setQuery(event.target.value);
             setActive(0);

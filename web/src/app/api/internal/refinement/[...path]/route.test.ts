@@ -24,6 +24,38 @@ it("forwards the body, the identity and the job key, and nothing else the caller
   expect(Buffer.from(init.body as Uint8Array).toString()).toBe(body);
 });
 
+it("passes an MCP call on with its protocol headers, and its answer piece by piece", async () => {
+  let api!: ReadableStreamDefaultController<Uint8Array>;
+  const answer = new ReadableStream<Uint8Array>({ start(controller) { api = controller; } });
+  const fetch = vi.fn(async () => new Response(answer, { headers: { "Content-Type": "text/event-stream" } }));
+  const response = await call(["jobs", job, "mcp"], fetch as never, {
+    Authorization: "Bearer a.b.c", "X-Refinement-Job-Key": "key", Accept: "application/json, text/event-stream",
+    "Mcp-Protocol-Version": "2025-06-18", "Mcp-Method": "tools/call", Cookie: "session=1", "X-Mcp-Other": "no",
+  });
+  const [target, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+  expect(target).toBe(`http://127.0.0.1:8001/internal/refinement/jobs/${job}/mcp`);
+  expect(init.headers).toStrictEqual({
+    "Content-Type": "application/json", authorization: "Bearer a.b.c", "x-refinement-job-key": "key",
+    accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", "mcp-method": "tools/call",
+  });
+  expect(response.headers.get("content-type")).toBe("text/event-stream");
+  const reader = response.body!.getReader();
+  for (const piece of ["data: 1\n\n", "data: 2\n\n"]) {
+    // The API's answer is still open here, so a relay that waited for its end would never hand this piece over.
+    api.enqueue(new TextEncoder().encode(piece));
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(piece);
+  }
+  api.close();
+  expect((await reader.read()).done).toBe(true);
+});
+
+it("keeps an MCP call's headers off every other route", async () => {
+  const fetch = vi.fn(async () => Response.json({}));
+  await call(["jobs", job, "linear"], fetch as never, { Accept: "text/event-stream", "Mcp-Method": "tools/call" });
+  const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+  expect(init.headers).toStrictEqual({ "Content-Type": "application/json" });
+});
+
 it.each([200, 402, 409])("returns the API's own %i and body, marked never to be stored", async (status) => {
   const response = await call(["jobs"], (async () => Response.json({ detail: "why" }, { status, headers: { "Set-Cookie": "a=b" } })) as never);
   expect(response.status).toBe(status);
@@ -41,7 +73,7 @@ it("passes a finish's empty answer on", async () => {
   expect(response.status).toBe(204);
 });
 
-it.each(["jobs", "notices", `jobs/${job}/github-token`, `jobs/${job}/finish`, `jobs/${job}/notices`, `jobs/${job}/run`, `jobs/${job}/database`, `jobs/${job}/linear`, `jobs/${job}/eval-inputs`, `jobs/${job}/session`, `workflows/${job}/github-token`, `workflows/${job}/agent`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
+it.each(["jobs", "notices", `jobs/${job}/github-token`, `jobs/${job}/finish`, `jobs/${job}/notices`, `jobs/${job}/run`, `jobs/${job}/database`, `jobs/${job}/linear`, `jobs/${job}/mcp`, `jobs/${job}/eval-inputs`, `jobs/${job}/session`, `workflows/${job}/github-token`, `workflows/${job}/agent`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
   const fetch = vi.fn(async () => Response.json({}));
   await call(path.split("/"), fetch as never);
   expect(fetch.mock.calls).toEqual([[`http://127.0.0.1:8001/internal/refinement/${path}`, expect.anything()]]);
@@ -55,6 +87,7 @@ it.each([
   "run", "jobs/run", `jobs/${job}/run/more`, `workflows/${job}/run`,
   "database", `jobs/${job}/database/more`, `workflows/${job}/database`,
   "linear", `jobs/${job}/linear/more`, `workflows/${job}/linear`,
+  "mcp", `jobs/${job}/mcp/more`, `workflows/${job}/mcp`,
   "eval-inputs", `jobs/${job}/eval-inputs/more`, `workflows/${job}/eval-inputs`,
 ])("never calls the API for %s, which it does not list", async (path) => {
   const fetch = vi.fn();

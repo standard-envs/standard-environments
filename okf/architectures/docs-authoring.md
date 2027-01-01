@@ -43,9 +43,9 @@ app's query cache before the shell remounts. History restores a selected revisio
 as a private draft rather than publishing it.
 `/docs/[slug]/edit` stays inside `(app)` behind authentication. Because `/docs` and
 `/docs/<slug>` serve public SSR guides ([ADR-0111](../adrs/adr-0111-public-guides-from-checked-in-files.md)),
-`web/src/lib/docs-editor-return.ts` defaults fallback return paths to `/benchmarks?docs=`
-(`DEFAULT_DOCS_RETURN`), and `DocsFeedbackQueue` links `Read published` to
-`/benchmarks?docs=<slug>&docsBlock=<block_id>` so operators return to the authenticated reader.
+`web/src/lib/docs-editor-return.ts` defaults fallback return paths to `/tasks?docs=`
+(`DEFAULT_DOCS_RETURN`, via `DEFAULT_APP_PATH`), and `DocsFeedbackQueue` links `Read published` to
+`/tasks?docs=<slug>&docsBlock=<block_id>` so operators return to the authenticated reader.
 The editor test checks the settled save before asserting that its own matching
 revision is not a conflict and Publish remains enabled. The test for an edit made
 after an earlier save completes holds the clock, so the reopened editor's autosave
@@ -68,9 +68,20 @@ Getting started also explains the neutral navigation and Reload action when acco
 verification is unavailable, without a verified account's views or actions. See
 [WorkOS auth foundation](../runbooks/workos-auth-foundation.md#user-and-request-flow).
 
+The Hub guide describes the owner-only EDD whiteboard API: its reads, previews, stored
+changes and refusals (STA-2071). It also covers scanning a connected GitHub
+repository, generating a board and detaching a repository (STA-2089).
+The Hub guide describes the owner-only Eval Planner catalog and draft API, its
+search filters, draft actions, version conflicts and live notice (STA-2072).
+It also describes workflow trace search, scope, checks, conversion and the
+three stateless Planner previews (STA-2095).
+The Eval planner section (`tasks-eval-planner`, STA-2108) explains catalog search
+and filters, draft selection, creation, saving, retry, reload and confirmed deletion.
+It also describes the Traces, Convert, Seeds and Previews views (STA-2112).
+
 The checked-in guides, listed parents first in `services/api/src/ge_api/docs_seed.json`,
 distill the cited OKF notes in application navigation order and are maintained manually.
-Each navigation section has a top-level guide (`tasks` is titled `Hub`, `credentials`
+Each navigation section has a top-level guide (`tasks` is titled `Workspace`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 Since STA-700 the Runs guide remains in the reader without a site-wide Runs target:
@@ -109,7 +120,7 @@ The Settings guide’s Profile section explains how to save a name and answer or
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,
 `settings-organizations` 4 (Task orgs), `settings-plugins` 5 and `settings-admin` 6; the top-level `credentials` (`Settings`) guide also binds `settings-profile` and `settings-databases` (STA-1778). Its Databases section and the Loop settings instructions in Tasks explain how to paste a masked Postgres connection string, use Show and Hide, or choose Enter fields separately to add a missing password (STA-1854). Both explain that the form ignores URI query options. The Settings guide explains when a Tailscale login can omit the password and where to put it for a public address. The guides for Organizations, Usage, People, Charges and Compute usage are not checked in here (STA-1062): a build that registers those Settings sections adds them through `guide_folders`, as `settings-billing-organizations` at 3 and `settings-people-usage` at 7, and `DOCS_TARGETS` names those two slugs for the sections' keys.
 A checked-in guide names one of those guides in plain text and never links to it, because a build without it has no page there. The Runs guide's Runs in a shared organization says which of a teammate's runs you see.
-The Agent Control Plane guide (`sandboxes`) binds 47 owner targets: the five tabs, their sections and launch controls, and nine sandbox-detail sections. A build without the `sandboxes` Hub section omits those registry rows. Its Triggers section opens with a worked Command trigger example (`review`, `lane-start {name}` as that setup's Sandbox command, Starting command `Review`, Saved prompt `the changes`, and Extra text for this run `Check 42`) before the detailed fields, explains Saved prompt as the base of each press, a one-run edit or Clear, and one-space joining of Extra text for this run, Play access, Off and Retry, one-pass `<event-data-…>` wrapping and plain fields for Webhook, Linear and GitHub, and distinguishes Schedules `Cron` and `Run now` from Command `Play` with `{prompt}`, `$SE_PROMPT` and `${SE_PROMPT}` opt-in. `test_sandboxes_triggers_guide.py` checks these.
+The Agent Control Plane guide (`sandboxes`) binds 47 owner targets across the five sidebar views, their sections and launch controls, and nine sandbox-detail sections. A build without the `sandboxes` section omits those registry rows. Its Triggers section opens with a worked Command trigger example (`review`, `lane-start {name}` as that setup's Sandbox command, Starting command `Review`, Saved prompt `the changes`, and Extra text for this run `Check 42`) before the detailed fields, explains Saved prompt as the base of each press, a one-run edit or Clear, and one-space joining of Extra text for this run, Play access, Off and Retry, one-pass `<event-data-…>` wrapping and plain fields for Webhook, Linear and GitHub, and distinguishes Schedules `Cron` and `Run now` from Command `Play` with `{prompt}`, `$SE_PROMPT` and `${SE_PROMPT}` opt-in. `test_sandboxes_triggers_guide.py` checks these.
 The `mcp-catalog` starter guide (titled `MCP`, `position` 3 right after `harnesses` in `services/api/src/ge_api/docs_seed.json`, STA-475) covers catalogue columns, single-source file browsing and downloads, the `[[environment.mcp_servers]]` task TOML snippet, and the admin `se mcp push`/`pull` commands (STA-474), binding targets `mcp`, `mcp-library`, and `mcp-source`.
 Since STA-892, the MCP guide describes opening files or downloading an archive while
 another source read is in progress. The Harnesses guide describes browsing in another
@@ -124,9 +135,10 @@ The Benchmarks guide describes the stale-score notice and its precedence over th
 Its Ranked search API section explains declared and empirical difficulty, audience-specific
 summaries, how to omit benchmark summaries, runtime filters, task labels,
 publication selection, drill-down, paging and error recovery
-on the [ranked routes](catalog-search-index.md#ranked-http-search), and `benchmarks-p-2` and
-`benchmarks-library-count` describe Library ranked search, match badges, Load more benchmarks
-paging, and 503 fallback to standard catalog matching.
+on the [legacy routes](catalog-search-index.md#ranked-http-search).
+The Benchmarks guide covers live Zero search, whole words, badges and paging.
+The Admin guide covers the first fill and
+incremental builds under `settings-admin-ranked-build`.
 The Task search section binds `benchmarks-tasks` to `benchmarks-task-search`
 and describes More filters, scoped searches, task cards and paging.
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
@@ -309,6 +321,27 @@ per-role sign-ins and keys, machine cost and how to recover a lost response (`ta
 Its Eval library section (`tasks-eval-library`, STA-1872) describes the owner task list grouped
 by local date, search and project/status/publication/file filters, task links to eval anchors,
 Show more, empty/error/retry states and live refresh.
+The saved artifact paragraph (`tasks-eval-library-artifacts-p`, STA-2067, STA-2073, STA-2090) covers the
+Eval library **Saved artifacts** view (`view=artifacts`), section pills with available
+unfiltered counts, search, Show more,
+manifest detail with separate pack tables, the state-pack inspection overview (privacy
+badges, **Browse & pull only**, opening fields, content counts and path indicators),
+preview states, **Reload manifest** on an
+initial 409 or 404, preview retry after a successful manifest reload, **Retry** for a
+failed preview refresh, retry of the requested next page, and pinned `se eval pull` copy
+from a matching manifest with a valid revision,
+live list and manifest refresh, and the owner GET routes.
+The CLI and Tasks guides cover sanitized State Pack uploads (STA-2092).
+The next paragraphs cover session-only plan and build saves, request IDs, pack selection and
+confirmation of the exact revision to delete (STA-2084).
+The EDD save paragraph covers the optional artifact ID, scaffold and port base (STA-2104).
+The EDD section's `tasks-edd-save-p` covers **Save to library** on a board: its options, the saved
+copy's link and pull command, **Retry save**, and what starts a new save (STA-2109).
+STA-2100 documents **Save to library** on the owner task page, **Open saved artifact**
+after success, and **Delete** or **Keep** for a matching manifest with a valid revision.
+It covers retry after an unconfirmed write, including closing and reopening the
+delete dialog while its manifest stays open. It explains **Reload manifest** on
+a changed revision and the list and counts refreshing as the deleted selection closes.
 The Make variation paragraph (`tasks-evals-variation-p`, STA-1897) covers source links,
 owner access, saved settings, fresh role choices and separate drafts.
 Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) is bound as target `tasks-refinements` in `docs_seed/tasks.json` and listed in `NEW_TASKS_KEYS` (STA-1947), and documents the visible list and per-card plan counts,
@@ -754,7 +787,7 @@ checks such as `rk.file_exists` enforce the same four refusals on the agent path
 (`ge_criteria/_evidence.py`, `resolve_artifact` in `_sheets.py`, RewardKit `_evidence.py`). It also says (STA-83) that a database check on a data
 file lets the rubric's SQL read only that file and write no file, and a query that reads another file or writes one errors with a permission error. The Plugins guide's Skill refinement section says Refine skills
 launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's
-own (Everyone until saved). Its section "Workflow refinement and Eval creator" (`settings-plugins-refinement`, 2026-12-24) says whose pick a refinement's or an eval's job runs on, what it runs on with none, and what the Access setting starts and stops. The Linear key bullets (STA-1664, STA-1757) explain how to select or clear a key, which issues and comments a job can read, when a job can request an automated comment and how to check an uncertain delivery. Since 2026-12-25 a paragraph under that page's plugins table (`settings-plugins-plugins-table-refinement`) says those two differ from the table. Run setup and Plugins say harness availability updates while open as credentials change; Run setup also names server changes. Since STA-1482 (2026-12-23) Run setup (`run-setup-agent-grok-sign-in`) says that Grok Build takes an xAI sign-in or CLI API proxy before saved OpenRouter keys, and when a key is used instead. Since 2026-12-24 it also says what a card starts on by itself (`run-setup-agent-defaults`): a marked default or the only one that fits, a pick asked for otherwise, never the owner's key. Since STA-866 (2026-12-12) the Plugins guide's Pick your own section has a paragraph (`settings-plugins-pick-your-own-lists`) saying the picker lists the saved key's models on open and another key's when its route is chosen, searches the OpenRouter catalog only on typing, Free only or Show more, keeps an unusable route disabled with its reason, checks a saved model past the held page at in-app plugin run time and refuses the run if the credential no longer lists it, while external plugin cards confirm it on the page, offers Show more again after a failed search, and says a switched-to key's model list has not loaded. Since STA-872 (2026-12-13) it says the card holds the whole list of each key the saved picks name, so those models show with no further read and a model the key lists but cannot serve now is refused from the start, and that a key whose card holds only the first page of a longer list, or none, is listed on open. It also says a first page proves no model missing, so the saved pick is neither marked “not offered” nor holds up Save until the whole list is read, and that the card says when that list cannot be read; the Run setup guide says the same of Run. Since STA-1357 (2026-12-22) the guide named one drop-down for the credential and model, with reasoning effort beside it, in Pick your own, the Code Review card steps and the list-reading paragraph; since STA-1497 (2026-12-23) the first two have the CLI chosen in the Harness box before it, and Pick your own says Save waits until that harness has loaded; since STA-1770 (2026-12-28) Pick your own and the Code Review card steps name Credential / route separately before the Model drop-down (with reasoning effort beside Model), the opening paragraph says Credential / route names a removed sign-in or key followed by removed (updating STA-1464), and the list-reading paragraph notes that Free only appears when the chosen route lists a free model or uses live OpenRouter search. Since STA-1471 (2026-12-23) its harness-offer paragraph (`settings-plugins-plugins-offered`) says Grok Build and Antigravity CLI take no API key for a plugin, an OpenRouter one included. The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Plugins guide's Alert triage paragraph says a ready report is kept only when the pull request is open, not a draft, its merge state is CLEAN, no review thread is unresolved, and no check is pending or failed. Since 2026-12-05 (STA-446) a second Alert triage paragraph (`settings-plugins-alert-triage-refused`) says the plugin posts once to its Slack channel when it cannot start runs, naming the credential, its roles and why it cannot be used (revoked, including a key its provider rejected, expired, or owned by an inactive account) but never the key, or the role whose credential was deleted; that held alerts start with the next alert mail after the fix; and that it posts again for a different reason, or for the same one after a new alert has started a run. The Credentials guide's lead links Who pays instead of saying compute is metered,
+own (Everyone until saved). Its section "Workflow refinement and Eval creator" (`settings-plugins-refinement`, 2026-12-24) says whose pick a refinement's or an eval's job runs on, what it runs on with none, and what the Access setting starts and stops. The Linear key bullets (STA-1664, STA-1757) explain how to select or clear a key, which issues and comments a job can read, when a job can request an automated comment and how to check an uncertain delivery. Since STA-2068 (2027-01-01) its Linear tools bullet (`settings-plugins-refinement-linear-tools`) covers the hosted Linear tools setting, scoped to deployments that enable and enforce hosted Linear MCP (Off by default, workflow setting with lane override, master rounds use the workflow setting, owner's personal sandbox Linear MCP connection only, planner read plus issue create/update and comments, builder read-only, merge/automation/other tools blocked, eval builders excluded, `linear-read`/`linear-report` retained, and switching off stops subsequent calls). Since 2026-12-25 a paragraph under that page's plugins table (`settings-plugins-plugins-table-refinement`) says those two differ from the table. Run setup and Plugins say harness availability updates while open as credentials change; Run setup also names server changes. Since STA-1482 (2026-12-23) Run setup (`run-setup-agent-grok-sign-in`) says that Grok Build takes an xAI sign-in or CLI API proxy before saved OpenRouter keys, and when a key is used instead. Since 2026-12-24 it also says what a card starts on by itself (`run-setup-agent-defaults`): a marked default or the only one that fits, a pick asked for otherwise, never the owner's key. Since STA-866 (2026-12-12) the Plugins guide's Pick your own section has a paragraph (`settings-plugins-pick-your-own-lists`) saying the picker lists the saved key's models on open and another key's when its route is chosen, searches the OpenRouter catalog only on typing, Free only or Show more, keeps an unusable route disabled with its reason, checks a saved model past the held page at in-app plugin run time and refuses the run if the credential no longer lists it, while external plugin cards confirm it on the page, offers Show more again after a failed search, and says a switched-to key's model list has not loaded. Since STA-872 (2026-12-13) it says the card holds the whole list of each key the saved picks name, so those models show with no further read and a model the key lists but cannot serve now is refused from the start, and that a key whose card holds only the first page of a longer list, or none, is listed on open. It also says a first page proves no model missing, so the saved pick is neither marked “not offered” nor holds up Save until the whole list is read, and that the card says when that list cannot be read; the Run setup guide says the same of Run. Since STA-1357 (2026-12-22) the guide named one drop-down for the credential and model, with reasoning effort beside it, in Pick your own, the Code Review card steps and the list-reading paragraph; since STA-1497 (2026-12-23) the first two have the CLI chosen in the Harness box before it, and Pick your own says Save waits until that harness has loaded; since STA-1770 (2026-12-28) Pick your own and the Code Review card steps name Credential / route separately before the Model drop-down (with reasoning effort beside Model), the opening paragraph says Credential / route names a removed sign-in or key followed by removed (updating STA-1464), and the list-reading paragraph notes that Free only appears when the chosen route lists a free model or uses live OpenRouter search. Since STA-1471 (2026-12-23) its harness-offer paragraph (`settings-plugins-plugins-offered`) says Grok Build and Antigravity CLI take no API key for a plugin, an OpenRouter one included. The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Plugins guide's Alert triage paragraph says a ready report is kept only when the pull request is open, not a draft, its merge state is CLEAN, no review thread is unresolved, and no check is pending or failed. Since 2026-12-05 (STA-446) a second Alert triage paragraph (`settings-plugins-alert-triage-refused`) says the plugin posts once to its Slack channel when it cannot start runs, naming the credential, its roles and why it cannot be used (revoked, including a key its provider rejected, expired, or owned by an inactive account) but never the key, or the role whose credential was deleted; that held alerts start with the next alert mail after the fix; and that it posts again for a different reason, or for the same one after a new alert has started a run. The Credentials guide's lead links Who pays instead of saying compute is metered,
 and its model-list section explains that a key awaiting its first check stays pending
 if a different key was refused. It distinguishes shared CLI-kind lists from each
 Anthropic, CheaperInference, DeepSeek, Google, Gradiated, OpenAI and OpenRouter API key's stored
@@ -985,8 +1018,8 @@ inspect, ls, ttl, stop, resume, cp, rm, ssh, exec, files, secret, setup, mcp, sc
 build and push commands, registry credentials, carrying a file in (`--carry-in FILE`),
 the network and privileged
 options, the `on_timeout` choice and
-expiry and save behavior, the site's launch form, browser terminal, triggers, Schedules
-tab and its CLI commands, Setups tab and builds, and lost-machine row, as the CLI, the
+expiry and save behavior, the site's launch form, browser terminal, Triggers, the Schedules
+view and its CLI commands, Setups and builds, and lost-machine row, as the CLI, the
 sandbox routes and the pages do today. The local Linux Docker section covers GitHub
 access for one repository with `se github docker` and `se github pr create`,
 including the connected-repository `--source` option. The guide also names
@@ -1007,7 +1040,7 @@ The browser terminal section calls the first tab Main. Its live tracing section 
 setup workflows, project and environment routing, run links and the host image dependency.
 It says that the data a sandbox sends is charged
 and where the price of a GiB is shown. It names no price, machine type, region, private
-repository or ticket. It also covers the MCP tab, sandbox ports and setup editing.
+repository or ticket. It also covers the MCP tab, sandbox ports and setup editing. Since STA-2068 (2027-01-01) its MCP connections section (`sandboxes-mcp-refinement-linear`) also notes when a deployment that enables and enforces hosted Linear MCP reuses the owner's personal Linear MCP connection for Workflow refinement and how the connection's saved tool selection narrows access further.
 Its SSH and Ports sections explain Connect's ordered setup, the ID-based SSH address,
 and named reported ports alongside the custom forwarding input.
 Import adds it as a private draft (`import_guides` in

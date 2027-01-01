@@ -242,7 +242,7 @@ function Results({ props, groups, pick, pinned, onPin }: {
     <div className="grid min-w-0 gap-1">
       {view.showFilter ? (
         <select
-          aria-label="Credential filter" className="h-7 min-w-0 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[11px] text-muted"
+          aria-label="Credential filter" className="h-7 min-w-0 w-full rounded-sm border border-field-border bg-bg px-1.5 font-mono text-[11px] text-muted"
           value={view.scope} onChange={(event) => onPin(event.target.value)}
         >
           {groups.map((group) => {

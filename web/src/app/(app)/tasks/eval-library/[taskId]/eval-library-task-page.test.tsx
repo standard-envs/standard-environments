@@ -1,8 +1,9 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { UNAVAILABLE } from "@/components/workflow-refinement";
+import { refinementKeys } from "@/data/refinement-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
@@ -123,7 +124,7 @@ function libraryDetail(
   };
 }
 
-/** Stub refinement status, library detail, reasons, and file text routes. */
+/** Stub refinement status, library detail, reasons, file text and build saves. */
 function app(options: {
   status?: Answer;
   detail?: Answer;
@@ -155,8 +156,10 @@ function app(options: {
     } as Record<string, Answer>,
     detailRequests: [] as string[],
     fileRequests: [] as string[],
+    save: { body: { section: "eval-builds", id: "saved.build-1", revision: "a".repeat(64) } } as Answer,
+    saveRequests: [] as unknown[],
   };
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname.replace(/^\/api\/ge/, "");
     let answer: Answer;
@@ -171,6 +174,9 @@ function app(options: {
       const requested = url.searchParams.get("path") ?? "";
       state.fileRequests.push(requested);
       answer = state.files[requested] ?? { status: 404, body: { detail: "Not found" } };
+    } else if (path === `/refinement/eval-artifacts/eval-builds/${TASK_UUID}/save` && init?.method === "POST") {
+      state.saveRequests.push(JSON.parse(String(init.body)));
+      answer = state.save;
     } else {
       throw new Error(`unexpected fetch ${path}${url.search}`);
     }
@@ -181,8 +187,8 @@ function app(options: {
 
 /** Mount the detail view inside the test live-events provider. */
 function renderTask(taskId = TASK_UUID) {
-  const { Wrapper } = liveWrapper();
-  return render(<EvalLibraryTaskPageView taskId={taskId} />, { wrapper: Wrapper });
+  const { client, Wrapper } = liveWrapper();
+  return { client, ...render(<EvalLibraryTaskPageView taskId={taskId} />, { wrapper: Wrapper }) };
 }
 
 beforeEach(() => {
@@ -194,6 +200,58 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("saves an owned build with the same request ID after an unreadable receipt and links to the artifact", async () => {
+  const lab = identityStore.PRESETS.lab;
+  identityStore.setIdentity(lab);
+  const state = app();
+  const receipt = state.save;
+  state.save = { body: { section: "eval-builds", id: "incomplete" } };
+  const { client } = renderTask();
+  const list = refinementKeys.evalArtifacts(lab.userId, { section: "eval-builds" });
+  client.setQueryData(list, { pages: [], pageParams: [] });
+  const otherList = refinementKeys.evalArtifacts(USER);
+  client.setQueryData(otherList, { pages: [], pageParams: [] });
+  const user = userEvent.setup();
+
+  const submit = await screen.findByRole("button", { name: "Save to library" }, { timeout: 300 });
+  act(/** Two activations before the pending state can paint. */ () => {
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent(/could not confirm/i);
+  expect(state.saveRequests).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "close_duplicates" })).toBeVisible();
+  expect(client.getQueryState(list)?.isInvalidated).toBe(false);
+  const first = state.saveRequests[0];
+  expect(first).toEqual({ request_id: expect.stringMatching(/^[\da-f-]{36}$/) });
+
+  state.save = receipt;
+  await user.click(screen.getByRole("button", { name: "Retry save" }));
+  expect(await screen.findByRole("link", { name: "Open saved artifact" })).toHaveAttribute(
+    "href", "/tasks?section=eval-library&view=artifacts&artifactSection=eval-builds&artifact=saved.build-1",
+  );
+  expect(state.saveRequests).toEqual([first, first]);
+  expect(client.getQueryState(list)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(otherList)?.isInvalidated).toBe(false);
+});
+
+it.each([
+  [403, "A browser session is required.", "A browser session is required.", "Save to library"],
+  [404, "Eval artifact not found", "The item could not be found.", "Save to library"],
+  [409, "artifact_unavailable", "This artifact is unavailable.", "Save to library"],
+  [503, UNAVAILABLE, UNAVAILABLE, "Retry save"],
+])("keeps build details when save returns %i", async (status, detail, message, button) => {
+  const state = app();
+  state.save = { status, body: { detail } };
+  renderTask();
+  await userEvent.click(await screen.findByRole("button", { name: "Save to library" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getByRole("heading", { name: "close_duplicates" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "PR #42" })).toBeVisible();
+  expect(screen.getByRole("button", { name: button })).toBeEnabled();
+  expect(screen.queryByRole("link", { name: "Open saved artifact" })).not.toBeInTheDocument();
 });
 
 it("renders task metadata, provenance, safe PR history, map link, gate rounds, and files with Tests filter", async () => {

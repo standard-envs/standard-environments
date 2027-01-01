@@ -40,7 +40,9 @@ depends_on: []
 
 The app calls one private service ([ADR-0086](../adrs/adr-0086-refinement-service.md)).
 Each read carries a claim the app signs: who is looking, at whose workflows, and whether
-they may act. The service holds only the public half of the app's key. The control worker
+they may act. A caller can only narrow that to read-only for the owner
+([ADR-0133](../adrs/adr-0133-hosted-edd-whiteboard.md)); it cannot grant action to anyone
+else. The service holds only the public half of the app's key. The control worker
 also [tells the service when a run has ended](#when-a-run-ended-event-doesnt-arrive), as
 another Google account and with no claim.
 
@@ -96,6 +98,15 @@ The owner's Eval library reads (`GET /refinement/eval-library` and
 library routes (STA-1860). With an older service they fail rather than returning an empty library.
 The app forwards the filters with the same owner-only claim as an eval read; malformed cursors
 and task IDs answer 404 `Eval not found` before the service is called.
+
+[Saved Eval library artifacts](../adrs/adr-0132-eval-library-artifacts.md) require
+the service's `/v1/eval-artifacts` reads. Check the signed owner's list and manifest
+first. For a 409 on preview or download, compare the requested revision to a fresh
+manifest. A matching revision can still return 409 if the artifact is unavailable.
+Saving and deleting also require the corresponding [write routes](../architectures/trace-data.md#routes-and-access)
+under `/v1/eval-artifacts`. After an unreadable receipt, check the owner's library
+before retrying the same request with its original UUID.
+
 Make variation (STA-1897) needs the service's `GET /v1/eval-library/{source}/variation`
 and `variation_of` support on `POST /v1/evals` (STA-1885). If the seed read fails, the eval
 page omits Make variation and the form reports the variation as unavailable.

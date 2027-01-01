@@ -113,7 +113,7 @@ def test_replaces_its_ancestors_and_replaced_by_retry_closure_predicates() -> No
     assert "regraded_trial.trial_id = job_submissions.retry_of_trial_id" in retry_sql
     assert "run_group_attempt_executions.attempt_number >" in retry_sql
     assert "run_group_attempt_current_executions.job_id =" in retry_sql
-    assert "EXISTS (SELECT * FROM trials WHERE trials.job_id =" in retry_sql
+    assert "EXISTS (SELECT trials.job_id FROM trials WHERE trials.job_id =" in retry_sql
     membership_clause = (
         "coalesce((SELECT regraded_trial.job_id FROM trials AS regraded_trial "
         "WHERE regraded_trial.trial_id = job_submissions.retry_of_trial_id), "

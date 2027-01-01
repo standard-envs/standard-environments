@@ -14,6 +14,8 @@ it.each([
   [{ section: "tasks" }, "tasks", undefined],
   [{ section: "evals" }, "evals", undefined],
   [{ section: "eval-library" }, "eval-library", undefined],
+  [{ section: "edd" }, "edd", undefined],
+  [{ section: "eval-planner" }, "eval-planner", undefined],
   [{ section: "workflows" }, "workflows", undefined],
   [{ section: "refinements" }, "refinements", undefined],
   [{ section: "unknown", tab: "organization" }, "benchmarks", "organization"],

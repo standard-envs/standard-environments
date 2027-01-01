@@ -25,6 +25,7 @@ related:
   - "okf/runbooks/workos-auth-foundation.md"
   - "okf/adrs/adr-0085-app-write-token.md"
   - "okf/adrs/adr-0121-committed-eval-reads.md"
+  - "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
 depends_on: []
 covers:
   - "packages/ge-core/src/ge_core/github_app.py"
@@ -51,6 +52,8 @@ covers:
   - "services/api/migrations/versions/20261104_se_toml_manifest_paths.py"
   - "services/api/src/ge_api/services/repo_sources.py"
   - "services/api/src/ge_api/services/eval_tree.py"
+  - "services/api/src/ge_api/services/repo_tree_scan.py"
+  - "services/api/tests/test_repo_tree_scan.py"
   - "services/api/src/ge_api/routers/github_repo_webhook.py"
   - "services/api/src/ge_api/services/github_webhooks.py"
   - "web/src/app/api/github/repo-sources/route.ts"
@@ -164,6 +167,63 @@ On the web side (STA-1899), `fetchCommittedEvalTree` and `fetchCommittedEvalFile
 keys the tree by signed-in user and publication target, while `repoSourcesKeys.evalFile` pins
 each file read by signed-in user, target, immutable `revision`, and file path, with
 **Reload current files** re-fetching `/repo-sources/eval-tree` without `revision` on 409 drift.
+
+### Repository scans for EDD and Eval Planner
+
+The shared scanner added in STA-2056 loads a connection owned by the caller, including
+when the caller is an admin. It releases the database connection before asking GitHub
+whether the owner still has read access. It resolves the requested branch, or the
+repository's current default branch, to a full commit SHA. An expected SHA that differs
+from the branch tip stops the scan before the archive request. The scanner fetches one
+tarball by the resolved SHA and requests revocation of the per-use installation token
+when the scan exits. [ADR-0131](../adrs/adr-0131-authorized-repository-tree-scans.md)
+
+The scanner streams the archive in memory and returns UTF-8 text keyed by paths relative
+to the requested folder, or to the repository root when no folder is set. When the
+selection ends in `.github` or `.github/workflows`, keys retain that suffix so the
+Actions detector sees `.github/workflows/release.yml` even within a subproject.
+The scanner still excludes files outside the selection. It refuses unsafe
+member paths, multiple roots, duplicate paths, paths that collide after Unicode NFC
+normalization and case folding, and conflicts between files and directories. It skips
+links and other non-regular entries. It selects Compose, Dockerfiles, GitHub Actions
+workflows, manifests and source files for the detectors. It omits dependency and Git
+metadata directories, lockfiles, database files, credential filenames, files with
+detected credentials, and non-UTF-8 or NUL-containing files. The dotenv names eligible
+for scanning are `.env.example`, `.env.sample`, and `.env.template`.
+
+The result carries the source ID, GitHub repository name, commit SHA, folder, file map,
+warnings and a truncation flag. A successful scan sets `truncated` to `false`. The
+shared archive expansion and tree-entry limits reject an oversized archive. Warnings
+count matching non-regular entries, invalid text and detected credentials. Path
+exclusions and detector selection apply before counting omitted entries.
+
+[EDD](../adrs/adr-0133-hosted-edd-whiteboard.md) uses the scanner for each
+`repo_source_id` in a scan or generation request (STA-2089). Its logical path
+starts with the source UUID and either `default` or `branch/<encoded ref>`, then
+the optional folder. Encoding branch slashes keeps `topic/ui` with folder `app`
+distinct from `topic` with folder `ui/app`. The commit SHA travels separately.
+A missing or foreign connection gives 404. Lost access, a missing branch tip or
+a GitHub 404 for the repository or pinned archive gives 409. Invalid paths or
+archives give 422 and other GitHub HTTP failures give 502.
+EDD groups selections by source ID in order of first appearance.
+It scans the groups sequentially under one [scanner slot](../adrs/adr-0131-authorized-repository-tree-scans.md).
+Each group uses one access check. The scanner looks up each branch name once,
+then fetches one archive per distinct commit in that group. Within each archive,
+the scanner applies the detector rules relative to each selected folder, reads
+matching file text once and charges each copy to the file and character budgets.
+EDD sends the trees in request order. The scanner's omission counts stay local.
+For both EDD routes the scanner uses the deployment's `identity.api_key_prefix`
+to detect platform keys in file paths and contents.
+Generation rejects duplicate selections before scanning, even when their roles
+or notes differ. An empty folder selects the same root as an omitted folder.
+More than 20 distinct source and `ref` pairs return 422 before lookup. A default
+selection and an explicit branch name count separately even if they share a tip.
+EDD counts the notes for every selection before looking up a connection.
+Each group gets the expansion, file and character budgets left after notes and earlier groups.
+Expansion includes the entire archive even for a single folder.
+EDD maps `RepoScanBusy` to 429. A failed scan or a request over the app's
+[EDD limits](../adrs/adr-0133-hosted-edd-whiteboard.md) stops the request before
+any trees reach refinement.
 
 ## Tokens and the manifest
 

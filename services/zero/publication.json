@@ -368,6 +368,14 @@
       ]
     },
     {
+      "table": "benchmark_search_facets",
+      "columns": [
+        "axis",
+        "dataset_id",
+        "vals"
+      ]
+    },
+    {
       "table": "benchmark_search_metrics",
       "columns": [
         "audience",
@@ -381,6 +389,17 @@
         "total_task_count",
         "typical_runtime_sec",
         "weakest_score"
+      ]
+    },
+    {
+      "table": "benchmark_search_words",
+      "columns": [
+        "best_score",
+        "dataset_id",
+        "direct_score",
+        "hits",
+        "task_count",
+        "word"
       ]
     },
     {
@@ -1110,6 +1129,17 @@
       "columns": [
         "key",
         "task_id"
+      ]
+    },
+    {
+      "table": "task_search_keyed",
+      "columns": [
+        "digest",
+        "facets",
+        "name",
+        "search_text",
+        "task_id",
+        "title"
       ]
     },
     {

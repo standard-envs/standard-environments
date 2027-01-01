@@ -1,0 +1,59 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T05:25:05.695574Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then its edited EDD entry again, against edd-workspace.tsx (useSearchParams, missing, saveEdits), edd-drafts.tsx, tasks-sections.ts and docs-targets.ts. Did not re-check the entries for other sections against code."
+  details: "Added the EDD section, its sources, and EDD in the inactive-section list."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T05:25:07.191606Z"
+  kind: reread
+  status: pass
+  method: "Read lines 615-645, the Hub section list, against tasks-sections.ts and edd-workspace.tsx. Did not read the rest of the note."
+  details: "Added EDD to the Hub section list."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T05:25:09.035037Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tasks.json gained EDD blocks and a target, and workflows-nav-shell.test.tsx counts one more sidebar link. Searched the branch diff for authoring and trace code: none changed. Did not read either note."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T05:25:09.035037Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tasks.json gained EDD blocks and a target, and workflows-nav-shell.test.tsx counts one more sidebar link. Searched the branch diff for authoring and trace code: none changed. Did not read either note."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T05:49:15.615028Z"
+  kind: reread
+  status: pass
+  method: "Read lines 768-804, where pages mark their load, and checked the new EDD sentence against the useMarkContent call in edd-workspace.tsx and the tasks-edd rows of mark-cases.ts. Did not read the rest of the note."
+  details: "Added when the EDD section marks its page load."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T05:53:09.207604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md gained a sentence on when EDD marks its page load. Searched both notes for page_load, content mark, queryView, useMarkContent, time to content and EDD: no match. Did not read either note."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T05:53:09.207604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md gained a sentence on when EDD marks its page load. Searched both notes for page_load, content mark, queryView, useMarkContent, time to content and EDD: no match. Did not read either note."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T06:37:02.652345Z"
+  kind: reread
+  status: pass
+  method: "Read the EDD entry again after the edit and after the rebase beside the new Eval library entry, against edd-workspace.tsx (missing, openId) and isEddBoardId in edd-client.ts. Did not re-read the other entries."
+  details: "Said that an id no board can have reads as not found before any answer."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T07:30:37.109283Z"
+  kind: reread
+  status: pass
+  method: "Read the EDD entry again after the edit, against edd-workspace.tsx (missing, openId, board, the two dialog resets and the Failure rows) and isEddBoardId in edd-client.ts. Did not re-read the other entries."
+  details: "Said that a loaded board that is answered 404 also reads as not found, with no Retry."

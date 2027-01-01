@@ -1,0 +1,28 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-2056"
+  at: "2027-01-01T01:49:40.628076Z"
+  kind: reread
+  status: pass
+  method: "Read the new scan section and ADR against the extractor, owner loader, GitHub App and streaming helpers. This attestation covers the scanner change."
+  details: "Documented owner-only branch pinning, one streamed archive, safe file selection, warnings and token revocation."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2056"
+  at: "2027-01-01T01:49:40.628076Z"
+  kind: reread
+  status: pass
+  method: "Read the new scan section and ADR against the extractor, owner loader, GitHub App and streaming helpers. This attestation covers the scanner change."
+  details: "Documented owner-only branch pinning, one streamed archive, safe file selection, warnings and token revocation."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-2056"
+  at: "2027-01-01T02:32:42.040437Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0131 in full and repo-sources.md:171\u2013195. Compared the revised text with repo_tree_scan.py:136\u2013156 and :240\u2013338 and the shared reader in harness_package.py:107\u2013140. The other architecture sections were not read in this pass."
+  details: "Successful scans return truncated=false. The shared reader and tree entry accounting still reject oversized archives. Path exclusions and detector input selection run before non-regular omission counting."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2056"
+  at: "2027-01-01T02:32:42.040437Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0131 in full and repo-sources.md:171\u2013195. Compared the revised text with repo_tree_scan.py:136\u2013156 and :240\u2013338 and the shared reader in harness_package.py:107\u2013140. The other architecture sections were not read in this pass."
+  details: "Successful scans return truncated=false. The shared reader and tree entry accounting still reject oversized archives. Path exclusions and detector input selection run before non-regular omission counting."

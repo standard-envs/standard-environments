@@ -3,6 +3,7 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { DatasetRequestError, datasetJson, errorDetail } from "./dataset-client";
+import { assertEddBoardId, eddScaffoldPreviewInputSchema } from "./edd-client";
 import { workflowOutcomesSchema } from "./workflow-outcomes";
 
 // The refinement service's records become front-end types here and nowhere else (ADR-0086).
@@ -1058,6 +1059,22 @@ export const refinementKeys = {
   evalLibrary: (userId: string, filters: EvalLibraryFilters = {}) => ["refinement-eval-library", userId, filters] as const,
   /** One Eval library task detail by deterministic UUID. */
   evalLibraryTask: (userId: string, taskId: string) => ["refinement-eval-library-task", userId, taskId] as const,
+  /** The prefix shared by every saved artifact list and manifest read for live notices. */
+  evalArtifactsAll: (userId: string) => ["refinement-eval-artifacts", userId] as const,
+  /** One filtered saved artifact list; a filter change asks again from the top. */
+  evalArtifacts: (userId: string, filters: EvalArtifactFilters = {}) =>
+    ["refinement-eval-artifacts", userId, "list", filters] as const,
+  /** One saved artifact manifest by section and id. */
+  evalArtifact: (userId: string, section: EvalArtifactSection, id: string) =>
+    ["refinement-eval-artifacts", userId, "detail", section, id] as const,
+  /** A revision-pinned preview stays outside the list and manifest's live refresh. */
+  evalArtifactFile: (
+    userId: string,
+    section: EvalArtifactSection,
+    id: string,
+    revision: string,
+    path: string | null,
+  ) => ["refinement-eval-artifact-file", userId, section, id, revision, path] as const,
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
   /** Nested under `eval` so eval live notices refresh the resume offer with its parent. */
   evalResumeForm: (userId: string, evalId: string) => ["refinement-eval", userId, evalId, "resume-form"] as const,
@@ -2157,6 +2174,390 @@ export async function fetchEvalLibraryTask(taskId: string, signal?: AbortSignal)
   return evalLibraryTaskDetailOf(await datasetJson(path, signal));
 }
 
+/** The four hosted saved artifact sections, in display order. */
+export const ARTIFACT_SECTIONS = ["eval-plans", "edd", "state-packs", "eval-builds"] as const;
+export type EvalArtifactSection = (typeof ARTIFACT_SECTIONS)[number];
+
+/** URL-safe artifact ID grammar used by the API proxy. */
+export const ARTIFACT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+
+const artifactSectionSchema = z.enum(ARTIFACT_SECTIONS);
+const artifactRevisionPattern = /^[0-9a-f]{64}$/;
+const artifactFileEntrySchema = z.object({
+  bytes: countSchema,
+  sha256: z.string(),
+  executable: z.boolean().optional(),
+});
+const artifactSummarySchema = z.object({
+  section: artifactSectionSchema,
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  source: z.record(z.string(), z.unknown()).default({}),
+  updated_at: z.string(),
+  revision: z.string(),
+  file_count: countSchema,
+  total_bytes: countSchema,
+  availability: z.string(),
+  actions: z.array(z.string()),
+});
+const artifactCountsSchema = z.object({
+  "eval-plans": countSchema,
+  edd: countSchema,
+  "state-packs": countSchema,
+  "eval-builds": countSchema,
+  total: countSchema,
+});
+const artifactListSchema = z.object({
+  format: z.literal(1),
+  items: z.array(artifactSummarySchema),
+  counts: artifactCountsSchema,
+  next: z.string().nullable(),
+});
+const artifactManifestSchema = z.object({
+  schema_version: z.number(),
+  section: artifactSectionSchema,
+  id: z.string().regex(ARTIFACT_ID_PATTERN),
+  name: z.string(),
+  description: z.string(),
+  source: z.record(z.string(), z.unknown()).default({}),
+  privacy: z.record(z.string(), z.unknown()).default({}),
+  revision: z.string().regex(artifactRevisionPattern),
+  file_count: countSchema,
+  total_bytes: countSchema,
+  created_at: z.string(),
+  saved_at: z.string(),
+  updated_at: z.string(),
+  files: z.record(z.string(), artifactFileEntrySchema),
+  scenario_files: z.record(z.string(), artifactFileEntrySchema).optional(),
+  gym: z.string().nullable().optional(),
+  project: z.string().nullable().optional(),
+  save_id: z.string().nullable().optional(),
+  captured_at: z.string().nullable().optional(),
+  repo: z.record(z.string(), z.unknown()).optional(),
+  // Not in the hosted projection today; kept when a later service adds it.
+  prod_ready: z.record(z.string(), z.unknown()).optional(),
+});
+const artifactFilePreviewSchema = z.object({
+  section: artifactSectionSchema,
+  id: z.string(),
+  revision: z.string(),
+  path: z.string(),
+  size: countSchema,
+  binary: z.boolean(),
+  truncated: z.boolean(),
+  withheld: z.boolean(),
+  text: z.string().nullable(),
+});
+
+/** One saved artifact row in the Eval library list. */
+export interface EvalArtifactSummary {
+  readonly section: EvalArtifactSection;
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly source: Readonly<Record<string, unknown>>;
+  readonly updatedAt: string;
+  readonly revision: string;
+  readonly fileCount: number;
+  readonly totalBytes: number;
+  readonly availability: string;
+  readonly actions: readonly string[];
+}
+
+/** Per-section and total counts returned by the artifact list endpoint. */
+export interface EvalArtifactCounts {
+  readonly "eval-plans": number;
+  readonly edd: number;
+  readonly "state-packs": number;
+  readonly "eval-builds": number;
+  readonly total: number;
+}
+
+/** One page of the caller's saved Eval library artifacts. */
+export interface EvalArtifactListPage {
+  readonly items: readonly EvalArtifactSummary[];
+  readonly counts: EvalArtifactCounts;
+  readonly next: string | null;
+}
+
+/** Optional filters of the saved artifact list. */
+export interface EvalArtifactFilters {
+  readonly section?: EvalArtifactSection;
+  readonly q?: string;
+  readonly limit?: number;
+}
+
+/** One declared file inside a saved artifact manifest. */
+export interface EvalArtifactFileEntry {
+  readonly path: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  readonly executable: boolean;
+}
+
+/** One owner-scoped saved artifact manifest with separate pack scenario files. */
+export interface EvalArtifactManifest {
+  readonly schemaVersion: number;
+  readonly section: EvalArtifactSection;
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly source: Readonly<Record<string, unknown>>;
+  readonly privacy: Readonly<Record<string, unknown>>;
+  readonly revision: string;
+  readonly fileCount: number;
+  readonly totalBytes: number;
+  readonly createdAt: string;
+  readonly savedAt: string;
+  readonly updatedAt: string;
+  readonly files: readonly EvalArtifactFileEntry[];
+  readonly scenarioFiles: readonly EvalArtifactFileEntry[];
+  readonly gym?: string | null;
+  readonly project?: string | null;
+  readonly saveId?: string | null;
+  readonly capturedAt?: string | null;
+  readonly repo?: Readonly<Record<string, unknown>>;
+  /** Present only when the service sends it; the hosted projection omits it today. */
+  readonly prodReady?: StatePackReadiness;
+}
+
+/** Privacy fields the hosted state-pack projection is allowed to emit. */
+export interface StatePackPrivacy {
+  readonly tier?: string;
+  readonly sanitized?: boolean;
+  readonly redacted?: boolean;
+  readonly containsDbDump?: boolean;
+  readonly excludedCount?: number;
+  /** Absent from the hosted projection; shown only when a manifest carries it. */
+  readonly sanitizedBy?: string;
+}
+
+/** Readiness the local inspector computes; the hosted read does not send it. */
+export interface StatePackReadiness {
+  readonly ready: boolean;
+  readonly reasons: readonly string[];
+}
+
+/** Counts derived from the hosted state-pack manifest, not a second request. */
+export interface StatePackContent {
+  readonly initialStateFiles: number;
+  readonly scenarioFiles: number;
+  readonly executableScenarios: number;
+  readonly hasDump: boolean;
+  readonly hasPriorJob: boolean;
+  readonly attachmentCount: number;
+  readonly issueCount?: number;
+}
+
+/** Structured read of one state-pack manifest for the inspection overview. */
+export interface StatePackOverview {
+  readonly privacy: StatePackPrivacy;
+  readonly readiness?: StatePackReadiness;
+  readonly gym?: string;
+  readonly project?: string;
+  readonly repository?: string;
+  readonly baseRef?: string;
+  readonly baseSha?: string;
+  readonly createdAt?: string;
+  readonly capturedAt?: string;
+  readonly sourceKind?: string;
+  readonly sourceId?: string;
+  readonly content: StatePackContent;
+}
+
+/** One pinned file preview response from a saved artifact revision. */
+export interface EvalArtifactFilePreview {
+  readonly section: EvalArtifactSection;
+  readonly id: string;
+  readonly revision: string;
+  readonly path: string;
+  readonly size: number;
+  readonly binary: boolean;
+  readonly truncated: boolean;
+  readonly withheld: boolean;
+  readonly text: string | null;
+}
+
+/** Check whether a value is one of the four hosted artifact sections. */
+export function isArtifactSection(value: string | null | undefined): value is EvalArtifactSection {
+  return value !== null && value !== undefined && (ARTIFACT_SECTIONS as readonly string[]).includes(value);
+}
+
+/** Build the revision-pinned CLI pull command for a saved artifact. */
+export function evalArtifactPullCommand(section: EvalArtifactSection, id: string, revision: string): string {
+  /** Render a POSIX shell argument as a single word. */
+  const word = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+  return `se eval pull ${word(section)} ${word(id)} --revision ${word(revision)}`;
+}
+
+/** Convert a manifest file map into sorted entries preserving executable flags. */
+function artifactFileEntriesOf(
+  entries: Record<string, z.infer<typeof artifactFileEntrySchema>> | undefined,
+): EvalArtifactFileEntry[] {
+  if (!entries) return [];
+  return Object.entries(entries)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, entry]) => ({
+      path,
+      bytes: entry.bytes,
+      sha256: entry.sha256,
+      executable: entry.executable === true,
+    }));
+}
+
+/** Project one artifact summary record from wire JSON. */
+function artifactSummaryOf(item: z.infer<typeof artifactSummarySchema>): EvalArtifactSummary {
+  return {
+    section: item.section,
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    source: item.source,
+    updatedAt: item.updated_at,
+    revision: item.revision,
+    fileCount: item.file_count,
+    totalBytes: item.total_bytes,
+    availability: item.availability,
+    actions: item.actions,
+  };
+}
+
+/** A page of the caller's saved artifacts, newest first; `next` asks for older items. */
+export async function fetchEvalArtifacts(
+  filters: EvalArtifactFilters = {},
+  before?: string,
+  signal?: AbortSignal,
+): Promise<EvalArtifactListPage> {
+  const query = new URLSearchParams();
+  if (filters.section !== undefined) query.set("section", filters.section);
+  if (filters.q !== undefined && filters.q !== "") query.set("q", filters.q);
+  if (before) query.set("before", before);
+  if (filters.limit !== undefined) query.set("limit", String(filters.limit));
+  const asked = query.toString();
+  const document = artifactListSchema.parse(
+    await datasetJson(asked ? `/refinement/eval-artifacts?${asked}` : "/refinement/eval-artifacts", signal),
+  );
+  return {
+    items: document.items.map(artifactSummaryOf),
+    counts: document.counts,
+    next: document.next,
+  };
+}
+
+/** Read the current manifest for one saved artifact. */
+export async function fetchEvalArtifact(
+  section: EvalArtifactSection,
+  id: string,
+  signal?: AbortSignal,
+): Promise<EvalArtifactManifest> {
+  const path = `/refinement/eval-artifacts/${encodeURIComponent(section)}/${encodeURIComponent(id)}`;
+  const document = artifactManifestSchema.parse(await datasetJson(path, signal));
+  if (document.section !== section || document.id !== id) {
+    throw new Error("The artifact manifest does not match the requested artifact.");
+  }
+  return {
+    schemaVersion: document.schema_version,
+    section: document.section,
+    id: document.id,
+    name: document.name,
+    description: document.description,
+    source: document.source,
+    privacy: document.privacy,
+    revision: document.revision,
+    fileCount: document.file_count,
+    totalBytes: document.total_bytes,
+    createdAt: document.created_at,
+    savedAt: document.saved_at,
+    updatedAt: document.updated_at,
+    files: artifactFileEntriesOf(document.files),
+    scenarioFiles: artifactFileEntriesOf(document.scenario_files),
+    gym: document.gym,
+    project: document.project,
+    saveId: document.save_id,
+    capturedAt: document.captured_at,
+    repo: document.repo,
+    prodReady: readinessOf(document.prod_ready),
+  };
+}
+
+/** Read one optional string, dropping empty and non-string values. */
+function packText(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** Read one optional boolean only when the wire value is a real boolean. */
+function packFlag(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/** Read one optional non-negative count, dropping anything else. */
+function packCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Project readiness only when `ready` is a boolean; reasons stay strings. */
+function readinessOf(value: Readonly<Record<string, unknown>> | undefined): StatePackReadiness | undefined {
+  if (!value || typeof value.ready !== "boolean") return undefined;
+  const reasons = Array.isArray(value.reasons)
+    ? value.reasons.filter((reason): reason is string => typeof reason === "string" && reason !== "")
+    : [];
+  return { ready: value.ready, reasons };
+}
+
+/**
+ * Project the state-pack inspection fields from one manifest.
+ * Missing and mistyped keys are omitted so a partial document still renders.
+ */
+export function statePackOverviewOf(manifest: EvalArtifactManifest): StatePackOverview {
+  const privacy = manifest.privacy;
+  const repo = manifest.repo ?? {};
+  const source = manifest.source;
+  const files = manifest.files.map((entry) => entry.path);
+  return {
+    privacy: {
+      tier: packText(privacy.tier),
+      sanitized: packFlag(privacy.sanitized),
+      redacted: packFlag(privacy.redacted),
+      containsDbDump: packFlag(privacy.contains_db_dump),
+      excludedCount: packCount(privacy.excluded_count),
+      sanitizedBy: packText(privacy.sanitized_by),
+    },
+    readiness: manifest.prodReady,
+    gym: packText(manifest.gym),
+    project: packText(manifest.project),
+    repository: packText(repo.work_repo),
+    baseRef: packText(repo.base_ref),
+    baseSha: packText(repo.base_sha),
+    createdAt: packText(manifest.createdAt),
+    capturedAt: packText(manifest.capturedAt),
+    sourceKind: packText(source.kind),
+    sourceId: packText(source.id),
+    content: {
+      initialStateFiles: files.filter((path) => path.startsWith("initial_state/")).length,
+      scenarioFiles: manifest.scenarioFiles.length,
+      executableScenarios: manifest.scenarioFiles.filter((entry) => entry.executable).length,
+      hasDump: files.includes("initial_state/application.dump"),
+      hasPriorJob: files.includes("initial_state/prior-job.json"),
+      attachmentCount: files.filter((path) => path.endsWith(".bundle")).length,
+      issueCount: packCount(repo.issue_count),
+    },
+  };
+}
+
+/** Preview one file from a specific saved artifact revision. */
+export async function fetchEvalArtifactFile(
+  section: EvalArtifactSection,
+  id: string,
+  revision: string,
+  filePath: string,
+  signal?: AbortSignal,
+): Promise<EvalArtifactFilePreview> {
+  const query = new URLSearchParams({ revision, path: filePath });
+  const path = `/refinement/eval-artifacts/${encodeURIComponent(section)}/${encodeURIComponent(id)}/file?${query.toString()}`;
+  return artifactFilePreviewSchema.parse(await datasetJson(path, signal));
+}
+
 /** Ask an eval to stop. The page reads it again however this is answered, so the answer is not kept. */
 export async function cancelEval(evalId: string): Promise<void> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}/cancel`;
@@ -2778,4 +3179,173 @@ export async function fetchRoundPatch(workflowId: string, roundId: string): Prom
   const response = await fetch(`${API_BASE_URL}${path}`, { cache: "no-store" });
   if (!response.ok) throw new Error(`Download failed (${response.status}).`);
   return response.blob();
+}
+
+const evalArtifactWorldSchema = z.enum(["captured", "invented"]);
+const evalArtifactPlanIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/);
+const evalArtifactIdSchema = z.string().regex(ARTIFACT_ID_PATTERN);
+const evalArtifactUuidSchema = z.guid();
+
+const saveEvalPlanArtifactRequestSchema = z.strictObject({
+  request_id: evalArtifactUuidSchema,
+  expected_version: countSchema,
+  // SaveEvalPlan declares the optional artifact, gym, and pack selectors as nullable strings.
+  artifact_id: z.string().nullable().optional(),
+  include_scaffold: z.boolean().optional(),
+  gym_id: z.string().nullable().optional(),
+  world: evalArtifactWorldSchema.nullable().optional(),
+  state_pack_id: z.string().nullable().optional(),
+});
+const saveEddArtifactRequestSchema = z.strictObject({
+  request_id: evalArtifactUuidSchema,
+  artifact_id: z.string().nullable().optional(),
+  include_scaffold: z.boolean().optional(),
+  port_base: eddScaffoldPreviewInputSchema.shape.port_base,
+});
+const saveEvalBuildArtifactRequestSchema = z.strictObject({
+  request_id: evalArtifactUuidSchema,
+});
+const deleteEvalArtifactRequestSchema = z.strictObject({
+  request_id: evalArtifactUuidSchema,
+  confirm: z.literal(true),
+  expected_version: z.string().regex(artifactRevisionPattern),
+});
+
+const evalPlanSaveReceiptSchema = z.looseObject({
+  section: z.literal("eval-plans"),
+  id: z.string(),
+  revision: z.string(),
+});
+const eddSaveReceiptSchema = z.looseObject({
+  section: z.literal("edd"),
+  id: z.string(),
+  revision: z.string(),
+});
+const evalBuildSaveReceiptSchema = z.looseObject({
+  section: z.literal("eval-builds"),
+  id: z.string(),
+  revision: z.string(),
+});
+const evalArtifactDeleteReceiptSchema = z.looseObject({
+  section: artifactSectionSchema,
+  id: z.string(),
+  revision: z.string(),
+  blobs_removed: countSchema.optional(),
+  freed_bytes: countSchema.optional(),
+});
+const evalArtifactConflictSchema = z.object({
+  detail: z.object({
+    error: z.literal("newer_version"),
+    summary: z.string(),
+    version: countSchema,
+  }),
+});
+const evalArtifactConflictSummarySchema = z.object({
+  detail: evalArtifactConflictSchema.shape.detail.pick({ summary: true }),
+});
+
+export type EvalArtifactWorld = z.infer<typeof evalArtifactWorldSchema>;
+export type SaveEvalPlanArtifactRequest = z.infer<typeof saveEvalPlanArtifactRequestSchema>;
+export type SaveEddArtifactRequest = z.infer<typeof saveEddArtifactRequestSchema>;
+export type SaveEvalBuildArtifactRequest = z.infer<typeof saveEvalBuildArtifactRequestSchema>;
+export type DeleteEvalArtifactRequest = z.infer<typeof deleteEvalArtifactRequestSchema>;
+export type EvalPlanSaveReceipt = z.infer<typeof evalPlanSaveReceiptSchema>;
+export type EddSaveReceipt = z.infer<typeof eddSaveReceiptSchema>;
+export type EvalBuildSaveReceipt = z.infer<typeof evalBuildSaveReceiptSchema>;
+export type EvalArtifactDeleteReceipt = z.infer<typeof evalArtifactDeleteReceiptSchema>;
+export type EvalArtifactConflict = z.infer<typeof evalArtifactConflictSchema>["detail"];
+
+/** A stale-draft conflict (HTTP 409) exposing the newer draft version and summary. */
+export class EvalArtifactConflictError extends DatasetRequestError {
+  /** Keep generic DatasetRequestError status and message alongside the structured conflict. */
+  constructor(readonly conflict: EvalArtifactConflict) {
+    super(conflict.summary, 409);
+    this.name = "EvalArtifactConflictError";
+  }
+}
+
+const UNREADABLE_ARTIFACT_RECEIPT =
+  "Could not read the saved receipt. Check the library and retry with the same request_id if needed.";
+
+/** POST an artifact write, preserving cancellation and validating the receipt against its schema. */
+async function postEvalArtifact<T>(
+  path: string,
+  body: object,
+  receiptSchema: z.ZodType<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const payload: unknown = await response.json().catch((error: unknown) => {
+    if (error && typeof error === "object" && "name" in error && error.name === "AbortError") throw error;
+    return null;
+  });
+  if (!response.ok) {
+    if (response.status === 409) {
+      const conflict = evalArtifactConflictSchema.safeParse(payload);
+      if (conflict.success) throw new EvalArtifactConflictError(conflict.data.detail);
+      const summary = evalArtifactConflictSummarySchema.safeParse(payload);
+      if (summary.success) throw new DatasetRequestError(summary.data.detail.summary, response.status);
+    }
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+  const receipt = receiptSchema.safeParse(payload);
+  if (receipt.success) return receipt.data;
+  throw new DatasetRequestError(UNREADABLE_ARTIFACT_RECEIPT, response.status);
+}
+
+/** Save a copy of the owner's selected eval plan draft version, preserving omitted vs null state_pack_id. */
+export async function saveEvalPlanArtifact(
+  planId: string,
+  body: SaveEvalPlanArtifactRequest,
+  signal?: AbortSignal,
+): Promise<EvalPlanSaveReceipt> {
+  const checkedPlanId = evalArtifactPlanIdSchema.parse(planId);
+  const checkedBody = saveEvalPlanArtifactRequestSchema.parse(body);
+  const path = `/refinement/eval-artifacts/eval-plans/${encodeURIComponent(checkedPlanId)}/save`;
+  return postEvalArtifact(path, checkedBody, evalPlanSaveReceiptSchema, signal);
+}
+
+/** Save an EDD board and its optional scaffold to the owner's Eval library. */
+export async function saveEddArtifact(
+  boardId: string,
+  body: SaveEddArtifactRequest,
+  signal?: AbortSignal,
+): Promise<EddSaveReceipt> {
+  const checkedBoardId = assertEddBoardId(z.string().parse(boardId));
+  const checkedBody = saveEddArtifactRequestSchema.parse(body);
+  const path = `/refinement/eval-artifacts/edd/${encodeURIComponent(checkedBoardId)}/save`;
+  return postEvalArtifact(path, checkedBody, eddSaveReceiptSchema, signal);
+}
+
+/** Save a copy of the owner's selected Eval library task by UUID. */
+export async function saveEvalBuildArtifact(
+  taskId: string,
+  body: SaveEvalBuildArtifactRequest,
+  signal?: AbortSignal,
+): Promise<EvalBuildSaveReceipt> {
+  const checkedTaskId = evalArtifactUuidSchema.parse(taskId);
+  const checkedBody = saveEvalBuildArtifactRequestSchema.parse(body);
+  const path = `/refinement/eval-artifacts/eval-builds/${encodeURIComponent(checkedTaskId)}/save`;
+  return postEvalArtifact(path, checkedBody, evalBuildSaveReceiptSchema, signal);
+}
+
+/** Delete a saved eval artifact at the confirmed 64-hex revision. */
+export async function deleteEvalArtifact(
+  section: EvalArtifactSection,
+  artifactId: string,
+  body: DeleteEvalArtifactRequest,
+  signal?: AbortSignal,
+): Promise<EvalArtifactDeleteReceipt> {
+  const checkedSection = artifactSectionSchema.parse(section);
+  const checkedId = evalArtifactIdSchema.parse(artifactId);
+  const checkedBody = deleteEvalArtifactRequestSchema.parse(body);
+  // Encode both path parameters at the URL boundary. The inventory expands literal action
+  // names, while section here is a parameter of one OpenAPI route.
+  const path = `/refinement/eval-artifacts/${encodeURIComponent(checkedSection)}/${encodeURIComponent(checkedId)}/delete`;
+  return postEvalArtifact(path, checkedBody, evalArtifactDeleteReceiptSchema, signal);
 }

@@ -19,7 +19,7 @@ function GatewayCallRecordsPanel({ userId }: { userId: string }) {
 
   return (
     <div className="mx-auto max-w-6xl px-4 pb-4">
-      <section data-docs-target="settings-api-keys-call-records" tabIndex={-1} className="surface-card space-y-2 p-4">
+      <section data-docs-target="settings-api-keys-call-records" tabIndex={-1} className="space-y-2">
         <h2 className="text-[12.5px] font-medium">Call records</h2>
         <p className="max-w-3xl text-[12px] leading-relaxed text-muted">
           Each model call your keys make through the gateway is kept with its full request and response, grouped by
@@ -72,7 +72,7 @@ function GatewayCallDeletion({ userId }: { userId: string }) {
         {!request.isPending && deletion.data?.pending && <span role="status" className="text-warn">Deleting saved call records…</span>}
         {!pending && deletion.data?.requested && <span role="status" className="text-ok">Deletion complete</span>}
         {!confirming ? (
-          <Button size="sm" variant="danger" disabled={disabled} onClick={() => {
+          <Button size="sm" variant="danger-soft" disabled={disabled} onClick={() => {
             request.reset();
             setConfirmGeneration(deletion.data?.generation);
           }}>Delete saved call records…</Button>

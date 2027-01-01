@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "codex/sta-2084"
+  at: "2027-01-01T04:12:39.929204Z"
+  kind: reread
+  status: pass
+  method: "Compared the saved artifact sections with the session dependency, three POST routes, strict request fields, owner claim and conflict handling. Checked upstream retry and pack selection in the service source. No live storage or unrelated sections verified."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2084"
+  at: "2027-01-01T04:12:39.929204Z"
+  kind: reread
+  status: pass
+  method: "Compared the saved artifact sections with the session dependency, three POST routes, strict request fields, owner claim and conflict handling. Checked upstream retry and pack selection in the service source. No live storage or unrelated sections verified."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-2084"
+  at: "2027-01-01T04:12:39.929204Z"
+  kind: reread
+  status: pass
+  method: "Compared the saved artifact sections with the session dependency, three POST routes, strict request fields, owner claim and conflict handling. Checked upstream retry and pack selection in the service source. No live storage or unrelated sections verified."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-2084"
+  at: "2027-01-01T04:12:41.515488Z"
+  kind: reread
+  status: pass
+  method: "Traced the refinement_evals row against the write callback, _eval_press, notify_refinement and library subject subscriptions. Other subjects and live delivery were outside this check."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-2084"
+  at: "2027-01-01T04:12:43.422625Z"
+  kind: reread
+  status: pass
+  method: "Compared the new artifact entries with the three generated POST rows and the four new Tasks guide paragraphs. Other guide and inventory sections were outside this check."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2084"
+  at: "2027-01-01T04:12:43.422625Z"
+  kind: reread
+  status: pass
+  method: "Compared the new artifact entries with the three generated POST rows and the four new Tasks guide paragraphs. Other guide and inventory sections were outside this check."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-2084"
+  at: "2027-01-01T04:12:45.132479Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, eval-artifacts, saved artifacts, Eval library and refinement_evals. Only the live-events source matched. Read the header and opening lines, not the rest of the persistence note."

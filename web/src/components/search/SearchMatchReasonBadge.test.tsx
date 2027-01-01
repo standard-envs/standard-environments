@@ -6,6 +6,8 @@ import type { SearchMatchReasonKind } from "./types";
 
 describe("SearchMatchReasonBadge", () => {
   it.each<[SearchMatchReasonKind, string]>([
+    ["name", "Name match"],
+    ["benchmark", "Benchmark match"],
     ["exact", "Exact match"],
     ["prefix", "Title prefix"],
     ["coverage", "Title match"],

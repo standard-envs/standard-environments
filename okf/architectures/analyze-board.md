@@ -2548,6 +2548,9 @@ Each report history sizes its scrolling area to the header and first four rows.
 Scroll within the history to see older reports.
 The report picker and actions wrap together. Open and resolved issue counts
 stay visible when the reader folds [Issues](../strategy/ge-analyze-implementation.md).
+When a run's newest analysis is not ready and carries an error, the error renders
+in a focusable bounded scrolling region (`max-h-40`, `tabIndex={0}`) above the
+run's report history and report.
 
 Under Standard on a custom benchmark, SE Analyze keeps its rows and the open report while a
 rebuild's new page loads over REST (2026-12-23). `useKeptRows` lists the rows of the new stored
@@ -4287,10 +4290,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   cuts a line 1 px short of its width. Where the box shrinks the ring the names are also
   aligned to the box's edges, since along a small ring ECharts pushed one over it;
   any other slice carries its share inside it where its arc spans a 28 px label (`RING_LABEL_PX`), printed in whichever
-  of the theme's text colour and the darker of its page (`--bg`, `Theme.bg`) and panel colours
-  has the higher WCAG contrast on that slice (`board-theme.darkest` and `inkOn`, with `contrast`
+  of the theme's text, page (`--bg`, `Theme.bg`) and panel colours
+  has the highest WCAG contrast on that slice (`board-theme.inkOn`, with `contrast`
   laying the translucent No label grey over the panel): the dark page is darker than its panel,
-  the light page is white and lighter, so only the dark theme's dark ink changes,
+  and the light panel is white on a gray page (2027-01-01), so each gives its theme's second ink,
   as the landing ring does since 2026-11-14 (white on amber and pink had read at 2.0 to 2.8:1). `labelLayout.hideOverlap` drops any label that would
   collide, name or share. Hover, or a tap on touch, shows the original pie's card: the sector's name,
   registry definition, tasks and share. The ring is also a focusable group ("Sectors by

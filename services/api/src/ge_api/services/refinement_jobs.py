@@ -651,10 +651,11 @@ async def _linear_choice(session: AsyncSession, owner: str) -> UserCredential | 
     return None
 
 
-async def linear_job(
+async def live_refinement_job(
     session: AsyncSession, job_id: UUID, key: str | None
-) -> tuple[RefinementRound, str, str]:
-    """Recheck the live job, its phase, workflow link and original Linear key."""
+) -> tuple[RefinementRound, str]:
+    """The round and phase of a running planner or builder, while its owner may use
+    Workflow refinement. The workflow stays locked until the caller ends *session*."""
     if not key:
         raise RefinementJobMissing(job_id)
     known, source = await connected_job(session, job_id, key)
@@ -679,6 +680,14 @@ async def linear_job(
         started.folder,
     ):
         raise RefinementRefused("repository_changed", "the repository link changed")
+    return started, phase
+
+
+async def linear_job(
+    session: AsyncSession, job_id: UUID, key: str | None
+) -> tuple[RefinementRound, str, str]:
+    """Recheck the live job, its phase, workflow link and original Linear key."""
+    started, phase = await live_refinement_job(session, job_id, key)
     selected = await _linear_choice(session, started.user_id)
     if (
         started.linear_job_id is None

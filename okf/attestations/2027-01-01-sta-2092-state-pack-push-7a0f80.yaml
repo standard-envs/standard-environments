@@ -1,0 +1,60 @@
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T05:55:25.868897Z"
+  kind: reread
+  status: pass
+  method: "Compared the State Pack sections against the upload route, personal key lookup, acting claim, CLI archive and retry code. Exercised both CLI examples with local HTTP, simulated identity and storage, and the service archive verifier. No live deployment or unrelated sections checked."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T05:55:25.868897Z"
+  kind: reread
+  status: pass
+  method: "Compared the State Pack sections against the upload route, personal key lookup, acting claim, CLI archive and retry code. Exercised both CLI examples with local HTTP, simulated identity and storage, and the service archive verifier. No live deployment or unrelated sections checked."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T05:55:27.564137Z"
+  kind: reread
+  status: pass
+  method: "Traced the State Pack upload through the key, session and development bridge limits, both proxy matchers and the API stream. Other uploads and deployed infrastructure were outside this check."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T05:55:29.810050Z"
+  kind: reread
+  status: pass
+  method: "Compared the saved artifact paragraphs with the CLI and Tasks guide blocks and the State Pack POST with the generated write row. Other guides and endpoints were outside this check."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T05:55:29.810050Z"
+  kind: reread
+  status: pass
+  method: "Compared the saved artifact paragraphs with the CLI and Tasks guide blocks and the State Pack POST with the generated write row. Other guides and endpoints were outside this check."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T05:57:54.940872Z"
+  kind: reread
+  status: pass
+  method: "Checked the eval pull and list paragraph against _artifact_id, pull_eval, the manifest and file checks and CLI dispatch. Replaced shifted line numbers with the function name. Other download paths were outside this check."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T05:57:57.222780Z"
+  kind: reread
+  status: pass
+  method: "Compared the refinement_evals row with the upload callback, service header, unreadable receipt and error paths, notification query and library subscriptions. Did not verify live delivery or other subjects."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T05:57:59.576240Z"
+  kind: reread
+  status: pass
+  method: "Checked the image and video bridge limits against the proxy exclusions, uploadBodyLimit, image request bound and bridge tests. Did not check document persistence or storage."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T06:03:58.768618Z"
+  kind: reread
+  status: pass
+  method: "Compared workflow and personal key access with key_opens_workflow, workflow revocation and the upload route. Checked the key list filter, gateway grant and session cost lookup in source. No live gateway, database or unrelated tracing rules verified."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-2092"
+  at: "2027-01-01T06:03:58.768618Z"
+  kind: reread
+  status: pass
+  method: "Compared workflow and personal key access with key_opens_workflow, workflow revocation and the upload route. Checked the key list filter, gateway grant and session cost lookup in source. No live gateway, database or unrelated tracing rules verified."

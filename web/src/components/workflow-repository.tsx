@@ -1,12 +1,14 @@
 "use client";
 
 import { useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { BookMarked, Unlink } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { SettingFailure } from "@/components/loop-settings-alert";
 import { useRepoSources } from "@/components/repo-imports";
 import { SourcePaths } from "@/components/source-browser";
+import { Button } from "@/components/ui/button";
 import { accessErrorStatus, useActiveFolderViewer } from "@/components/workflow-setting-field";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchRepoTree } from "@/data/repo-sources-client";
@@ -494,14 +496,18 @@ function WorkflowRepositoryScope({
 
   return (
     <div className={embedded ? "space-y-2" : "mb-2 space-y-2"}>
-      <div className="flex flex-wrap items-center gap-2 text-[12px]">
-        {embedded ? null : <span className="text-muted">Repository</span>}
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        {embedded ? null : (
+          <span className="inline-flex items-center gap-2 font-medium">
+            <BookMarked aria-hidden size={15} className="text-muted" /> Repository
+          </span>
+        )}
         {repository ? (
-          <span className="break-all font-mono text-[11.5px]">
+          <span className="min-w-0 wrap-anywhere font-mono text-xs tabular-nums">
             {repository.full_name} · {repository.folder || "whole repository"}
           </span>
         ) : (
-          <span className="font-mono text-[11px] text-faint">
+          <span className="text-xs text-faint">
             {lane !== undefined ? "None linked for this lane." : "None linked."}
           </span>
         )}
@@ -509,24 +515,24 @@ function WorkflowRepositoryScope({
           <span className="text-[11px] text-accent">{inherited ? "Inherited from workflow" : "Lane override"}</span>
         ) : null}
         {owned ? (
-          <button type="button" className="button-secondary" aria-expanded={picking} onClick={togglePicker}>
+          <Button type="button" variant={picking ? "ghost" : "default"} className="ml-auto" aria-expanded={picking} onClick={togglePicker}>
             {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
             {picking ? "Cancel" : inherited ? "Override" : repository ? "Change" : "Link a repository"}
-          </button>
+          </Button>
         ) : null}
         {owned && repository && !inherited ? (
-          <button type="button" className="button-secondary" disabled={saving} onClick={/** Remove the link. */ () => submit(null)}>
-            Unlink
-          </button>
+          <Button type="button" variant="danger-soft" disabled={saving} onClick={/** Remove the link. */ () => submit(null)}>
+            <Unlink aria-hidden size={14} /> Unlink
+          </Button>
         ) : null}
       </div>
       {lane === undefined && owned ? (
-        <p className="text-[11px] text-muted">
+        <p className="text-xs text-muted">
           Lanes use this repository and folder unless they have an override.
         </p>
       ) : null}
       {lane !== undefined && owned && repository && !inherited ? (
-        <p className="text-[11px] text-muted">Unlink restores the workflow target if set. Otherwise this lane has no target.</p>
+        <p className="text-xs text-muted">Unlink restores the workflow target if set. Otherwise this lane has no target.</p>
       ) : null}
       {error ? <SettingFailure field="Target" text={error} /> : null}
       {picking ? (
@@ -571,7 +577,7 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
       <>
         {sourceError}
         {embedded ? treeError : null}
-        {!sources.data && !sources.isError ? <p className="font-mono text-[11px] text-faint">Loading repositories…</p> : null}
+        {!sources.data && !sources.isError ? <p className="text-xs text-faint">Loading repositories…</p> : null}
         {sources.data ? (
           <p className="text-[12px] text-muted">
             You have no connected repositories.{" "}
@@ -582,7 +588,7 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
     );
   }
   return (
-    <div className="space-y-2 rounded-lg border border-border p-3 text-[12px]">
+    <div className="space-y-2 rounded-lg bg-elev p-3 text-[13px]">
       {sourceError}
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={selectId}>Connected repository</label>
@@ -590,7 +596,7 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
           id={selectId}
           value={selectedSourceId}
           onChange={/** Show the folders of the chosen repository. */ (event) => setSourceId(event.target.value)}
-          className="rounded border border-border bg-elev px-2 py-1"
+          className="max-w-full rounded border border-field-border bg-panel px-2 py-1"
         >
           <option value="" disabled>Choose a repository</option>
           {sources.data.map(/** Offer one connected repository. */ (source) => (
@@ -607,7 +613,7 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
         </button>
       </div>
       {treeError}
-      {tree.isLoading ? <p className="font-mono text-[11px] text-faint">Loading folders…</p> : null}
+      {tree.isLoading ? <p className="text-xs text-faint">Loading folders…</p> : null}
       {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
       {tree.data?.truncated ? (
         <p className="text-muted">

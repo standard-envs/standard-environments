@@ -9,6 +9,8 @@ interface ReasonMeta {
 }
 
 const REASON_META: Readonly<Record<SearchMatchReasonKind, ReasonMeta>> = {
+  name: { label: "Name match", tone: "accent" },
+  benchmark: { label: "Benchmark match", tone: "accent" },
   exact: { label: "Exact match", tone: "ok" },
   prefix: { label: "Title prefix", tone: "accent" },
   coverage: { label: "Title match", tone: "accent" },

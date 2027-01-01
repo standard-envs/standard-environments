@@ -1,0 +1,325 @@
+{
+  "words": [
+    {
+      "name": "case, order and repeats",
+      "input": "Beta alpha BETA",
+      "words": ["beta", "alpha"]
+    },
+    {
+      "name": "underscores and punctuation split",
+      "input": "google_sheets/v2.0-beta",
+      "words": ["google", "sheets", "v2", "0", "beta"]
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "words": []
+    },
+    {
+      "name": "punctuation",
+      "input": "...",
+      "words": []
+    },
+    {
+      "name": "underscores",
+      "input": "___",
+      "words": []
+    },
+    {
+      "name": "BOM alone",
+      "input": "\ufeff",
+      "words": []
+    },
+    {
+      "name": "BOM edges",
+      "input": "\ufeffdog\ufeff",
+      "words": ["dog"]
+    },
+    {
+      "name": "NUL and NEL",
+      "input": "a\u0000b\u0085c",
+      "words": ["a", "b", "c"]
+    },
+    {
+      "name": "final sigma",
+      "input": "\u039f\u0394\u039f\u03a3 \u039f\u0394\u039f\u03a3\u0391",
+      "words": ["\u03bf\u03b4\u03bf\u03c2", "\u03bf\u03b4\u03bf\u03c3\u03b1"]
+    },
+    {
+      "name": "dotted capital I loses its mark",
+      "input": "\u0130x",
+      "words": ["i", "x"]
+    },
+    {
+      "name": "combining mark splits",
+      "input": "e\u0301a",
+      "words": ["e", "a"]
+    },
+    {
+      "name": "composed accent stays",
+      "input": "Caf\u00e9",
+      "words": ["caf\u00e9"]
+    },
+    {
+      "name": "CJK and digits",
+      "input": "\u6771\u4eac2024 \u00b2\u00bd",
+      "words": ["\u6771\u4eac2024", "\u00b2\u00bd"]
+    },
+    {
+      "name": "supplementary letters",
+      "input": "\ud801\udc00\ud801\udc01",
+      "words": ["\ud801\udc28\ud801\udc29"]
+    },
+    {
+      "name": "newer than Unicode 15.1",
+      "input": "a\ua7ceb",
+      "words": ["a", "b"]
+    }
+  ],
+  "hits": [
+    {
+      "values": [],
+      "packed": ""
+    },
+    {
+      "values": [[0, 1]],
+      "packed": "AAE="
+    },
+    {
+      "values": [[0, 1], [1, 255], [130, 7], [20000, 3]],
+      "packed": "AAEA/4ABB52bAQM="
+    }
+  ],
+  "ordinals": [
+    {
+      "values": [],
+      "packed": ""
+    },
+    {
+      "values": [0, 1, 130],
+      "packed": "AACAAQ=="
+    }
+  ],
+  "benchmarks": [
+    {
+      "dataset_id": "0000000a-0000-4000-8000-000000000001",
+      "name": "acme/Terminal-Bench",
+      "organization": "acme",
+      "description": "Shell agents",
+      "tasks": [{"task_id": "10000000-0000-4000-8000-000000000001", "digest": "sha256:0", "name": "python-repl", "title": "Python REPL", "apps": ["slack"], "domains": ["software_computing"], "taxonomy_labels": ["Software & Computing"], "difficulty": "easy", "empirical_typical_runtime_sec": 12.5}, {"task_id": "10000000-0000-4000-8000-000000000002", "digest": "sha256:1", "name": "shell-finance", "title": "Shell finance", "summary": "Uses python", "apps": ["slack"], "mcps": ["Slack"], "difficulty": "hard", "empirical_difficulty_band": "hard", "empirical_typical_runtime_sec": 30.0}, {"task_id": "10000000-0000-4000-8000-000000000003", "digest": "sha256:2", "name": "old-python", "title": "Old Python", "is_superseded": true, "difficulty": "easy"}, {"task_id": "10000000-0000-4000-8000-000000000004", "digest": "sha256:3", "name": "misc", "title": "Na\u00efve_caf\u00e9 \u039f\u0394\u039f\u03a3", "observed_runtime_seconds": 0.1}]
+    },
+    {
+      "dataset_id": "0000000a-0000-4000-8000-000000000002",
+      "name": "acme/finance-suite",
+      "organization": "acme",
+      "description": "Python finance",
+      "tasks": [{"task_id": "10000000-0000-4000-8000-000000000005", "digest": "sha256:4", "name": "finance-python", "title": "Finance Python", "domains": ["software_computing", "mathematics"], "capabilities": ["coding_software_maintenance"], "empirical_difficulty_band": "easy"}, {"task_id": "10000000-0000-4000-8000-000000000006", "digest": "sha256:5", "name": "ledger", "title": "Ledger", "tags": ["finance"], "empirical_typical_runtime_sec": 30.25}]
+    },
+    {
+      "dataset_id": "0000000a-0000-4000-8000-000000000003",
+      "name": "beta/terminal",
+      "organization": "beta",
+      "description": "Python python",
+      "tasks": [{"task_id": "10000000-0000-4000-8000-000000000007", "digest": "sha256:6", "name": "noop", "title": "Noop"}]
+    },
+    {
+      "dataset_id": "0000000a-0000-4000-8000-000000000004",
+      "name": "org-one/sub/eval-suite",
+      "organization": "org-one",
+      "description": null,
+      "tasks": [{"task_id": "10000000-0000-4000-8000-000000000009", "digest": "sha256:8", "name": "idle", "title": "Idle", "apps": ["github"]}, {"task_id": "10000000-0000-4000-8000-000000000010", "digest": "sha256:9", "name": "spare", "title": "Spare idle", "apps": ["github"]}]
+    },
+    {
+      "dataset_id": "0000000a-0000-4000-8000-000000000005",
+      "name": "org-one/repeats",
+      "organization": "org-one",
+      "description": null,
+      "tasks": [{"task_id": "10000000-0000-4000-8000-000000000010", "digest": "sha256:9", "name": "spare", "title": "Spare idle", "apps": ["github"]}, {"task_id": "10000000-0000-4000-8000-000000000009", "digest": "sha256:8", "name": "idle", "title": "Idle", "apps": ["github"]}]
+    }
+  ],
+  "keyed": [
+    {
+      "task_id": "10000000-0000-4000-8000-000000000008",
+      "digest": "sha256:7",
+      "name": "private-python",
+      "title": "Private Python",
+      "apps": ["slack"],
+      "empirical_typical_runtime_sec": 12.5
+    },
+    {
+      "task_id": "10000000-0000-4000-8000-000000000011",
+      "digest": "sha256:10",
+      "name": "private-python-old",
+      "title": "Private Python",
+      "is_superseded": true,
+      "apps": ["slack"],
+      "empirical_typical_runtime_sec": 12.5
+    }
+  ],
+  "searches": [
+    {
+      "name": "one word skips superseded and puts keyed tasks last on a tie",
+      "surface": "task",
+      "q": "python",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 0, "reason": "task"}, {"id": "0000000a-0000-4000-8000-000000000002", "ordinal": 0, "reason": "benchmark"}, {"id": "10000000-0000-4000-8000-000000000008", "ordinal": null, "reason": "name"}, {"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 1, "reason": "task"}],
+      "facets": {"apps": {"slack": 3}, "mcps": {"Slack": 1}, "domains": {"software_computing": 2, "mathematics": 1}, "capabilities": {"coding_software_maintenance": 1}, "difficulty": {"easy": 1, "hard": 1}, "empirical_difficulty": {"hard": 1, "easy": 1}}
+    },
+    {
+      "name": "every word must be on one task",
+      "surface": "task",
+      "q": "Finance PYTHON finance",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000002", "ordinal": 0, "reason": "benchmark"}, {"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 1, "reason": "task"}]
+    },
+    {
+      "name": "words on different tasks do not match",
+      "surface": "task",
+      "q": "repl finance",
+      "hits": []
+    },
+    {
+      "name": "a benchmark scope includes superseded pins and no keyed task",
+      "surface": "task",
+      "q": "python",
+      "datasetId": "0000000A-0000-4000-8000-000000000001",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 0, "reason": "task"}, {"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 2, "reason": "task"}, {"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 1, "reason": "task"}]
+    },
+    {
+      "name": "both runtime bounds are inclusive and unmeasured tasks are out",
+      "surface": "task",
+      "filters": {"minRuntimeSec": 12.5, "maxRuntimeSec": 30},
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 0, "reason": "filter"}, {"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 1, "reason": "filter"}, {"id": "10000000-0000-4000-8000-000000000008", "ordinal": null, "reason": "filter"}]
+    },
+    {
+      "name": "a runtime bound of zero is a bound",
+      "surface": "task",
+      "filters": {"minRuntimeSec": 0},
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 0, "reason": "filter"}, {"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 1, "reason": "filter"}, {"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 3, "reason": "filter"}, {"id": "0000000a-0000-4000-8000-000000000002", "ordinal": 1, "reason": "filter"}, {"id": "10000000-0000-4000-8000-000000000008", "ordinal": null, "reason": "filter"}]
+    },
+    {
+      "name": "a fractional maximum is exact",
+      "surface": "task",
+      "filters": {"maxRuntimeSec": 0.1},
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 3, "reason": "filter"}]
+    },
+    {
+      "name": "axes intersect on one task",
+      "surface": "task",
+      "filters": {"appSlug": ["slack"], "difficulty": ["hard", "medium"]},
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 1, "reason": "filter"}]
+    },
+    {
+      "name": "values within an axis are alternatives",
+      "surface": "task",
+      "filters": {"difficulty": ["easy", "hard"]},
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 0, "reason": "filter"}, {"id": "0000000a-0000-4000-8000-000000000001", "ordinal": 1, "reason": "filter"}]
+    },
+    {
+      "name": "a taxonomy label selects its key",
+      "surface": "task",
+      "filters": {"domain": ["Mathematics"]},
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000002", "ordinal": 0, "reason": "filter"}]
+    },
+    {
+      "name": "app and MCP values keep their case",
+      "surface": "task",
+      "filters": {"mcp": ["slack"]},
+      "hits": []
+    },
+    {
+      "name": "a task in two benchmarks is listed and counted once",
+      "surface": "task",
+      "q": "idle",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000004", "ordinal": 0, "reason": "task"}, {"id": "0000000a-0000-4000-8000-000000000004", "ordinal": 1, "reason": "task"}],
+      "facets": {"apps": {"github": 2}, "mcps": {}, "domains": {}, "capabilities": {}, "difficulty": {}, "empirical_difficulty": {}}
+    },
+    {
+      "name": "filters alone list a shared task once",
+      "surface": "task",
+      "filters": {"appSlug": ["github"]},
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000004", "ordinal": 0, "reason": "filter"}, {"id": "0000000a-0000-4000-8000-000000000004", "ordinal": 1, "reason": "filter"}]
+    },
+    {
+      "name": "a scope keeps its own copy of a shared task",
+      "surface": "task",
+      "q": "idle",
+      "datasetId": "0000000a-0000-4000-8000-000000000005",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000005", "ordinal": 1, "reason": "task"}, {"id": "0000000a-0000-4000-8000-000000000005", "ordinal": 0, "reason": "task"}]
+    },
+    {
+      "name": "separators alone search nothing",
+      "surface": "task",
+      "q": "... ___ \ufeff",
+      "hits": []
+    },
+    {
+      "name": "exact name beats prefix",
+      "surface": "benchmark",
+      "q": "terminal",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000003", "matching": 0, "visible": 1, "reason": "exact"}, {"id": "0000000a-0000-4000-8000-000000000001", "matching": 0, "visible": 4, "reason": "prefix"}]
+    },
+    {
+      "name": "exact normalized basename",
+      "surface": "benchmark",
+      "q": "Terminal_Bench",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "matching": 0, "visible": 4, "reason": "exact"}]
+    },
+    {
+      "name": "only the organization is dropped from a nested name",
+      "surface": "benchmark",
+      "q": "sub eval suite",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000004", "matching": 0, "visible": 2, "reason": "exact"}]
+    },
+    {
+      "name": "name words in any order",
+      "surface": "benchmark",
+      "q": "bench terminal",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "matching": 0, "visible": 4, "reason": "coverage"}]
+    },
+    {
+      "name": "part of a name is a prefix without a word row",
+      "surface": "benchmark",
+      "q": "term",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000001", "matching": 0, "visible": 4, "reason": "prefix"}, {"id": "0000000a-0000-4000-8000-000000000003", "matching": 0, "visible": 1, "reason": "prefix"}]
+    },
+    {
+      "name": "direct text beats a larger member share, and stronger text leads",
+      "surface": "benchmark",
+      "q": "python",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000003", "matching": 0, "visible": 1, "reason": "direct"}, {"id": "0000000a-0000-4000-8000-000000000002", "matching": 1, "visible": 2, "reason": "direct"}, {"id": "0000000a-0000-4000-8000-000000000001", "matching": 3, "visible": 4, "reason": "member"}],
+      "facets": {"apps": {"slack": 1}, "mcps": {"Slack": 1}, "domains": {"software_computing": 2, "mathematics": 1}, "capabilities": {"coding_software_maintenance": 1}, "difficulty": {"easy": 1, "hard": 1}, "empirical_difficulty": {"hard": 1, "easy": 1}}
+    },
+    {
+      "name": "each benchmark counts a shared task",
+      "surface": "benchmark",
+      "q": "idle",
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000004", "matching": 2, "visible": 2, "reason": "member"}, {"id": "0000000a-0000-4000-8000-000000000005", "matching": 2, "visible": 2, "reason": "member"}],
+      "facets": {"apps": {"github": 2}, "mcps": {}, "domains": {}, "capabilities": {}, "difficulty": {}, "empirical_difficulty": {}}
+    },
+    {
+      "name": "a filter drops a name match without a qualifying task",
+      "surface": "benchmark",
+      "q": "terminal",
+      "filters": {"appSlug": ["slack"]},
+      "hits": []
+    },
+    {
+      "name": "filters alone rank by share",
+      "surface": "benchmark",
+      "filters": {"domain": ["software_computing"]},
+      "hits": [{"id": "0000000a-0000-4000-8000-000000000002", "matching": 1, "visible": 2, "reason": "filter"}, {"id": "0000000a-0000-4000-8000-000000000001", "matching": 1, "visible": 4, "reason": "filter"}]
+    }
+  ],
+  "rows": {
+    "benchmarks": [
+      {"dataset_id": "0000000a-0000-4000-8000-000000000001", "digest": "13c907c195cec4bf3ac3e3d0c6da68aa9cbff2939513c61a9ae6014425d78d09", "words": [["acme", 46, 0, 0, ""], ["agents", 4, 0, 0, ""], ["bench", 99, 0, 0, ""], ["caf\u00e9", 0, 1, 24, "Axg="], ["computing", 0, 1, 9, "AAk="], ["finance", 0, 1, 48, "ATA="], ["misc", 0, 1, 24, "Axg="], ["na\u00efve", 0, 1, 24, "Axg="], ["old", 0, 1, 48, "AjA="], ["python", 0, 3, 48, "ADAAAwAw"], ["repl", 0, 1, 48, "ADA="], ["shell", 4, 1, 48, "ATA="], ["slack", 0, 2, 18, "AAkAEg=="], ["software", 0, 1, 9, "AAk="], ["terminal", 99, 0, 0, ""], ["uses", 0, 1, 3, "AQM="], ["\u03bf\u03b4\u03bf\u03c2", 0, 1, 24, "Axg="]], "facets": [["app", [["slack", 2, "AAA="]]], ["band", [["hard", 1, "AQ=="]]], ["difficulty", [["easy", 2, "AAE="], ["hard", 1, "AQ=="]]], ["domain", [["software_computing", 1, "AA=="]]], ["mcp", [["Slack", 1, "AQ=="]]], ["runtime", [[0.1, 1, "Aw=="], [12.5, 1, "AA=="], [30.0, 1, "AQ=="]]], ["superseded", [["true", 1, "Ag=="]]]]},
+      {"dataset_id": "0000000a-0000-4000-8000-000000000002", "digest": "473c4b08598a0d1683a5db0456d7a8508d9119e46a0a7f4b93134c929bb0b4e1", "words": [["acme", 46, 0, 0, ""], ["finance", 103, 2, 48, "ADAACQ=="], ["ledger", 0, 1, 48, "ATA="], ["python", 4, 1, 48, "ADA="], ["suite", 99, 0, 0, ""]], "facets": [["band", [["easy", 1, "AA=="]]], ["capability", [["coding_software_maintenance", 1, "AA=="]]], ["domain", [["mathematics", 1, "AA=="], ["software_computing", 1, "AA=="]]], ["runtime", [[30.25, 1, "AQ=="]]]]},
+      {"dataset_id": "0000000a-0000-4000-8000-000000000003", "digest": "71812cb2ce6813b702e1a073b2907a876893dd1a72218278f5cbd5c12341ea5f", "words": [["beta", 46, 0, 0, ""], ["noop", 0, 1, 48, "ADA="], ["python", 6, 0, 0, ""], ["terminal", 99, 0, 0, ""]], "facets": []},
+      {"dataset_id": "0000000a-0000-4000-8000-000000000004", "digest": "40658c4a92994b87d73095c7cb48b5d0f3bb3c1cc23a66f0ef4cf31d56a5b0fd", "words": [["eval", 99, 0, 0, ""], ["github", 0, 2, 9, "AAkACQ=="], ["idle", 0, 2, 48, "ADAAGA=="], ["one", 46, 0, 0, ""], ["org", 46, 0, 0, ""], ["spare", 0, 1, 48, "ATA="], ["sub", 99, 0, 0, ""], ["suite", 99, 0, 0, ""]], "facets": [["app", [["github", 2, "AAA="]]], ["shared", [["10000000-0000-4000-8000-000000000009:sha256:8", 1, "AA=="], ["10000000-0000-4000-8000-000000000010:sha256:9", 1, "AQ=="]]]]},
+      {"dataset_id": "0000000a-0000-4000-8000-000000000005", "digest": "e3736816cdc00f28b8b54eb303da359da70a57f16f53ddda1dfef723e3afd005", "words": [["github", 0, 2, 9, "AAkACQ=="], ["idle", 0, 2, 48, "ABgAMA=="], ["one", 46, 0, 0, ""], ["org", 46, 0, 0, ""], ["repeats", 99, 0, 0, ""], ["spare", 0, 1, 48, "ADA="]], "facets": [["app", [["github", 2, "AAA="]]], ["shared", [["10000000-0000-4000-8000-000000000009:sha256:8", 1, "AQ=="], ["10000000-0000-4000-8000-000000000010:sha256:9", 1, "AA=="]]]]}
+    ],
+    "keyed": [
+      {"task_id": "10000000-0000-4000-8000-000000000008", "digest": "sha256:7", "name": "private-python", "title": "Private Python", "search_text": " private:48 python:48 slack:9 ", "facets": {"app": ["slack"], "runtime": [12.5]}},
+      {"task_id": "10000000-0000-4000-8000-000000000011", "digest": "sha256:10", "name": "private-python-old", "title": "Private Python", "search_text": " old:24 private:48 python:48 slack:9 ", "facets": {"app": ["slack"], "runtime": [12.5], "superseded": ["true"]}}
+    ]
+  }
+}

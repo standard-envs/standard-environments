@@ -104,32 +104,43 @@ def safe_path(value: str) -> str:
     return value
 
 
+class SourceArchiveBudget:
+    """Expanded tar bytes left for one source operation, including metadata."""
+
+    def __init__(self) -> None:
+        """Start with the existing archive allowance."""
+        # STA-2089, 2027-01-01: two scans expanded 20,480 bytes for 41 characters.
+        self.remaining = MAX_UNPACKED + MAX_METADATA_BYTES
+
+
 class _ArchiveReader(io.BufferedIOBase):
     """Limit all decompressed tar bytes, including hidden extension headers."""
 
-    def __init__(self, source: gzip.GzipFile) -> None:
-        """Track one archive's remaining expansion budget."""
+    def __init__(self, source: gzip.GzipFile, budget: SourceArchiveBudget) -> None:
+        """Charge reads to the caller's expansion budget."""
         self.source = source
-        self.remaining = MAX_UNPACKED + MAX_METADATA_BYTES
+        self.budget = budget
 
     def read(self, size: int | None = -1) -> bytes:
         """Refuse expansion before tarfile can accumulate oversized metadata."""
-        limit = self.remaining + 1
+        limit = self.budget.remaining + 1
         data = self.source.read(limit if size is None or size < 0 else min(size, limit))
-        self.remaining -= len(data)
-        if self.remaining < 0:
+        self.budget.remaining -= len(data)
+        if self.budget.remaining < 0:
             raise SourceBudgetExceeded("Source archive exceeds expanded metadata limit")
         return data
 
 
 @contextmanager
-def source_archive(data: bytes | IO[bytes]) -> Iterator[tarfile.TarFile]:
+def source_archive(
+    data: bytes | IO[bytes], *, budget: SourceArchiveBudget | None = None
+) -> Iterator[tarfile.TarFile]:
     """Stream bounded tar content without temporary disk or path extraction."""
     try:
         with gzip.GzipFile(
             fileobj=io.BytesIO(data) if isinstance(data, bytes) else data
         ) as zipped:
-            reader = _ArchiveReader(zipped)
+            reader = _ArchiveReader(zipped, budget or SourceArchiveBudget())
             with tarfile.open(
                 fileobj=reader, mode="r|", tarinfo=_HarnessTarInfo
             ) as archive:

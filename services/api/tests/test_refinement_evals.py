@@ -371,6 +371,16 @@ async def test_no_other_read_passes_a_409_on(world: Presses) -> None:
     assert answer.status_code == 503
 
 
+async def test_a_read_that_passes_a_409_on_does_not_pass_a_422_on(
+    world: Presses,
+) -> None:
+    """Break: what a preview passes on taken for every read that can be refused."""
+    said = {"error": "bad_request", "summary": "made up"}
+    world.answer = lambda _request: httpx.Response(422, json=said)
+    answer = await world.get(OWNER, TARGET)
+    assert answer.status_code == 503
+
+
 @pytest.mark.parametrize(
     "sent",
     [

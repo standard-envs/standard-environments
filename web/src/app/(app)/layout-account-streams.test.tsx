@@ -63,6 +63,7 @@ afterEach(/** Restore globals and unmount active providers. */ () => { cleanup()
 it("closes real Zero and live transports on account change", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><AccountScopedShell><p>Private route content</p></AccountScopedShell></IdentityProvider></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /Admin/i }));
   fireEvent.click(screen.getByRole("button", { name: "Open documentation" }));
   await screen.findByText("Private Drafts and Feedback");
   await waitFor(() => { expect(fake.zeroOpen).toHaveBeenCalledTimes(1); expect(TestEventSource.instances).toHaveLength(1); });

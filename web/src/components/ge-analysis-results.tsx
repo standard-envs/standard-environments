@@ -208,7 +208,7 @@ export function GEAnalysisResults({ analysisId, place, filePanel }: {
       </div>
       <Link href={reportHref} className="text-sm text-accent underline-offset-4 hover:underline">Open complete {ANALYZE_NAME} report</Link>
     </header>
-    <article className="paper paper-report report space-y-6 rounded-xl border px-6 py-6">
+    <article data-theme="light" className="paper report space-y-6 rounded-xl border px-6 py-6">
       {rows.length ? <>
         <p className="text-[15px] leading-relaxed text-text">{passed} of {recordedPasses} executions passed{passRule ? ` (${passRule})` : ""}.{" "}
           {topCause ? <>The most common error cause is <strong className="font-semibold">{topCause[0].replaceAll("_", " ")}</strong>, recorded on {topCause[1]} of {rows.length} executions.</> : "No error causes were recorded."}</p>
@@ -217,7 +217,7 @@ export function GEAnalysisResults({ analysisId, place, filePanel }: {
           <Figure label="Error cause classified" value={`${classified}/${rows.length}`} />
           <Figure label="Executions analyzed" value={String(rows.length)} />
         </dl>
-        <ReportSection id={`${uid}-patterns`} title="Patterns" aside={<select aria-label="Analysis finding" className="rounded-md border border-border bg-panel px-2 py-1.5 text-sm text-text" value={field} onChange={(e) => setField(e.target.value)}>{PATTERN_FIELDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>}>
+        <ReportSection id={`${uid}-patterns`} title="Patterns" aside={<select aria-label="Analysis finding" className="rounded-md border border-field-border bg-panel px-2 py-1.5 text-sm text-text" value={field} onChange={(e) => setField(e.target.value)}>{PATTERN_FIELDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>}>
           <ul className="space-y-2.5">{counts.slice(0, 12).map(([label, count], index) => <li key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-sm">
             <span className="truncate text-text" title={label}>{label.replaceAll("_", " ")}</span>
             <span className="tabular-nums text-muted">{count} of {rows.length}</span>

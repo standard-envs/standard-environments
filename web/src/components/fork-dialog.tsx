@@ -198,7 +198,7 @@ export function ForkDialog({
       role="dialog"
       aria-label="Fork tasks"
       aria-modal="true"
-      className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
+      className="fixed inset-0 z-50 grid place-items-center bg-scrim p-6"
       onKeyDown={(event) => {
         trapTab(event, dialogRef.current);
         if (event.key === "Escape") {
@@ -228,7 +228,7 @@ export function ForkDialog({
         {status.kind === "resolving" ? (
           <p className="font-mono text-[11.5px] text-faint">loading tasks…</p>
         ) : status.kind === "resolve-failed" ? (
-          <p role="alert" className="font-mono text-[11.5px] text-danger">
+          <p role="alert" className="font-mono text-[11.5px] text-err">
             {status.message}
           </p>
         ) : status.kind === "choosing" ? (
@@ -258,7 +258,7 @@ export function ForkDialog({
                 ) : null}
               </label>
               {benchmarks.isError ? (
-                <p role="alert" className="ml-6 flex items-center gap-2 font-mono text-[11px] text-danger">
+                <p role="alert" className="ml-6 flex items-center gap-2 font-mono text-[11px] text-err">
                   Could not load your benchmarks.
                   <Button type="button" onClick={() => void benchmarks.refetch()}>
                     Retry
@@ -296,7 +296,7 @@ export function ForkDialog({
               </div>
             ) : null}
             {formError ? (
-              <p role="alert" className="font-mono text-[11.5px] text-danger">
+              <p role="alert" className="font-mono text-[11.5px] text-err">
                 {formError}
               </p>
             ) : null}
@@ -316,7 +316,7 @@ export function ForkDialog({
             </p>
             {status.kind === "failed" && !status.error.refused ? (
               <>
-                <p role="alert" className="font-mono text-[11.5px] text-danger">
+                <p role="alert" className="font-mono text-[11.5px] text-err">
                   The server may have forked these tasks before the connection dropped;
                   check Hub before forking them again. ({status.error.message})
                 </p>
@@ -326,7 +326,7 @@ export function ForkDialog({
               </>
             ) : status.kind === "failed" ? (
               <>
-                <p role="alert" className="font-mono text-[11.5px] text-danger">
+                <p role="alert" className="font-mono text-[11.5px] text-err">
                   {failedTasks.length > 0 ? (
                     <>
                       Could not fork{" "}

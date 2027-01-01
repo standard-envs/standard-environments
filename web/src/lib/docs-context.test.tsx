@@ -9,6 +9,7 @@ import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
 import { CORE_SETTINGS_SECTIONS, SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
 import { TASKS_SECTIONS } from "@/app/(app)/tasks/tasks-sections";
+import { AppSidebar } from "@/components/app-sidebar";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
 import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
@@ -18,6 +19,11 @@ import { onRouterTransitionStart } from "@/instrumentation-client";
 const push = vi.fn();
 const replace = vi.fn();
 const navigation = vi.hoisted(/** Create the context test state. */ () => ({ pathname: "/benchmarks" }));
+const queryClient = vi.hoisted(/** Provide a minimal query client mock for UserProfileMenu inside AppSidebar. */ () => ({ cancelQueries: vi.fn(async () => {}), removeQueries: vi.fn() }));
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+  useQueryClient: () => queryClient,
+}));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search), usePathname: /** Return the mocked pathname. */ () => navigation.pathname, useRouter: /** Return the mocked router. */ () => ({ push, replace }) }));
 vi.mock("@/data/hooks", /** Stub the credentials vault hook for SettingsSurface integration tests. */ () => ({ useVault: /** Return a loading vault state. */ () => ({ resources: {}, actions: {}, isLoading: true, error: null }) }));
 vi.mock("@/data/profile-hooks", /** Stub profile hooks for SettingsSurface integration tests. */ () => ({ useProfile: /** Return a loading profile state. */ () => ({ data: undefined, isLoading: true, error: null }), useWriteProfile: /** Return an idle profile mutation state. */ () => ({ isPending: false, error: null, reset: vi.fn(), mutate: vi.fn() }) }));
@@ -532,6 +538,7 @@ it("pushes the target href when revealing a section on the same pathname with a 
     const docs = useDocs();
     return <div>
       <button onClick={/** Reveal the credentials section in Settings. */ () => docs.showInApp("settings-credentials")}>Reveal credentials</button>
+      <AppSidebar />
       <SettingsSurface section={section} />
     </div>;
   }
@@ -600,7 +607,7 @@ function clickAppLink(name: string) {
 it("writes no history while a Settings tab's navigation is pending and records the followed guide once it lands", /** Next discards a pending navigation when history is replaced. */ () => {
   navigation.pathname = "/settings";
   window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");
-  const view = render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
+  const view = render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><AppSidebar /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
   const replaceState = vi.spyOn(window.history, "replaceState");
   try {
     clickAppLink("Credentials");
@@ -608,7 +615,7 @@ it("writes no history while a Settings tab's navigation is pending and records t
     expect(replaceState).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("settings-credentials");
     window.history.pushState(null, "", "/settings");
-    view.rerender(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="credentials" /></FollowWorkspace></DocsProvider>);
+    view.rerender(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><AppSidebar /><SettingsSurface section="credentials" /></FollowWorkspace></DocsProvider>);
     expect(window.location.pathname + window.location.search).toBe("/settings?docs=settings-credentials&docsBlock=");
     expect(screen.getByRole("status")).toHaveTextContent("settings-credentials");
   } finally { replaceState.mockRestore(); }
@@ -620,7 +627,7 @@ it("closes the dock without writing history while a Settings tab's navigation is
   /** Offer the dock's close action beside the real Settings surface. */
   function CloseWorkspace({ section }: { section: "profile" | "credentials" }) {
     const docs = useDocs();
-    return <FollowWorkspace><button onClick={/** Close the dock. */ () => docs.setOpen(false)}>Close docs</button><SettingsSurface section={section} /></FollowWorkspace>;
+    return <FollowWorkspace><button onClick={/** Close the dock. */ () => docs.setOpen(false)}>Close docs</button><AppSidebar /><SettingsSurface section={section} /></FollowWorkspace>;
   }
   const view = render(<DocsProvider><CloseWorkspace section="profile" /></DocsProvider>);
   const replaceState = vi.spyOn(window.history, "replaceState");
@@ -642,7 +649,7 @@ it("picks a guide without pushing history while a Settings tab's navigation is p
   /** Offer a manual guide pick beside the real Settings surface. */
   function PickWorkspace({ section }: { section: "profile" | "credentials" }) {
     const docs = useDocs();
-    return <FollowWorkspace><button onClick={/** Pick a guide from the tree. */ () => docs.select("results")}>Pick results</button><SettingsSurface section={section} /></FollowWorkspace>;
+    return <FollowWorkspace><button onClick={/** Pick a guide from the tree. */ () => docs.select("results")}>Pick results</button><AppSidebar /><SettingsSurface section={section} /></FollowWorkspace>;
   }
   const view = render(<DocsProvider><PickWorkspace section="profile" /></DocsProvider>);
   const pushState = vi.spyOn(window.history, "pushState");
@@ -771,7 +778,7 @@ it("drops a legacy guide fragment when a close waits on a navigation that keeps 
 it("keeps a traversed entry's guide when Back leaves for another page while a tab is loading", /** Next reports the traversal, then React 19 re-renders the provider before its popstate listener runs. */ () => {
   navigation.pathname = "/settings";
   window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");
-  const tree = /** Render the provider beside a following control and the real Settings surface. */ (section: "profile" | "credentials") => <DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section={section} /></FollowWorkspace></DocsProvider>;
+  const tree = /** Render the provider beside a following control and the real Settings surface. */ (section: "profile" | "credentials") => <DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><AppSidebar /><SettingsSurface section={section} /></FollowWorkspace></DocsProvider>;
   const view = render(tree("profile"));
   clickAppLink("Credentials");
   fireEvent.focusIn(screen.getByText("Follow credentials"));
@@ -786,7 +793,7 @@ it("keeps a traversed entry's guide when Back leaves for another page while a ta
 it("ends the hold when a later navigation returns to the current location", /** Clicking back to the open tab replaces the pending navigation, so nothing will land. */ () => {
   navigation.pathname = "/settings";
   window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");
-  render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
+  render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><AppSidebar /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
   clickAppLink("Credentials");
   clickAppLink("Profile");
   fireEvent.focusIn(screen.getByText("Follow credentials"));
@@ -797,7 +804,7 @@ it("drops the held guide when Back leaves for another entry while a tab is loadi
   navigation.pathname = "/settings";
   window.history.replaceState(null, "", "/settings?section=profile&docs=guide-a&docsBlock=");
   window.history.pushState(null, "", "/settings?section=profile&docs=guide-b&docsBlock=");
-  render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
+  render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><AppSidebar /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
   clickAppLink("Credentials");
   fireEvent.focusIn(screen.getByText("Follow credentials"));
   await act(/** Go back to the first guide's entry while the tab is still loading. */ async () => {
@@ -884,7 +891,7 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
     expect(seededSlugs.has(target.slug)).toBe(true);
   }
   expect(registeredKeys.has("tasks-new-draft")).toBe(false);
-  expect(docsRouteTarget("/tasks")?.label).toBe("Hub");
+  expect(docsRouteTarget("/tasks")?.label).toBe("Workspace");
   for (const key of ["tasks-create-benchmark", "tasks-build-agent"]) {
     expect(docsTargetAccessible(key, { canWrite: true, isAdmin: false })).toBe(true);
     expect(docsTargetAccessible(key, { canWrite: false, isAdmin: true })).toBe(false);
@@ -1079,7 +1086,7 @@ function RevealTarget({ target }: { target: DocsTargetKey }) {
 for (const [key, fallback, detail, anchor, notice] of [
   ["tasks-build-agent", "/tasks", "/tasks", "Build with agent", "Look in My benchmarks. The builder plugin must be installed and allow you to start a conversation or read a saved one."],
   ["trial-grades", "/tasks", "/trials/t1", "Grades pane", "Open a trial from a run to see this section."],
-  ["custom-benchmark-tabs", "/tasks", "/benchmarks/custom/b1", "Benchmark tabs", "Open one of your benchmarks under Hub to see its tabs."],
+  ["custom-benchmark-tabs", "/tasks", "/benchmarks/custom/b1", "Benchmark tabs", "Open one of your benchmarks under My benchmarks to see its tabs."],
 ] as const) {
   it(`keeps the ${key} reveal pending through its fallback route until the page mounts the anchor`, /** Keep the reveal pending while the anchor is absent. */ async () => {
     navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings");

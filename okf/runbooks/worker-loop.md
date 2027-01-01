@@ -284,6 +284,14 @@ In the same file, a valid `usage` record after `end` or `error` starts a fresh
 sum when it names a different `sessionId`. A late call with the same ID or
 no ID leaves the terminal total in place.
 
+If the native log on the same inode shrinks below its committed offset, the tailer
+starts at byte zero in the next cursor generation and retains the earlier usage as
+it does on replacement. If the shrink cuts bytes held in memory and the committed
+checkpoint still matches, the tailer resumes from that checkpoint. The trajectory
+writer compares cursors on the same path, device and inode. It rejects an older
+generation, a lower offset or event count within a generation, or a changed
+checkpoint at the same offset within a generation (STA-2039).
+
 If a Claude Code or Grok Build session reports a cost but has no token count,
 the worker keeps the price and publishes a null token total. A count for that
 session, including zero, can fill the gap until the next session starts.
@@ -293,6 +301,41 @@ amount even when the report repeats or omits the counters. Later growth
 without a price or estimate also leaves the cost unknown.
 If the next session starts before the count arrives, the token total stays
 unknown across restarts.
+
+Harnesses on the universal projector can write usage before the log names a
+model. When a replacement file arrives, the worker holds the old file's usage
+apart if it is one group with input and output counts, no model and a session
+ID on its usage record. The published cost is null while that group waits. A
+record that names both the same session and its model prices it. The new file's
+calls are priced separately, so counts from two files never form one price.
+If that model has no price, or a second replacement arrives with another
+unpriced group, the cost stays unknown. Usage that does not qualify leaves the
+cost unknown at the replacement, including two or more groups without a model;
+each turn's usage is one group (STA-1951).
+
+A call that names its session is priced on the model that session named, or on
+the current model when no session named it, such as the one from the run's
+settings. Any other named call is unpriced until a record names both its session
+and its model, and a second unpriced group before that record leaves the cost
+unknown. A step published before that record shows no model, and neither does a
+step holding calls of two sessions on different models. The worker keeps each
+named session's model, so sessions can take turns. When the saved usage state
+would pass its 64 KiB size limit, the sessions whose models were named longest
+ago are left out, and after a restart their calls are unpriced until a record
+names their model again. A model record with no session name applies to every
+session until another record names one. A call with no session name is priced on
+the model named last. Partial counts of two named sessions are never paired.
+
+A model name over 1,024 bytes, or with half of a surrogate pair, is never saved.
+After a restart, calls of the session that named it are unpriced until a record
+names its model again. In a published step, half of a surrogate pair becomes `?`.
+
+The session ID comes from the `session` path on the harness's `EventShape`
+(Antigravity CLI). For a harness without a row it is `session_id`, `sessionId`,
+`sessionID` or `conversation_id` on the JSON object that holds the model or the
+usage, or else on the nearest object around it. The other rows declare no path,
+so their unpriced usage leaves the cost unknown at a replacement. A usage state
+saved by a release without these session fields still restores its counts.
 
 Before switching to a newer rollout, Codex drains the previous file in bounded
 reads, including a complete last JSON record without a newline. It skips a torn
@@ -1723,7 +1766,7 @@ latency before changing the worker count.
 
 ## Search v2 builds
 
-Find the execution name and target content generation in the control
+Find the execution name in the control
 workflow's `search_v2_build` result. For a matching `ge-run-events` entry,
 the worker commits a `search-v2:execution:<full name>` notification on
 `ge_worker_queues` before acknowledging delivery. The waiter subscribes
@@ -1731,8 +1774,8 @@ before its first GET and reads again on that notification or reconnect.
 If the event is lost, it makes a final read 28 minutes into the 30-minute
 pass. A read already in progress at the cutoff counts as that read.
 
-Check the provider outcome and the [published generation](../architectures/catalog-search-index.md#publishing-and-refreshing-search-v2)
-separately. A failed execution can leave a committed version. On workflow
+After provider success, the waiter checks for [pending work](../architectures/catalog-search-index.md#publishing-and-refreshing-search-v2).
+A failed execution can leave committed rows and unprocessed marks. On workflow
 cancellation or expiry with an unsettled execution, `search_v2_cancel`
 requests cancellation by the recorded name. Check the execution before
 assuming it stopped. A lost launch result leaves no name for cleanup.

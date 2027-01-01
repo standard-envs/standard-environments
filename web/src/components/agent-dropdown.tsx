@@ -183,7 +183,7 @@ export function AgentDropdown({
             autoComplete="off"
             placeholder={`Search ${names.searched}…`}
             value={query}
-            className="h-8 min-w-0 w-full rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
+            className="h-8 min-w-0 w-full rounded-sm border border-field-border bg-bg px-2 font-mono text-[11px] text-muted"
             onChange={(event) => setQuery(event.target.value)}
           />
           <div id={listId} className="min-w-0">

@@ -17,7 +17,7 @@ function GuideNavList({ nodes, depth = 0 }: { nodes: PublicDocsTreeNode[]; depth
         <li key={node.guide.slug}>
           <a
             href={`/docs/${encodeURIComponent(node.guide.slug)}`}
-            className={`block rounded px-2 py-1 text-sm hover:bg-[var(--elev)] hover:text-[var(--accent)] ${depth === 0 ? "font-medium text-[var(--text)]" : "text-[var(--muted)]"}`}
+            className={`block rounded px-2 py-1 text-sm hover:bg-[var(--elev)] hover:text-accent ${depth === 0 ? "font-medium text-[var(--text)]" : "text-[var(--muted)]"}`}
           >
             {node.guide.title}
           </a>
@@ -34,27 +34,27 @@ export default function PublicDocsLayout({ children }: { children: ReactNode }) 
   const setupGuide = catalog.bySlug.get(PUBLIC_SETUP_SLUG);
 
   return (
-    <div data-public-guide="" className={`${surfaceStyles.docsSurface} flex min-h-dvh flex-col`}>
-      <header className="sticky top-0 z-20 border-b border-[var(--border-soft)] bg-[var(--bg)]/95 backdrop-blur">
+    <div data-public-guide="" data-theme="light" className={`${surfaceStyles.docsSurface} flex min-h-dvh flex-col`}>
+      <header className="sticky top-0 z-20 border-b border-[var(--border-soft)] bg-[var(--bg)]">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2 text-sm">
-            <a href={LANDING_ORIGIN} className="truncate font-semibold text-[var(--text)] hover:text-[var(--accent)]">
+            <a href={LANDING_ORIGIN} className="truncate font-semibold text-[var(--text)] hover:text-accent">
               {SITE_NAME}
             </a>
             <span aria-hidden="true" className="text-[var(--faint)]">/</span>
-            <a href="/docs" className="font-medium text-[var(--muted)] hover:text-[var(--accent)]">
+            <a href="/docs" className="font-medium text-[var(--muted)] hover:text-accent">
               Docs
             </a>
           </div>
           <nav aria-label="Documentation actions" className="flex shrink-0 items-center gap-4 text-sm">
             {setupGuide && (
-              <a href={`/docs/${setupGuide.slug}`} className="hidden text-[var(--muted)] hover:text-[var(--accent)] sm:inline">
+              <a href={`/docs/${setupGuide.slug}`} className="hidden text-[var(--muted)] hover:text-accent sm:inline">
                 Quickstart
               </a>
             )}
             <a
               href={APP_DOCS_HREF}
-              className="rounded-md border border-[var(--border)] bg-[var(--panel)] px-3 py-1.5 font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              className="rounded-md border border-[var(--border)] bg-[var(--panel)] px-3 py-1.5 font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-accent"
             >
               Open in the app
             </a>
@@ -67,7 +67,7 @@ export default function PublicDocsLayout({ children }: { children: ReactNode }) 
           <details className="rounded-lg border border-[var(--border-soft)] bg-[var(--panel)] p-3 lg:hidden">
             <summary className="cursor-pointer text-sm font-medium text-[var(--text)]">{`Browse all ${catalog.guides.length} guides`}</summary>
             <nav aria-label="Guide directory (mobile)" className="mt-3 space-y-2">
-              <a href="/docs" className="block rounded px-2 py-1 text-sm font-medium text-[var(--accent)] hover:bg-[var(--elev)]">
+              <a href="/docs" className="block rounded px-2 py-1 text-sm font-medium text-accent hover:bg-[var(--elev)]">
                 All documentation
               </a>
               <GuideNavList nodes={catalog.tree} />
@@ -76,11 +76,11 @@ export default function PublicDocsLayout({ children }: { children: ReactNode }) 
 
           <nav aria-label="Guide directory" className="hidden space-y-3 lg:block">
             <div className="space-y-1 border-b border-[var(--border-soft)] pb-3">
-              <a href="/docs" className="block rounded px-2 py-1 text-sm font-semibold text-[var(--text)] hover:bg-[var(--elev)] hover:text-[var(--accent)]">
+              <a href="/docs" className="block rounded px-2 py-1 text-sm font-semibold text-[var(--text)] hover:bg-[var(--elev)] hover:text-accent">
                 Overview
               </a>
               {setupGuide && (
-                <a href={`/docs/${setupGuide.slug}`} className="block rounded px-2 py-1 text-sm font-medium text-[var(--accent)] hover:bg-[var(--elev)]">
+                <a href={`/docs/${setupGuide.slug}`} className="block rounded px-2 py-1 text-sm font-medium text-accent hover:bg-[var(--elev)]">
                   Quickstart (setup)
                 </a>
               )}
@@ -96,11 +96,11 @@ export default function PublicDocsLayout({ children }: { children: ReactNode }) 
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs text-[var(--muted)] sm:px-6">
           <span>{SITE_NAME} documentation</span>
           <div className="flex flex-wrap items-center gap-4">
-            <a href={LANDING_ORIGIN} className="hover:text-[var(--accent)] hover:underline">Home</a>
-            <a href={TERMS_URL} className="hover:text-[var(--accent)] hover:underline">Terms</a>
-            <a href={PRIVACY_URL} className="hover:text-[var(--accent)] hover:underline">Privacy</a>
-            <AnalyticsChoicesButton className="text-[var(--muted)] hover:text-[var(--accent)]" />
-            <a href={APP_DOCS_HREF} className="hover:text-[var(--accent)] hover:underline">Open in the app</a>
+            <a href={LANDING_ORIGIN} className="hover:text-accent hover:underline">Home</a>
+            <a href={TERMS_URL} className="hover:text-accent hover:underline">Terms</a>
+            <a href={PRIVACY_URL} className="hover:text-accent hover:underline">Privacy</a>
+            <AnalyticsChoicesButton className="text-[var(--muted)] hover:text-accent" />
+            <a href={APP_DOCS_HREF} className="hover:text-accent hover:underline">Open in the app</a>
           </div>
         </div>
       </footer>

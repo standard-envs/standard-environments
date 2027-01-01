@@ -28,6 +28,8 @@ from ge_cli_core.native_projection_registry import valid_usage_state
 LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 _MAX_META_BYTES = 64 * 1024
+# No more can fit in the usage state: each hashed session ID alone is 64 bytes.
+MAX_SAVED_SESSIONS = _MAX_META_BYTES // 64
 _USAGE_STATE = "usage-state.json"
 _MAX_CURSOR_BYTES = 8 * 1024
 #: Existing Harbor trial configuration budget.
@@ -394,12 +396,27 @@ def write_usage_state(
         if prior is not None:
             entries.append({"key": _usage_key(previous), "state": prior})
     entries.append({"key": _usage_key(batch), "state": state})
-    payload = json.dumps(
-        {"entries": entries}, separators=(",", ":"), allow_nan=False
-    ).encode()
-    if len(payload) > _MAX_META_BYTES:
-        raise ValueError("live usage state exceeds size limit")
+    while True:
+        payload = json.dumps(
+            {"entries": entries}, separators=(",", ":"), allow_nan=False
+        ).encode()
+        if len(payload) <= _MAX_META_BYTES:
+            break
+        if not _drop_older_session_models(entries):
+            raise ValueError("live usage state exceeds size limit")
     _atomic_write_control(trial_dir, _USAGE_STATE, payload)
+
+
+def _drop_older_session_models(entries: list[dict[str, Any]]) -> bool:
+    """Drop the older half of each saved session map, or report none can shrink."""
+    dropped = False
+    for entry in entries:
+        models = list(entry["state"].get("session_models", {}).items())
+        if len(models) > 1:  # an empty map would price any session on any model
+            kept = dict(models[len(models) // 2 :])
+            entry["state"] = entry["state"] | {"session_models": kept}
+            dropped = True
+    return dropped
 
 
 def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:
@@ -713,12 +730,18 @@ def _batch_append_is_current(descriptor: int, size: int, batch: LiveStepBatch) -
             incoming_cursor.inode,
         )
         if same_source and (
-            incoming_cursor.offset < previous_cursor.offset
-            or incoming_cursor.event_count < previous_cursor.event_count
+            incoming_cursor.generation < previous_cursor.generation
             or (
-                incoming_cursor.offset == previous_cursor.offset
-                and incoming_cursor.checkpoint_sha256
-                != previous_cursor.checkpoint_sha256
+                incoming_cursor.generation == previous_cursor.generation
+                and (
+                    incoming_cursor.offset < previous_cursor.offset
+                    or incoming_cursor.event_count < previous_cursor.event_count
+                    or (
+                        incoming_cursor.offset == previous_cursor.offset
+                        and incoming_cursor.checkpoint_sha256
+                        != previous_cursor.checkpoint_sha256
+                    )
+                )
             )
         ):
             raise ValueError("live trajectory native cursor is stale")

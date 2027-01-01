@@ -50,7 +50,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     const html = renderToStaticMarkup(PublicDocsIndexPage());
     expect(html).toContain('href="/docs/quickstart"');
     expect(html).toContain('href="/docs/billing"');
-    expect(html).toContain('href="/benchmarks?docs="');
+    expect(html).toContain('href="/tasks?docs="');
     expect(html).not.toContain("settings-admin");
     expect(html.indexOf("Start here")).toBeGreaterThan(-1);
     expect(html.indexOf("Start here")).toBeLessThan(html.indexOf("All guides (30)"));
@@ -62,7 +62,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     expect(html).toContain("Browse all 30 guides");
     expect(html).toContain('href="/docs/quickstart"');
     expect(html).toContain('href="/docs/billing"');
-    expect(html).toContain('href="/benchmarks?docs="');
+    expect(html).toContain('href="/tasks?docs="');
     expect(html).not.toContain("settings-admin");
     expect(html).not.toContain("Analytics choices");
     const footer = html.match(/<footer\b[^>]*>([\s\S]*?)<\/footer>/)?.[1];
@@ -96,7 +96,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     );
     expect(credentialsHtml).toContain("Admin sections");
     expect(credentialsHtml).not.toContain("/docs/settings-admin");
-    expect(credentialsHtml).toContain('href="/benchmarks?docs=credentials&amp;docsBlock=credentials-databases"');
+    expect(credentialsHtml).toContain('href="/tasks?docs=credentials&amp;docsBlock=credentials-databases"');
     expect(credentialsHtml).toContain('id="credentials-databases"');
 
     const benchmarksHtml = renderToStaticMarkup(
@@ -104,7 +104,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     );
     expect(benchmarksHtml).not.toContain("<video");
     expect(benchmarksHtml).not.toContain("benchmarks-start-a-campaign-video");
-    expect(benchmarksHtml).toContain('href="/benchmarks?docs=benchmarks"');
+    expect(benchmarksHtml).toContain('href="/tasks?docs=benchmarks"');
   });
 
   it("redirects settings-admin, hosted guides, and unknown slugs identically into the app while preserving docsBlock", /** Verify unlisted slugs never render or disclose existence. */ async () => {
@@ -112,7 +112,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
       expect(await guideMetadata({ params: Promise.resolve({ slug }) })).toEqual({});
       await expect(
         PublicGuidePage({ params: Promise.resolve({ slug }) }),
-      ).rejects.toThrow(`redirect:/benchmarks?docs=${slug}`);
+      ).rejects.toThrow(`redirect:/tasks?docs=${slug}`);
     }
 
     await expect(
@@ -120,7 +120,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
         params: Promise.resolve({ slug: "settings-admin" }),
         searchParams: Promise.resolve({ docsBlock: "section one" }),
       }),
-    ).rejects.toThrow("redirect:/benchmarks?docs=settings-admin&docsBlock=section+one");
+    ).rejects.toThrow("redirect:/tasks?docs=settings-admin&docsBlock=section+one");
   });
 
   it("caches the bundled catalog and entries once per process with zero disk reads on subsequent valid and nonexistent requests", /** Verify once-per-process frozen caching prevents per-request sync disk reads across routes and unknown slugs. */ async () => {
@@ -143,7 +143,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     await PublicGuidePage({ params: Promise.resolve({ slug: "quickstart" }) });
     for (const slug of ["nonexistent-cache-bust-1", "nonexistent-cache-bust-2", "../settings-admin"]) {
       expect(await guideMetadata({ params: Promise.resolve({ slug }) })).toEqual({});
-      await expect(PublicGuidePage({ params: Promise.resolve({ slug }) })).rejects.toThrow("redirect:/benchmarks?docs=");
+      await expect(PublicGuidePage({ params: Promise.resolve({ slug }) })).rejects.toThrow("redirect:/tasks?docs=");
     }
     expect(loadPublicDocsEntries()).toBe(firstEntries);
     expect(loadPublicDocsCatalog()).toBe(firstCatalog);

@@ -275,13 +275,14 @@ The streamed upload paths are `POST /bundles`, `/bundles/start-sheet` (STA-1574,
 stores nothing), `/harnesses/versions`, `/mcp-catalog/servers`
 (STA-473, 2026-12-05), `/docs/images`, `/docs/videos`, `/skill-overlays`,
 `/rounds/{id}/analyses`, `/analyses`, `/workflows/{id}/batches` (STA-1139),
+`/refinement/eval-artifacts/state-packs/{pack_id}/save` (STA-2092),
 `/sandbox-setups`, `/sandbox-setups/{id}/revisions` (STA-1169), `/sandboxes/{id}/carry-in`, and `PUT /uploads/{id}/files/{n}`
 (`/skill2env/sources/upload` left this list on 2026-11-21 with the Skill2Env tile).
 `se push` no longer sends task bytes through
 the bridge: only its upload session's file list, target pages and finalize pass here, and its
 files go to signed storage URLs. Two cases still send bytes this way: on a local store, which signs nothing, each file is a `PUT /uploads/{id}/files/{n}`, streamed as an upload route and allowed 2 GiB, the cap on what a task unpacks to; and a task whose file list is over the 1 MiB cap below goes as one packed `POST /bundles`, which has no limit on its packed size in any bridge lane or at the API, only the 2 GiB and 100,000 files it may unpack to (2026-12-28: the 256 MiB cap dated from the first commit and had no incident behind it). Analysis uploads have no bridge limit either; the API stops them at 2 GiB. The proxy skips exactly those upload paths: Next buffers the body of a
 proxied request and passes on only its first 10 MB, so an upload through it arrived truncated. A presented key is not verified until the API reads the body, so on
-every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. A live workflow batch may be 64 MiB in every bridge lane, the API's own limit (`MAX_LIVE_STREAM_BYTES`); the API checks its key before it reads the body. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests have no size limit in any bridge lane or at the API. Harness and MCP server archives (`POST /harnesses/versions`, `/mcp-catalog/servers`; STA-489, 2026-12-12) have no limit on one archive's compressed size in any bridge lane or at the API, but both still unpack to at most 128 MiB and 10,000 files, saved harness versions count against their owner's 1 GiB of compressed bytes, and Cloudflare's edge limits a request body by plan. Optional sandbox setup uploads (`POST /sandbox-setups`, `/sandbox-setups/{id}/revisions`; STA-1169) likewise have no bridge body-size limit on any lane (the proxy skips them for all methods, their route handlers live in deployments that enable sandboxes, and Cloudflare's edge limits request bodies by plan). Carry-in uploads (`POST /sandboxes/{id}/carry-in`) have no bridge body-size limit on any lane, and the proxy skips that path for all methods. The API holds two uploads per user after
+every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. A compressed State Pack may be 16 MiB on the API key, browser session and development bridges. A live workflow batch may be 64 MiB in every bridge lane, the API's own limit (`MAX_LIVE_STREAM_BYTES`); the API checks its key before it reads the body. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests have no size limit in any bridge lane or at the API. Harness and MCP server archives (`POST /harnesses/versions`, `/mcp-catalog/servers`; STA-489, 2026-12-12) have no limit on one archive's compressed size in any bridge lane or at the API, but both still unpack to at most 128 MiB and 10,000 files, saved harness versions count against their owner's 1 GiB of compressed bytes, and Cloudflare's edge limits a request body by plan. Optional sandbox setup uploads (`POST /sandbox-setups`, `/sandbox-setups/{id}/revisions`; STA-1169) likewise have no bridge body-size limit on any lane (the proxy skips them for all methods, their route handlers live in deployments that enable sandboxes, and Cloudflare's edge limits request bodies by plan). Carry-in uploads (`POST /sandboxes/{id}/carry-in`) have no bridge body-size limit on any lane, and the proxy skips that path for all methods. The API holds two uploads per user after
 sign-in (`deps.upload_slot`) on bundle, overlay, analysis and upload session routes, including open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader on those routes (429). Harness and MCP archive pushes have no per-user limit in the API (STA-489). FastAPI still
 authenticates every protected call independently. The bridge default is 257 MiB; narrower route limits apply as above. The four-minute wait for response headers
@@ -536,12 +537,13 @@ browser session. The web route forwards the signed operation to the fixed
 internal API without cookies or browser authorization. The API checks the
 gateway token and signature before it opens a private stream.
 
-Fourteen POST routes under `/api/internal/refinement` skip AuthKit too: `jobs`, `notices`,
+Fifteen POST routes under `/api/internal/refinement` skip AuthKit too: `jobs`, `notices`,
 `jobs/{id}/github-token`, `jobs/{id}/finish`, `jobs/{id}/notices`, `jobs/{id}/run`,
-`jobs/{id}/database`, `jobs/{id}/linear`, `jobs/{id}/eval-inputs`, `jobs/{id}/session`,
-`jobs/{id}/roles/{role}/access`, `jobs/{id}/roles/{role}/sign-in`,
+`jobs/{id}/database`, `jobs/{id}/linear`, `jobs/{id}/mcp`,
+`jobs/{id}/eval-inputs`, `jobs/{id}/session`, `jobs/{id}/roles/{role}/access`, `jobs/{id}/roles/{role}/sign-in`,
 `workflows/{id}/github-token` and `workflows/{id}/agent`.
 The refinement service and its jobs call them with a Google identity token, which
 the API checks (`services/google_callers.py`). The relay passes on these routes,
-with the body, `Authorization` and the job's key, and drops cookies. The matcher
+with the body, `Authorization` and the job's key, and drops cookies. For `jobs/{id}/mcp`
+it also passes `Accept` and the `Mcp-` headers. The matcher
 test pins them ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)).

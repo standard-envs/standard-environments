@@ -1,0 +1,174 @@
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T05:05:34.897450Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 against refinement_edd routes, refinement_service request and response handling, refinement_claim signing, session and repository checks, live_changes and eval page subscriptions. Compared the tree payloads with the companion EDD handlers."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T05:06:46.826774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for EDD, refinement, live-events, repo.source, whiteboard, GitHub and tasks.json. Only the live-events.md source matched. Checked the header without rereading documentation persistence or its implementation."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T05:23:34.048585Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 after integrating the planner changes. Compared default read and preview refusals and EDD notification timing with refinement_service and the EDD and planner routers."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T06:21:37.070504Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs against the shared scanner and archive reader, ownership and GitHub access checks, EDD limits and write flow. Compared aggregate and per-tree limits with the refinement service."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T06:21:37.070504Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs against the shared scanner and archive reader, ownership and GitHub access checks, EDD limits and write flow. Compared aggregate and per-tree limits with the refinement service."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T06:42:44.459181Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0131 and the repository scan section of repo-sources against the archive scope filter, detector paths and GitHub Actions detector for root and nested projects."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T07:54:11.181091Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs and the repository scan section of repo-sources. Compared streaming, exclusions and remaining budgets with repo_tree_scan and refinement_edd, the 503 response with get_github_app, and file and character counts with companion EDD validators at c95aa2ad."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T07:54:11.181091Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs and the repository scan section of repo-sources. Compared streaming, exclusions and remaining budgets with repo_tree_scan and refinement_edd, the 503 response with get_github_app, and file and character counts with companion EDD validators at c95aa2ad."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:25.624020Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs and the repository scan section of repo-sources against GenerateBoard selector validation, the sequential EDD route, repo_scans ownership and slot lifetime, and the source_archive read and drain budget. Checked the per-tree and retained totals separately."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:25.624020Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs and the repository scan section of repo-sources against GenerateBoard selector validation, the sequential EDD route, repo_scans ownership and slot lifetime, and the source_archive read and drain budget. Checked the per-tree and retained totals separately."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:27.187790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness_package, archive and GitHub. Read the CLI cutover and harness archive limits paragraphs. Checked default source_archive call sites for unchanged per-reader behavior. Did not reread the remaining packaging, sandbox and library guidance."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:27.187790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness_package, archive and GitHub. Read the CLI cutover and harness archive limits paragraphs. Checked default source_archive call sites for unchanged per-reader behavior. Did not reread the remaining packaging, sandbox and library guidance."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:44:27.187790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness_package, archive and GitHub. Read the CLI cutover and harness archive limits paragraphs. Checked default source_archive call sites for unchanged per-reader behavior. Did not reread the remaining packaging, sandbox and library guidance."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T08:59:06.261761Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 after resolving the saved copies conflict. Checked the EDD handlers, shared write responses, claim signing, scan budgets, eval notice subscribers and the Eval library save route with its shared board ID and port range."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T09:41:19.372716Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 and the EDD section of repo-sources. Checked both EDD POST handlers, note reservation before repository lookup, remaining file and text allowances in repo_tree_scan and separate tree and note checks in the companion validators at 55bf7e4b."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T09:51:06.774273Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 after the library save changes. Checked the EDD routes, note and file allowances, claim signing and notices. Compared edd-library retries with save_edd_copy at 09b4fd08 and tree and note validators on the companion STA-2082 branch at 55bf7e4b."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:46:27.362208Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked branch grouping and request order in refinement_edd, per-folder filtering, shared budgets and cleanup in repo_tree_scan, and the credential scanner handling of partial dotenv lines. Compared tree fields with the companion validators at 57fb632e."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:46:27.362208Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked branch grouping and request order in refinement_edd, per-folder filtering, shared budgets and cleanup in repo_tree_scan, and the credential scanner handling of partial dotenv lines. Compared tree fields with the companion validators at 57fb632e."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T10:51:13.465720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T12:33:04.561222Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked duplicate scope rejection before source lookup, folder order and scan cleanup in repo_tree_scan, EDD grouping and forwarding in refinement_edd, and tree fields against companion b089fcf7. Checked the dotenv paragraphs of run-submission against LeakScan and _TemplateScan, including long bindings, comments and end of file. Did not reread the rest of run-submission."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T12:33:04.561222Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked duplicate scope rejection before source lookup, folder order and scan cleanup in repo_tree_scan, EDD grouping and forwarding in refinement_edd, and tree fields against companion b089fcf7. Checked the dotenv paragraphs of run-submission against LeakScan and _TemplateScan, including long bindings, comments and end of file. Did not reread the rest of run-submission."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T13:18:50.230365Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked the 20 source and ref pairs, grouping and order against refinement_edd, and branch pins, shared archives, duplicate scopes, copy accounting and cleanup against repo_tree_scan. Checked the related passages of repo-sources, run-submission and tasks.json against those functions and the CR and LF handling in _TemplateScan. Did not reread the remaining architecture or guide sections."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T13:18:50.230365Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked the 20 source and ref pairs, grouping and order against refinement_edd, and branch pins, shared archives, duplicate scopes, copy accounting and cleanup against repo_tree_scan. Checked the related passages of repo-sources, run-submission and tasks.json against those functions and the CR and LF handling in _TemplateScan. Did not reread the remaining architecture or guide sections."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T14:09:00.434256Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Traced both EDD POST routes through CoreServices and repo_scans to platform_key and the path and content checks in repo_tree_scan. Checked the standalone defaults and the repository scan section of repo-sources. Did not reread the rest of repo-sources."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T14:09:00.434256Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Traced both EDD POST routes through CoreServices and repo_scans to platform_key and the path and content checks in repo_tree_scan. Checked the standalone defaults and the repository scan section of repo-sources. Did not reread the rest of repo-sources."

@@ -40,7 +40,7 @@ export default function PublicDocsIndexPage() {
       <header className="space-y-3 border-b border-[var(--border-soft)] pb-6">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <h1 className="text-3xl font-semibold tracking-tight text-[var(--text)]">Documentation</h1>
-          <a href={`${DEFAULT_APP_PATH}?docs=`} className="text-sm font-medium text-[var(--accent)] hover:underline">
+          <a href={`${DEFAULT_APP_PATH}?docs=`} className="text-sm font-medium text-accent hover:underline">
             Open in the app
           </a>
         </div>
@@ -49,9 +49,9 @@ export default function PublicDocsIndexPage() {
 
       {setupGuide && (
         <section aria-labelledby="docs-start-here" className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--accent)]">Start here</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-accent">Start here</p>
           <h2 id="docs-start-here" className="mt-1 text-xl font-semibold text-[var(--text)]">
-            <a href={`/docs/${setupGuide.slug}`} className="hover:text-[var(--accent)] hover:underline">
+            <a href={`/docs/${setupGuide.slug}`} className="hover:text-accent hover:underline">
               {setupGuide.title}: install, connect, first run
             </a>
           </h2>
@@ -63,7 +63,7 @@ export default function PublicDocsIndexPage() {
             >
               Read Quickstart
             </a>
-            <a href={`${DEFAULT_APP_PATH}?docs=${setupGuide.slug}`} className="font-medium text-[var(--accent)] hover:underline">
+            <a href={`${DEFAULT_APP_PATH}?docs=${setupGuide.slug}`} className="font-medium text-accent hover:underline">
               Open Quickstart in the app
             </a>
           </div>
@@ -78,7 +78,7 @@ export default function PublicDocsIndexPage() {
           {catalog.tree.map(/** Render one top-level documentation section and its child guides. */ (node) => (
             <div key={node.guide.slug} className="flex flex-col rounded-lg border border-[var(--border-soft)] bg-[var(--bg)] p-4">
               <h3 className="text-base font-semibold text-[var(--text)]">
-                <a href={`/docs/${encodeURIComponent(node.guide.slug)}`} className="hover:text-[var(--accent)] hover:underline">
+                <a href={`/docs/${encodeURIComponent(node.guide.slug)}`} className="hover:text-accent hover:underline">
                   {node.guide.title}
                 </a>
               </h3>
@@ -87,7 +87,7 @@ export default function PublicDocsIndexPage() {
                 <ul className="mt-3 space-y-1 border-t border-[var(--border-soft)] pt-2.5 text-sm">
                   {node.children.map(/** Render one nested guide link inside its section card. */ (child) => (
                     <li key={child.guide.slug}>
-                      <a href={`/docs/${encodeURIComponent(child.guide.slug)}`} className="text-[var(--accent)] hover:underline">
+                      <a href={`/docs/${encodeURIComponent(child.guide.slug)}`} className="text-accent hover:underline">
                         {child.guide.title}
                       </a>
                     </li>

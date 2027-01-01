@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-2038-bound-failed-analysis-error"
+  at: "2026-12-31T23:53:01.234186Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new SE Analyze error sentence in okf/architectures/analyze-board.md:2551-2553 against AnalysisWorkspace in web/src/components/benchmark-analyze.tsx:520-537. Other sections of analyze-board.md were not re-read."
+  details: "Document the focusable bounded scrolling region (max-h-40, tabIndex={0}) for non-ready newest analysis errors above run history and report."
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/sta-2038-bound-failed-analysis-error"
+  at: "2026-12-31T23:53:02.630814Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md for analyze-board, SE Analyze, AnalysisWorkspace, newest.error, max-h-40 and failed-analysis; the only match is the analyze-board.md reference about converting a round. Body was not re-read."

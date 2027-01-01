@@ -1,0 +1,30 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-zn-pub"
+  at: "2026-12-31T17:26:02.518679Z"
+  kind: reread
+  status: pass
+  method: "Checked the ranked search sections against ADR-0119, publication.json, schema.ts, public-schema.ts, queries.ts and the codec. Rehearsed the signed-in queries on synthetic ZQLite rows with fixture access. Did not check a live fill, sync or page."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1347-zn-pub"
+  at: "2026-12-31T17:26:02.518679Z"
+  kind: reread
+  status: pass
+  method: "Checked the ranked search sections against ADR-0119, publication.json, schema.ts, public-schema.ts, queries.ts and the codec. Rehearsed the signed-in queries on synthetic ZQLite rows with fixture access. Did not check a live fill, sync or page."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-zn-pub"
+  at: "2026-12-31T17:26:04.138762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the ranked table and query names, packed and ranked search, and links to the two updated notes. Did not reread the full notes or recheck builder, campaign or comparison behavior."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1347-zn-pub"
+  at: "2026-12-31T17:26:04.138762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the ranked table and query names, packed and ranked search, and links to the two updated notes. Did not reread the full notes or recheck builder, campaign or comparison behavior."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1347-zn-pub"
+  at: "2026-12-31T17:26:04.138762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the ranked table and query names, packed and ranked search, and links to the two updated notes. Did not reread the full notes or recheck builder, campaign or comparison behavior."

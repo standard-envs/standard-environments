@@ -67,18 +67,18 @@ it("draws the ring at one size for its height, with the share on a slice it cann
   expect(at(520)).toEqual(at(1100));
 });
 
-it("prints a share on its slice in whichever of the text colour and the darker background reads better, in both themes", () => {
+it("prints a share on its slice in whichever of the text, page and panel colours reads best, in both themes", () => {
   const v = view();
-  // The app's page, panel and text tokens as the canvas resolves them, light then dark: the dark page is darker than its
-  // panel, so it is the dark theme's dark candidate; the light page is white, lighter than the panel, so the panel stays.
-  const themes = [{ ...T, bg: "rgb(255,255,255)", panel: "rgb(252,253,254)", ink: "rgb(13,24,36)", grey: "rgba(91,107,122,0.4)" },
-    { ...T, bg: "rgb(25,31,35)", panel: "rgb(33,40,46)", ink: "rgb(237,243,247)", grey: "rgba(150,163,175,0.4)" }];
-  const deep = [themes[0].panel, themes[1].bg];
+  // The app's page, panel and text tokens as the canvas resolves them, light then dark: the light page is gray under a
+  // white panel, so the panel is its light candidate; the dark page is darker than its panel, so the page is its dark one.
+  const themes = [{ ...T, bg: "rgb(245,245,245)", panel: "rgb(255,255,255)", ink: "rgb(24,24,27)", grey: "rgba(58,58,65,0.4)" },
+    { ...T, bg: "rgb(6,6,7)", panel: "rgb(24,24,27)", ink: "rgb(252,252,252)", grey: "rgba(195,195,202,0.4)" }];
+  const ground = [themes[0].panel, themes[1].bg];
   themes.forEach((T2, t) => {
     const [series] = sectorPie({ ...v, T: T2 }, unnameable(), 320).opt.series as Ring[];
     for (const d of series.data.filter((d) => d.name !== "No label")) {
-      const ink = d.label.color!, other = ink === deep[t] ? T2.ink : deep[t];
-      expect([deep[t], T2.ink]).toContain(ink);
+      const ink = d.label.color!, other = ink === ground[t] ? T2.ink : ground[t];
+      expect([ground[t], T2.ink]).toContain(ink);
       expect(contrast(ink, d.itemStyle.color, T2.panel)).toBeGreaterThanOrEqual(contrast(other, d.itemStyle.color, T2.panel));
     }
   });

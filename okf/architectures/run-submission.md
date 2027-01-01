@@ -2639,7 +2639,12 @@ A token's characters inside a base64url blob, such as a Codex reasoning record's
 still is. Masking (`scrubber.SHAPES` and the browser's redaction) keeps the policy's `\b`, so
 a key right after a `-` is still masked wherever run files are shown. Each 4 MiB window
 carries its 64 KiB overlap plus the byte before it, so a run at the overlap's start is judged
-beside its real neighbour. Before 2026-11-04 the scan used `\b`, which let a match start after
+beside its real neighbour. Dotenv templates have a separate line buffer.
+CR, LF and CRLF end a line. Other control characters stay in the line. The buffer holds up to
+64 KiB between windows and finishes the last line at end of file. On longer lines the
+scanner skips comments and nonsensitive assignments, remembers sensitive assignments
+across padding and keeps enough of a possible placeholder to check its ending.
+Before 2026-11-04 the scan used `\b`, which let a match start after
 a `-` inside such a blob and refused an import.
 
 The shared scanner searches each credential shape from its literal: a shape's leading
@@ -3709,6 +3714,10 @@ published boards check the original launch and the current grade.
 
 ## Where run files live (2026-10-05, #710)
 
+Saved [Eval library artifacts](../adrs/adr-0132-eval-library-artifacts.md)
+belong to the owner's refinement storage across lanes. The app streams the selected
+revision from the refinement service without staging a copy in a run folder.
+
 The GCP Batch launcher reads temporary gateway seat keys from its private per-job
 secret and writes them to `.env` on the agent VM. A separate grader payload excludes
 those names. The agent secret is retired on phase advance.
@@ -3982,10 +3991,14 @@ The import records that store's scope beside its private snapshot digest; the co
   For structured previews the publisher writes `.ge-live/usage-state.json` locally
   before appending a batch. It keeps the matching previous checkpoint, if present,
   and the proposed one. Recovery matches stream reference, full cursor and last
-  step ID. If the checkpoint is unreadable, has missing or mistyped fields,
+  step ID. The cursor includes a generation after same-inode log truncation (STA-2039).
+  If the checkpoint is unreadable, has missing or mistyped fields,
   or has no matching entry, the projector resumes from the batch's flat totals.
   Claude Code and Codex exec add their input and output counts to that earlier
   total. Terminal publication removes the file (STA-1951).
+  A checkpoint that lacks only the universal projector's session fields, as an
+  earlier release saved it, is still used. Model names are masked before the
+  file is written, and session IDs are hashed.
   An enrolled GCP Batch canary writes through its own service account and
   managed-folder grant at `jobs/<job_id>/`. Retiring that grant preserves the
   files in place. See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).

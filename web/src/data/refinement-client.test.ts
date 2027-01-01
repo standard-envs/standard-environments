@@ -5,11 +5,19 @@ import {
   buildEvalFromMap,
   decideEvalTask,
   DECISIONS,
+  deleteEvalArtifact,
+  EvalArtifactConflictError,
   fetchEval,
   fetchEvalBuildForm,
   fetchEvalForm,
+  fetchEvalArtifact,
+  statePackOverviewOf,
+  fetchEvalArtifactFile,
+  fetchEvalArtifacts,
   fetchEvalLibrary,
   fetchEvalLibraryTask,
+  evalArtifactPullCommand,
+  isArtifactSection,
   fetchEvalMap,
   fetchEvalVariation,
   fetchEvals,
@@ -23,12 +31,16 @@ import {
   refineRun,
   refinementKeys,
   resolvedTrackerOf,
+  saveEddArtifact,
+  saveEvalBuildArtifact,
+  saveEvalPlanArtifact,
   savePlanComment,
   saveRefinementSetting,
   saveWorkflowDatabase,
   switchLane,
   withoutStarts,
   type AgentPick,
+  type EvalArtifactSection,
   type PressedRun,
   type WorkflowRecords,
 } from "./refinement-client";
@@ -2021,4 +2033,587 @@ it("keeps Batch worker details through plan reads and comment replies", async ()
 it.each([{ launch_phase: "DONE" }, { pid: 0 }, { pid: 1.5 }])("rejects an invalid Batch field %j", async (fields) => {
   mockFetch(200, { ...roundPlanDocument(), rounds: [round("run-8", fields)] });
   await expect(fetchRoundPlan(WF, "run-8")).rejects.toThrow();
+});
+
+const ARTIFACT_REV = "a".repeat(64);
+
+it("reads saved eval artifact list, manifest with both pack tables, and file preview", async () => {
+  const listCalls = mockFetch(200, {
+    format: 1,
+    items: [{
+      section: "state-packs",
+      id: "pack.v1",
+      name: "Pack One",
+      description: "Saved pack",
+      source: { kind: "state_pack", id: "pack.v1" },
+      updated_at: "2026-12-30T10:00:00Z",
+      revision: ARTIFACT_REV,
+      file_count: 2,
+      total_bytes: 1024,
+      availability: "saved",
+      actions: ["preview", "archive"],
+    }],
+    counts: { "eval-plans": 0, edd: 0, "state-packs": 1, "eval-builds": 0, total: 1 },
+    next: "cursor-2",
+  });
+
+  const page = await fetchEvalArtifacts({ section: "state-packs", q: "pack", limit: 20 }, "cursor-1");
+  const listUrl = new URL(listCalls[0] ?? "", "http://localhost");
+  expect(listUrl.pathname).toBe("/api/ge/refinement/eval-artifacts");
+  expect(Object.fromEntries(listUrl.searchParams)).toEqual({
+    section: "state-packs",
+    q: "pack",
+    before: "cursor-1",
+    limit: "20",
+  });
+  expect(page.items[0]).toMatchObject({ section: "state-packs", id: "pack.v1", fileCount: 2, totalBytes: 1024 });
+  expect(page.next).toBe("cursor-2");
+
+  const detailCalls = mockFetch(200, {
+    schema_version: 1,
+    section: "state-packs",
+    id: "pack.v1",
+    name: "Pack One",
+    description: "Saved pack",
+    source: { kind: "state_pack", id: "pack.v1" },
+    privacy: { sanitized: true },
+    revision: ARTIFACT_REV,
+    file_count: 2,
+    total_bytes: 1024,
+    created_at: "2026-12-29T10:00:00Z",
+    saved_at: "2026-12-30T09:00:00Z",
+    updated_at: "2026-12-30T10:00:00Z",
+    files: { "initial_state/board.json": { bytes: 512, sha256: "1".repeat(64) } },
+    scenario_files: { "scenario/advance.sh": { bytes: 512, sha256: "2".repeat(64), executable: true } },
+  });
+  const manifest = await fetchEvalArtifact("state-packs", "pack.v1");
+  expect(detailCalls[0]).toBe("/api/ge/refinement/eval-artifacts/state-packs/pack.v1");
+  expect(manifest.files).toEqual([{ path: "initial_state/board.json", bytes: 512, sha256: "1".repeat(64), executable: false }]);
+  expect(manifest.scenarioFiles).toEqual([{ path: "scenario/advance.sh", bytes: 512, sha256: "2".repeat(64), executable: true }]);
+
+  const fileCalls = mockFetch(200, {
+    section: "state-packs",
+    id: "pack.v1",
+    revision: ARTIFACT_REV,
+    path: "initial_state/board.json",
+    size: 12,
+    binary: false,
+    truncated: false,
+    withheld: false,
+    text: "{\"ok\":true}",
+  });
+  const preview = await fetchEvalArtifactFile("state-packs", "pack.v1", ARTIFACT_REV, "initial_state/board.json");
+  const fileUrl = new URL(fileCalls[0] ?? "", "http://localhost");
+  expect(fileUrl.pathname).toBe("/api/ge/refinement/eval-artifacts/state-packs/pack.v1/file");
+  expect(Object.fromEntries(fileUrl.searchParams)).toEqual({ revision: ARTIFACT_REV, path: "initial_state/board.json" });
+  expect(preview.text).toBe("{\"ok\":true}");
+
+  expect(evalArtifactPullCommand("state-packs", "pack.v1", ARTIFACT_REV)).toBe(
+    `se eval pull 'state-packs' 'pack.v1' --revision '${ARTIFACT_REV}'`,
+  );
+  expect(isArtifactSection("eval-builds")).toBe(true);
+  expect(isArtifactSection("bogus")).toBe(false);
+  expect(refinementKeys.evalArtifactsAll("u1")).toEqual(["refinement-eval-artifacts", "u1"]);
+});
+
+it("projects a hosted state-pack manifest and tolerates missing pack fields", async () => {
+  mockFetch(200, {
+    schema_version: 1,
+    section: "state-packs",
+    id: "pack.v1",
+    name: "Pack One",
+    description: "Saved pack",
+    source: { kind: "state_pack", id: "pack.v1", gym: "shop", work_repo: "example/shop", base_sha: "abc1234" },
+    privacy: { tier: "shared", sanitized: true, redacted: true, contains_db_dump: false, excluded_count: 2 },
+    revision: ARTIFACT_REV,
+    file_count: 4,
+    total_bytes: 2048,
+    created_at: "2026-12-29T10:00:00Z",
+    saved_at: "2026-12-30T09:00:00Z",
+    updated_at: "2026-12-30T10:00:00Z",
+    gym: "shop",
+    project: "checkout",
+    save_id: "save-1",
+    captured_at: "2026-12-29T09:00:00Z",
+    repo: { work_repo: "example/shop", base_ref: "main", base_sha: "abc1234", issue_count: 4 },
+    files: {
+      "initial_state/board.json": { bytes: 10, sha256: "1".repeat(64) },
+      "initial_state/application.dump": { bytes: 20, sha256: "2".repeat(64) },
+      "initial_state/prior-job.json": { bytes: 30, sha256: "3".repeat(64) },
+      "initial_state/notes.bundle": { bytes: 40, sha256: "4".repeat(64) },
+    },
+    scenario_files: {
+      "scenario/advance.sh": { bytes: 50, sha256: "5".repeat(64), executable: true },
+      "scenario/readme.txt": { bytes: 60, sha256: "6".repeat(64), executable: false },
+    },
+    prod_ready: { ready: false, reasons: ["dump present", 7] },
+  });
+  const full = statePackOverviewOf(await fetchEvalArtifact("state-packs", "pack.v1"));
+  expect(full.privacy).toEqual({
+    tier: "shared",
+    sanitized: true,
+    redacted: true,
+    containsDbDump: false,
+    excludedCount: 2,
+    sanitizedBy: undefined,
+  });
+  expect(full.readiness).toEqual({ ready: false, reasons: ["dump present"] });
+  expect(full).toMatchObject({
+    gym: "shop",
+    project: "checkout",
+    repository: "example/shop",
+    baseRef: "main",
+    baseSha: "abc1234",
+    sourceKind: "state_pack",
+    sourceId: "pack.v1",
+  });
+  expect(full.content).toEqual({
+    initialStateFiles: 4,
+    scenarioFiles: 2,
+    executableScenarios: 1,
+    hasDump: true,
+    hasPriorJob: true,
+    attachmentCount: 1,
+    issueCount: 4,
+  });
+
+  mockFetch(200, {
+    schema_version: 1,
+    section: "state-packs",
+    id: "pack.v1",
+    name: "Pack One",
+    description: "",
+    source: { note: { nested: true } },
+    privacy: { tier: 3, sanitized: "yes", contains_db_dump: 1 },
+    revision: ARTIFACT_REV,
+    file_count: 0,
+    total_bytes: 0,
+    created_at: "",
+    saved_at: "",
+    updated_at: "",
+    files: {},
+    prod_ready: { reasons: ["no ready flag"] },
+  });
+  const sparse = statePackOverviewOf(await fetchEvalArtifact("state-packs", "pack.v1"));
+  expect(sparse.privacy).toEqual({
+    tier: undefined,
+    sanitized: undefined,
+    redacted: undefined,
+    containsDbDump: undefined,
+    excludedCount: undefined,
+    sanitizedBy: undefined,
+  });
+  expect(sparse.readiness).toBeUndefined();
+  expect(sparse.gym).toBeUndefined();
+  expect(sparse.repository).toBeUndefined();
+  expect(sparse.content).toMatchObject({
+    initialStateFiles: 0,
+    scenarioFiles: 0,
+    hasDump: false,
+    hasPriorJob: false,
+    attachmentCount: 0,
+    issueCount: undefined,
+  });
+});
+
+it("surfaces 409 conflict status from saved artifact file previews", async () => {
+  mockFetch(409, { detail: "revision_changed" });
+  await expect(
+    fetchEvalArtifactFile("state-packs", "pack.v1", ARTIFACT_REV, "initial_state/board.json"),
+  ).rejects.toMatchObject({ status: 409, message: "revision_changed" });
+});
+
+const ARTIFACT_REQUEST_ID = "92869790-1d58-4e0b-aa69-8b696977a42c";
+const ARTIFACT_TASK_ID = "cd14d2fa-f954-5a59-9c54-2d8aba279e27";
+
+/** Stub fetch for artifact writes, capturing URL, method, JSON body, content type and signal. */
+function captureArtifactFetch(status = 200, body: unknown = {}) {
+  const calls: { url: string; method: string; contentType: string | null; rawBody: string | null; signal?: AbortSignal | null }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        contentType: headers.get("Content-Type"),
+        rawBody: typeof init?.body === "string" ? init.body : null,
+        signal: init?.signal,
+      });
+      return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    }),
+  );
+  return calls;
+}
+
+it("saves an eval plan while preserving omitted vs explicit null state_pack_id and extra receipt keys", async () => {
+  const controller = new AbortController();
+  const calls = captureArtifactFetch(200, {
+    section: "eval-plans",
+    id: "plan_1",
+    revision: ARTIFACT_REV,
+    extra_flag: true,
+  });
+
+  const minimal = await saveEvalPlanArtifact(
+    "plan_1",
+    { request_id: ARTIFACT_REQUEST_ID, expected_version: 0 },
+    controller.signal,
+  );
+  expect(minimal).toEqual({
+    section: "eval-plans",
+    id: "plan_1",
+    revision: ARTIFACT_REV,
+    extra_flag: true,
+  });
+  expect(calls[0]?.method).toBe("POST");
+  expect(calls[0]?.url).toContain("/refinement/eval-artifacts/eval-plans/plan_1/save");
+  expect(calls[0]?.contentType).toBe("application/json");
+  expect(calls[0]?.signal).toBe(controller.signal);
+  const minimalBody = JSON.parse(calls[0]?.rawBody ?? "{}") as Record<string, unknown>;
+  expect(minimalBody).toEqual({ request_id: ARTIFACT_REQUEST_ID, expected_version: 0 });
+  expect("state_pack_id" in minimalBody).toBe(false);
+  expect("artifact_id" in minimalBody).toBe(false);
+
+  await saveEvalPlanArtifact("plan_1", {
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 2,
+    state_pack_id: null,
+    artifact_id: null,
+    gym_id: null,
+    world: null,
+    include_scaffold: false,
+  });
+  const nullBody = JSON.parse(calls[1]?.rawBody ?? "{}") as Record<string, unknown>;
+  expect("state_pack_id" in nullBody).toBe(true);
+  expect(nullBody).toEqual({
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 2,
+    state_pack_id: null,
+    artifact_id: null,
+    gym_id: null,
+    world: null,
+    include_scaffold: false,
+  });
+
+  await saveEvalPlanArtifact("plan_1", {
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 3,
+    state_pack_id: undefined,
+  });
+  const undefBody = JSON.parse(calls[2]?.rawBody ?? "{}") as Record<string, unknown>;
+  expect("state_pack_id" in undefBody).toBe(false);
+
+  await saveEvalPlanArtifact("plan_1", {
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 4,
+    artifact_id: "plan.v2",
+    gym_id: "shop",
+    world: "invented",
+    state_pack_id: "pack.v1",
+    include_scaffold: true,
+  });
+  expect(JSON.parse(calls[3]?.rawBody ?? "{}")).toEqual({
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 4,
+    artifact_id: "plan.v2",
+    gym_id: "shop",
+    world: "invented",
+    state_pack_id: "pack.v1",
+    include_scaffold: true,
+  });
+});
+
+it("saves an eval build artifact and passes through extra receipt keys", async () => {
+  const controller = new AbortController();
+  const calls = captureArtifactFetch(200, {
+    section: "eval-builds",
+    id: ARTIFACT_TASK_ID,
+    revision: ARTIFACT_REV,
+    copied: 3,
+  });
+
+  const receipt = await saveEvalBuildArtifact(
+    ARTIFACT_TASK_ID,
+    { request_id: ARTIFACT_REQUEST_ID },
+    controller.signal,
+  );
+  expect(receipt).toEqual({
+    section: "eval-builds",
+    id: ARTIFACT_TASK_ID,
+    revision: ARTIFACT_REV,
+    copied: 3,
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.method).toBe("POST");
+  expect(calls[0]?.url).toContain(`/refinement/eval-artifacts/eval-builds/${ARTIFACT_TASK_ID}/save`);
+  expect(calls[0]?.signal).toBe(controller.signal);
+  expect(JSON.parse(calls[0]?.rawBody ?? "{}")).toEqual({ request_id: ARTIFACT_REQUEST_ID });
+});
+
+it.each([
+  ["eval-plans", "plan_1", { section: "eval-plans", id: "plan_1", revision: ARTIFACT_REV }],
+  ["edd", "edd-1", { section: "edd", id: "edd-1", revision: ARTIFACT_REV, blobs_removed: 0, freed_bytes: 0 }],
+  [
+    "state-packs",
+    "pack.v1",
+    { section: "state-packs", id: "pack.v1", revision: ARTIFACT_REV, blobs_removed: 2, freed_bytes: 128, note: "kept" },
+  ],
+  ["eval-builds", ARTIFACT_TASK_ID, { section: "eval-builds", id: ARTIFACT_TASK_ID, revision: ARTIFACT_REV }],
+] as const)("deletes an artifact in %s with confirmed revision and passes through receipt keys", async (section, id, reply) => {
+  const controller = new AbortController();
+  const calls = captureArtifactFetch(200, reply);
+
+  const receipt = await deleteEvalArtifact(
+    section,
+    id,
+    { request_id: ARTIFACT_REQUEST_ID, confirm: true, expected_version: ARTIFACT_REV },
+    controller.signal,
+  );
+  expect(receipt).toEqual(reply);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.method).toBe("POST");
+  expect(calls[0]?.url).toContain(`/refinement/eval-artifacts/${section}/${id}/delete`);
+  expect(calls[0]?.signal).toBe(controller.signal);
+  expect(JSON.parse(calls[0]?.rawBody ?? "{}")).toEqual({
+    request_id: ARTIFACT_REQUEST_ID,
+    confirm: true,
+    expected_version: ARTIFACT_REV,
+  });
+});
+
+it("rejects invalid eval artifact paths, aliases, coercion and extra fields before fetch", async () => {
+  const calls = captureArtifactFetch(200, {});
+  const validPlan = { request_id: ARTIFACT_REQUEST_ID, expected_version: 0 };
+  const validDelete = { request_id: ARTIFACT_REQUEST_ID, confirm: true as const, expected_version: ARTIFACT_REV };
+
+  for (const planId of ["", "bad.name", "Upper", "-lead", "_lead", "a/b"]) {
+    await expect(saveEvalPlanArtifact(planId, validPlan)).rejects.toThrow();
+  }
+  for (const body of [
+    { request_id: "bad", expected_version: 0 },
+    { request_id: ARTIFACT_REQUEST_ID, expected_version: -1 },
+    { request_id: ARTIFACT_REQUEST_ID, expected_version: 1.5 },
+    { request_id: ARTIFACT_REQUEST_ID, expected_version: true },
+    { ...validPlan, world: "unknown" },
+    { ...validPlan, include_scaffold: "false" },
+    { ...validPlan, state_pack: "pack.v1" },
+    { ...validPlan, owner: "someone" },
+  ]) {
+    await expect(saveEvalPlanArtifact("plan_1", body as never)).rejects.toThrow();
+  }
+
+  await expect(saveEvalBuildArtifact("not-a-uuid", { request_id: ARTIFACT_REQUEST_ID })).rejects.toThrow();
+  await expect(saveEvalBuildArtifact(ARTIFACT_TASK_ID, { request_id: "bad" })).rejects.toThrow();
+  await expect(
+    saveEvalBuildArtifact(ARTIFACT_TASK_ID, { request_id: ARTIFACT_REQUEST_ID, owner: "someone" } as never),
+  ).rejects.toThrow();
+
+  await expect(deleteEvalArtifact("other" as EvalArtifactSection, "pack.v1", validDelete)).rejects.toThrow();
+  for (const id of ["", "_bad", ".bad", "Bad", "a/b"]) {
+    await expect(deleteEvalArtifact("state-packs", id, validDelete)).rejects.toThrow();
+  }
+  for (const body of [
+    { ...validDelete, request_id: "bad" },
+    { ...validDelete, confirm: false },
+    { ...validDelete, confirm: 1 },
+    { ...validDelete, confirm: "true" },
+    { ...validDelete, expected_version: ARTIFACT_REV.toUpperCase() },
+    { ...validDelete, expected_version: "abc" },
+    { request_id: ARTIFACT_REQUEST_ID, confirm: true, revision: ARTIFACT_REV },
+    { ...validDelete, owner: "someone" },
+  ]) {
+    await expect(deleteEvalArtifact("state-packs", "pack.v1", body as never)).rejects.toThrow();
+  }
+
+  expect(calls).toHaveLength(0);
+});
+
+it("saves an EDD board with the selected scaffold options and returns the saved copy", async () => {
+  const { signal } = new AbortController();
+  const request = { request_id: ARTIFACT_REQUEST_ID };
+  const receipt = { section: "edd", id: "copy.v2", revision: ARTIFACT_REV, extra_flag: true };
+  const calls = captureArtifactFetch(200, receipt);
+  for (const body of [
+    request,
+    { ...request, artifact_id: "copy.v2", include_scaffold: false, port_base: null },
+    { ...request, artifact_id: null, port_base: 1024 },
+    { ...request, port_base: 64500 },
+  ]) {
+    await expect(saveEddArtifact("board_1-a", body, signal)).resolves.toEqual(receipt);
+    const call = calls.at(-1);
+    expect(call).toMatchObject({
+      url: "/api/ge/refinement/eval-artifacts/edd/board_1-a/save",
+      method: "POST",
+      contentType: "application/json",
+    });
+    expect(call?.signal).toBe(signal);
+    expect(JSON.parse(call?.rawBody ?? "{}")).toEqual(body);
+  }
+});
+
+it("rejects invalid EDD save addresses and fields before calling the API", async () => {
+  const calls = captureArtifactFetch();
+  const request = { request_id: ARTIFACT_REQUEST_ID };
+  for (const id of ["bad.name", "Upper", "-lead", "a#tag", "a/b"]) {
+    await expect(saveEddArtifact(id, request)).rejects.toThrow(/board id/);
+  }
+  await expect(saveEddArtifact(null as never, request)).rejects.toThrow();
+  for (const body of [
+    { request_id: "bad" },
+    { ...request, owner: "other" },
+    { ...request, artifact_id: 42 },
+    { ...request, include_scaffold: "false" },
+    ...[1023, 64501, 1024.5, "1024"].map((port_base) => ({ ...request, port_base })),
+  ]) {
+    await expect(saveEddArtifact("board_1-a", body as never)).rejects.toThrow();
+  }
+  expect(calls).toHaveLength(0);
+});
+
+it("rejects a different section or an incomplete EDD save receipt", async () => {
+  for (const receipt of [
+    { section: "eval-plans", id: "copy", revision: ARTIFACT_REV },
+    { section: "edd", id: "copy" },
+    { section: "edd", revision: ARTIFACT_REV },
+  ]) {
+    captureArtifactFetch(200, receipt);
+    await expect(saveEddArtifact("board_1-a", { request_id: ARTIFACT_REQUEST_ID }))
+      .rejects.toMatchObject({ status: 200, message: expect.stringContaining("request_id") });
+  }
+});
+
+it("reports an unreadable plan save receipt with its HTTP status", async () => {
+  captureArtifactFetch(200, { section: "eval-builds", id: "plan_1", revision: ARTIFACT_REV });
+  await expect(
+    saveEvalPlanArtifact("plan_1", { request_id: ARTIFACT_REQUEST_ID, expected_version: 0 }),
+  ).rejects.toMatchObject({ name: "DatasetRequestError", status: 200, message: expect.stringContaining("request_id") });
+});
+
+it("reports an unreadable build save receipt with its HTTP status", async () => {
+  captureArtifactFetch(200, { section: "eval-plans", id: ARTIFACT_TASK_ID, revision: ARTIFACT_REV });
+  await expect(
+    saveEvalBuildArtifact(ARTIFACT_TASK_ID, { request_id: ARTIFACT_REQUEST_ID }),
+  ).rejects.toMatchObject({ name: "DatasetRequestError", status: 200, message: expect.stringContaining("request_id") });
+});
+
+it("reports an unreadable delete receipt with its HTTP status", async () => {
+  captureArtifactFetch(202, {
+    section: "state-packs",
+    id: "pack.v1",
+    revision: ARTIFACT_REV,
+    blobs_removed: -1,
+  });
+  await expect(
+    deleteEvalArtifact("state-packs", "pack.v1", {
+      request_id: ARTIFACT_REQUEST_ID,
+      confirm: true,
+      expected_version: ARTIFACT_REV,
+    }),
+  ).rejects.toMatchObject({ name: "DatasetRequestError", status: 202, message: expect.stringContaining("request_id") });
+});
+
+it.each(["", "{"])("throws DatasetRequestError on unreadable 200 receipt %j", async (raw) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(raw, { status: 200 })));
+  const caught = await saveEvalPlanArtifact("plan_1", {
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 0,
+  }).catch((error: unknown) => error);
+  expect(caught).toBeInstanceOf(DatasetRequestError);
+  expect(caught).not.toBeInstanceOf(EvalArtifactConflictError);
+  expect(caught).toMatchObject({ status: 200 });
+  expect((caught as Error).message).toContain("request_id");
+});
+
+it.each([200, 409])("preserves cancellation while reading an artifact response with status %i", async (status) => {
+  const aborted = new DOMException("Cancelled while reading the body", "AbortError");
+  const response = new Response(null, { status });
+  vi.spyOn(response, "json").mockRejectedValueOnce(aborted);
+  vi.stubGlobal("fetch", vi.fn(async () => response));
+
+  await expect(saveEvalBuildArtifact(ARTIFACT_TASK_ID, { request_id: ARTIFACT_REQUEST_ID }))
+    .rejects.toBe(aborted);
+});
+
+it("saves an eval build with UUIDs that use a non-RFC variant", async () => {
+  const taskId = "cd14d2fa-f954-5a59-7c54-2d8aba279e27";
+  const requestId = "92869790-1d58-4e0b-7a69-8b696977a42c";
+  const calls = captureArtifactFetch(200, { section: "eval-builds", id: taskId, revision: ARTIFACT_REV });
+
+  await expect(saveEvalBuildArtifact(taskId, { request_id: requestId }))
+    .resolves.toMatchObject({ section: "eval-builds", id: taskId, revision: ARTIFACT_REV });
+  expect(calls[0]?.url).toBe(`/api/ge/refinement/eval-artifacts/eval-builds/${taskId}/save`);
+  expect(calls[0]?.rawBody).toBe(JSON.stringify({ request_id: requestId }));
+});
+
+it.each([-1, "7"])("preserves a 409 summary when the draft version %j cannot be reused", async (version) => {
+  captureArtifactFetch(409, { detail: { error: "newer_version", summary: "Reload the draft.", version } });
+
+  const caught = await saveEvalPlanArtifact("plan_1", {
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 1,
+  }).catch((error: unknown) => error);
+  expect(caught).toBeInstanceOf(DatasetRequestError);
+  expect(caught).not.toBeInstanceOf(EvalArtifactConflictError);
+  expect(caught).toMatchObject({ status: 409, message: "Reload the draft." });
+});
+
+it("throws EvalArtifactConflictError for structured 409 newer_version and DatasetRequestError otherwise", async () => {
+  const conflict = { error: "newer_version" as const, summary: "Reload the draft.", version: 7 };
+  captureArtifactFetch(409, { detail: conflict });
+
+  const caught = await saveEvalPlanArtifact("plan_1", {
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 1,
+  }).catch((error: unknown) => error);
+  expect(caught).toBeInstanceOf(EvalArtifactConflictError);
+  expect(caught).toBeInstanceOf(DatasetRequestError);
+  expect(caught).toMatchObject({
+    name: "EvalArtifactConflictError",
+    status: 409,
+    message: "Reload the draft.",
+    conflict,
+  });
+
+  // Malformed newer_version stays a plain DatasetRequestError.
+  captureArtifactFetch(409, { detail: { error: "newer_version", version: "7" } });
+  const malformed = await saveEvalPlanArtifact("plan_1", {
+    request_id: ARTIFACT_REQUEST_ID,
+    expected_version: 1,
+  }).catch((error: unknown) => error);
+  expect(malformed).toBeInstanceOf(DatasetRequestError);
+  expect(malformed).not.toBeInstanceOf(EvalArtifactConflictError);
+  expect(malformed).toMatchObject({ status: 409 });
+
+  for (const code of ["request_conflict", "artifact_unavailable", "artifact_in_use", "revision_changed"]) {
+    captureArtifactFetch(409, { detail: code });
+    const err = await deleteEvalArtifact("state-packs", "pack.v1", {
+      request_id: ARTIFACT_REQUEST_ID,
+      confirm: true,
+      expected_version: ARTIFACT_REV,
+    }).catch((error: unknown) => error);
+    expect(err).toBeInstanceOf(DatasetRequestError);
+    expect(err).not.toBeInstanceOf(EvalArtifactConflictError);
+    expect(err).toMatchObject({ status: 409, message: code });
+    await expect(saveEddArtifact("board_1-a", { request_id: ARTIFACT_REQUEST_ID }))
+      .rejects.toMatchObject({ status: 409, message: code });
+  }
+
+  for (const [status, detail, expected] of [
+    [401, "Sign-in required", "Sign-in required"],
+    [403, "A signed-in browser session is required", "A signed-in browser session is required"],
+    [404, "Eval artifact not found", "Eval artifact not found"],
+    [422, [{ msg: "bad input" }], "Dataset request failed with HTTP 422"],
+    [503, "Refinement is unavailable. Try again later.", "Refinement is unavailable. Try again later."],
+  ] as const) {
+    captureArtifactFetch(status, { detail });
+    const err = await saveEvalBuildArtifact(ARTIFACT_TASK_ID, {
+      request_id: ARTIFACT_REQUEST_ID,
+    }).catch((error: unknown) => error);
+    expect(err).toBeInstanceOf(DatasetRequestError);
+    expect(err).not.toBeInstanceOf(EvalArtifactConflictError);
+    expect(err).toMatchObject({ status, message: expected });
+    await expect(saveEddArtifact("board_1-a", { request_id: ARTIFACT_REQUEST_ID }))
+      .rejects.toMatchObject({ status, message: expected });
+  }
 });

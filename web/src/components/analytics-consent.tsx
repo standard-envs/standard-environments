@@ -7,6 +7,7 @@ import { ConsentRobot } from "@/components/consent-robot";
 import { Button } from "@/components/ui/button";
 import { clearTrackerCookies, CONSENT_BODY, CONSENT_HEADING, onConsentChange, readConsent, rememberSource, trackingAllowed, writeConsent, type ConsentChoice } from "@/lib/analytics-consent";
 import type { AnalyticsSettings } from "@/lib/analytics-settings";
+import { restoreVisibleFocus } from "@/lib/modal-focus";
 import { SITE_ANALYTICS_URL } from "@/lib/site";
 import { fullLoadHref, isPublicGuide, loadTagManager, PUBLIC_GUIDE, stopTagManager, tagManagerLoaded } from "@/lib/tag-manager";
 import { cn } from "@/lib/utils";
@@ -36,7 +37,7 @@ export function AnalyticsConsentProvider({ settings, children }: { settings: Ana
   const [reopened, setReopened] = useState(false);
   const opener = useRef<Element | null>(null);
   const reopen = useCallback(/** Remember what opened the bar, so closing it returns focus there. */ () => {
-    opener.current = document.activeElement;
+    opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setReopened(true);
   }, []);
   /** Save the choice and close the bar. */
@@ -44,8 +45,9 @@ export function AnalyticsConsentProvider({ settings, children }: { settings: Ana
     // Before the cookies go, since a cookie names the property to switch off.
     if (next !== "allow") stopTagManager();
     writeConsent(next);
+    const shouldRestore = reopened;
     setReopened(false);
-    if (opener.current instanceof HTMLElement) opener.current.focus();
+    if (shouldRestore) restoreVisibleFocus(opener.current instanceof HTMLElement ? opener.current : null, ["[data-mobile-nav-trigger]", "[data-user-menu-trigger]"]);
     opener.current = null;
   };
   // The other site cannot remove this host's cookies, and Google can write one back as its page closes.
@@ -195,8 +197,8 @@ function ConsentBar({ focused, onChoose }: { focused: boolean; onChoose: (choice
 }
 
 /** The link that opens the bar again, for a page footer and Settings; nothing where there is nothing to choose. */
-export function AnalyticsChoicesButton({ className }: { className?: string }) {
+export function AnalyticsChoicesButton({ className, onOpen }: { className?: string; onOpen?: () => void }) {
   const { enabled, reopen } = useAnalyticsConsent();
   if (!enabled) return null;
-  return <button type="button" data-analytics-choice onClick={reopen} className={cn("text-muted underline-offset-2 hover:text-accent hover:underline", className)}>Analytics choices</button>;
+  return <button type="button" data-analytics-choice onClick={/** Close any enclosing drawer before reopening the consent bar. */ () => { onOpen?.(); reopen(); }} className={cn("text-muted underline-offset-2 hover:text-accent hover:underline", className)}>Analytics choices</button>;
 }

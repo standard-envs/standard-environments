@@ -105,6 +105,15 @@ each role under the request `id`
 reads no round and keeps no pick, so a request sent again after a lost answer still reaches the
 service.
 
+[STA-2071](https://linear.app/standard-environments/issue/STA-2071) adds the owner's EDD
+whiteboard routes under `/refinement/edd`. Their reads and previews sign a claim that may not
+act, and a stored change tells the owner's eval pages
+([ADR-0133](adr-0133-hosted-edd-whiteboard.md)).
+[STA-2072](https://linear.app/standard-environments/issue/STA-2072) adds the
+owner's Eval Planner catalog and draft proxy routes. Their signed reads cannot
+act; successful and uncertain draft presses notify the owner's evals subject. See
+[ADR-0134](adr-0134-hosted-eval-planner.md).
+
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.
 [STA-1897](https://linear.app/standard-environments/issue/STA-1897) uses the library's

@@ -303,9 +303,13 @@ it("shows the upload drop zone with button-styled pickers and the privacy notice
 
   const section = await screen.findByRole("region", { name: "Workflows list" });
   const dropZone = await within(section).findByRole("region", { name: "Upload traces" });
-  expect(within(dropZone).getByText("Masking catches known secret shapes, not every secret or personal detail.")).toHaveClass("text-warn");
-  expect(within(dropZone).getByRole("button", { name: "Choose trace files" })).toHaveClass("button-secondary");
-  expect(within(dropZone).getByRole("button", { name: "Choose trace folder" })).toHaveClass("button-secondary");
+  expect(section).not.toHaveClass("surface-card");
+  expect(dropZone).toHaveClass("surface-card");
+  expect(within(dropZone).getByText("Masking catches known secret shapes, not every secret or personal detail.")).toHaveClass("text-warn", "bg-warn-dim");
+  expect(within(section).getByRole("button", { name: "Create workflow" })).toHaveClass("rounded-full", "bg-accent", "text-accent-fg");
+  for (const name of ["Choose trace files", "Choose trace folder", "Setup"]) {
+    expect(within(name === "Setup" ? section : dropZone).getByRole("button", { name })).toHaveClass("rounded-full", "bg-default", "text-accent");
+  }
   expect(within(dropZone).getByLabelText("Target workflow")).toHaveValue(FOLDER.folder_id);
 });
 

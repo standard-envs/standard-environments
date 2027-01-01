@@ -204,7 +204,7 @@ it("launches one analysis per selected public run, from SE Analyze", async () =>
   expect(screen.getByPlaceholderText("Filter task, version, model or date…")).toHaveClass("input", "h-8", "w-full", "sm:w-72");
   expect(screen.getByRole("button", { name: "Run SE Analyze (2)" })).toHaveClass("h-8", "bg-accent");
   for (const name of ["Compare SE Analyze reports", "Refresh"]) {
-    expect(screen.getByRole("button", { name })).toHaveClass("h-8", "bg-elev", "text-text");
+    expect(screen.getByRole("button", { name })).toHaveClass("h-8", "rounded-full", "bg-default", "text-text");
   }
   await clickWhenEnabled("Run SE Analyze (2)");
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
@@ -1348,6 +1348,59 @@ it("picking another analysis puts it in the URL and shows it", async () => {
   await user.click(radios[1]);
   expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([`${FIRST}:${OLDER}`]);
   await waitFor(() => expect(vi.mocked(fetchAnalysis).mock.calls.some(([id]) => id === OLDER)).toBe(true));
+});
+
+it("keeps long failed-analysis error text inside a focusable bounded region above run history", async () => {
+  const longError = [
+    "Traceback (most recent call last):",
+    `  File "worker.py", line 42, in run_${"x".repeat(120)}`,
+    ...Array.from({ length: 12 }, (_, index) => `  detail line ${index + 1}: failed while reading artifact`),
+  ].join("\n");
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  vi.mocked(fetchAnalyses).mockImplementation(async () => [
+    { analysisId: NEWER, targetKind: "run_group", status: "failed", agent: "codex", producer: "run-analysis@0.4.2", model: "gpt-6.1-sol", error: longError, createdAt: "2026-10-15T17:10:00Z", canDelete: true, tokens: null } as unknown as Analysis,
+    { analysisId: OLDER, targetKind: "run_group", status: "ready", agent: "claude-code", producer: "run-analysis@0.4.1", model: "claude-sonnet-5-5", error: null, createdAt: "2026-10-14T15:25:00Z", canDelete: true, tokens: null } as unknown as Analysis,
+  ]);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  const region = await screen.findByRole("region", { name: /^Latest SE Analyze error for / });
+  expect(region).toHaveClass("max-h-40", "overflow-y-auto", "whitespace-pre-wrap", "[overflow-wrap:anywhere]", "text-err");
+  expect(region).toHaveAttribute("tabindex", "0");
+  expect(region.textContent).toBe(longError);
+  const historySummary = screen.getByText(/All analyses of this run/);
+  expect(Boolean(region.compareDocumentPosition(historySummary) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  historySummary.focus();
+  await user.tab({ shift: true });
+  expect(region).toHaveFocus();
+});
+
+it("keeps short failed-analysis error text immediately visible and omits the region when empty", async () => {
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  vi.mocked(fetchAnalyses).mockImplementation(async () => [
+    { analysisId: NEWER, targetKind: "run_group", status: "failed", agent: "codex", producer: "run-analysis@0.4.2", model: "gpt-6.1-sol", error: "worker timed out", createdAt: "2026-10-15T17:10:00Z", canDelete: true, tokens: null } as unknown as Analysis,
+    { analysisId: OLDER, targetKind: "run_group", status: "ready", agent: "claude-code", producer: "run-analysis@0.4.1", model: "claude-sonnet-5-5", error: null, createdAt: "2026-10-14T15:25:00Z", canDelete: true, tokens: null } as unknown as Analysis,
+  ]);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  const first = mount();
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  const region = await screen.findByRole("region", { name: /^Latest SE Analyze error for / });
+  expect(region).toBeVisible();
+  expect(region).toHaveTextContent("worker timed out");
+  first.unmount();
+
+  vi.mocked(fetchAnalyses).mockImplementation(async () => [
+    { analysisId: NEWER, targetKind: "run_group", status: "failed", agent: "codex", producer: "run-analysis@0.4.2", model: "gpt-6.1-sol", error: null, createdAt: "2026-10-15T17:10:00Z", canDelete: true, tokens: null } as unknown as Analysis,
+    { analysisId: OLDER, targetKind: "run_group", status: "ready", agent: "claude-code", producer: "run-analysis@0.4.1", model: "claude-sonnet-5-5", error: null, createdAt: "2026-10-14T15:25:00Z", canDelete: true, tokens: null } as unknown as Analysis,
+  ]);
+  mount();
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await screen.findByText(/All analyses of this run/);
+  expect(screen.queryByRole("region", { name: /^Latest SE Analyze error for / })).toBeNull();
 });
 
 it("keeps the analyses list open after a pick", async () => {

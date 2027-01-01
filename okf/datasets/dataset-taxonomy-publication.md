@@ -177,7 +177,9 @@ implements:
 
 # Dataset Taxonomy and Publication Pipeline
 
-The benchmark index keeps “Benchmark Library” as a visually hidden heading. Its count (`N benchmarks`, `N benchmarks found` under a filter) is the first item on the result line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291); in Browse mode (unfiltered or single-select taxonomy) the update time and Refresh now follow it only when the cards are read over the API, while live Zero reads and ranked Search v2 reads show the count alone. Its cards wrap in the same `TileGrid` as Community cards.
+The benchmark index keeps “Benchmark Library” as a visually hidden heading. Its count (`N benchmarks`, `N benchmarks found` under a filter) is the first item on the result line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291); in Browse mode (unfiltered or single-select taxonomy) the update time and Refresh now follow it only when the cards are read over the API, while live browse and ranked reads show the count alone when known. Its cards wrap in the same `TileGrid` as Community cards.
+The Library and Community grids use the available page width inside the gutters.
+Both pages keep the Start A Campaign form within 56rem.
 Each `Tile` stays within 28rem even when a filter leaves one result. A card
 keeps its name, license and derived chips, source line, task and scored-run counts, publication date and Start A
 Campaign. The name and description clamp to two lines and the source line to one; each keeps its full text in its
@@ -599,11 +601,11 @@ A task's text is found after the next catalog-index build, so right after the mi
 adds the word sets, until the first build commits, a keyword finds benchmarks only by name,
 organization and description, over Zero and REST alike, for every signed-in viewer.
 Different words may come from different tasks, and with no taxonomy filter a card has no
-`matching_task_count`, so the page drops its "N matching tasks" line for a plain search.
+`matching_task_count` on this API path.
 With task search, it also examines member-task name, title, summary, domain, category,
 tags, and taxonomy labels through the index, on one task. The Benchmarks page sends no
 `search_tasks` and ignores it in legacy page URLs. Keywords use
-[ranked search](../architectures/catalog-search-index.md#ranked-http-search).
+[ranked search](../architectures/catalog-search-index.md#ranked-search-over-zero).
 Open More filters for App, Named MCP, declared and empirical difficulty and runtime bounds.
 Ranked cards with matching tasks link to [Task Search](../architectures/catalog-search-index.md#task-search).
 Search never fetches bundle contents or instructions. Domain and category are exact matches and must
@@ -1226,13 +1228,8 @@ visitors read REST directly.
 
 The Benchmarks page sends no `search_tasks` (2026-12-09, STA-469). Unfiltered views
 and single-select Domain or Capability browsing stay on Zero (`useDatasets` and
-`useDatasetFacets`, with REST fallback). Nonempty keyword searches, multi-select
-Domain or Capability filters, and advanced URL filters query ranked Search v2
-(`GET /search/benchmarks` via `useRankedBenchmarkSearch`) and refresh via the
-`search_v2` SSE subject; on `503 search_unavailable`, queries without advanced
-filters fall back to `useDatasets` and `useDatasetFacets` (Zero word sets for
-signed-in readers and REST `document_match` for visitors or fallbacks) while
-queries with advanced filters show an alert with Retry and Clear advanced filters.
+`useDatasetFacets`, with REST fallback). For keywords, multi-select taxonomy and advanced filters see
+[ranked search over Zero](../architectures/catalog-search-index.md#ranked-search-over-zero).
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate

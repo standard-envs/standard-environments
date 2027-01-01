@@ -10,9 +10,8 @@ import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-su
 import * as datasetApi from "@/data/dataset-client";
 import * as dataHooks from "@/data/hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
-import * as searchV2Api from "@/data/search-v2-client";
-import { RankedSearchError } from "@/data/search-v2-client";
-import type { RankedDisplay } from "@/data/search-v2-zero";
+import * as ranked from "@/data/zero-ranked-search";
+import { IdentityProvider } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 import type { ZeroDatasetFacetCountsSnapshot, ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 import { BUNDLED_TAXONOMY_REGISTRY } from "@/data/taxonomy-registry";
@@ -23,35 +22,13 @@ import { openWithRetainedFailure } from "@/test/retained-failure";
 import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
 
-const zeroReplica = vi.hoisted(/** Control Zero Library rows, facets, counts, client connection, and ranked display without altering REST tests. */ () => ({
+const zeroReplica = vi.hoisted(/** Control Zero Library rows, facets and counts without altering REST tests. */ () => ({
   list: undefined as ZeroDatasetPublication[] | undefined,
   facets: undefined as ZeroDatasetFacetsSnapshot | undefined,
   facetCounts: undefined as ZeroDatasetFacetCountsSnapshot | undefined,
-  client: undefined as
-    | {
-      readonly connection: {
-        readonly state: {
-          readonly current: { readonly name: string; readonly reason?: unknown };
-          subscribe(listener: (state: { readonly name: string; readonly reason?: unknown }) => void): () => void;
-        };
-      };
-    }
-    | undefined,
-  revokedAt: undefined as number | undefined,
-  rankedBenchmarks: undefined as
-    | ((viewer: string, hits: readonly searchV2Api.BenchmarkHit[]) => {
-      status: "pending" | "unavailable" | "withdrawn" | "live";
-      items: searchV2Api.BenchmarkHit[];
-    })
-    | undefined,
 }));
 
-vi.mock("@/data/search-v2-zero", /** Control signed-in Zero ranked benchmark display in unit tests while defaulting to unavailable. */ () => ({
-  useZeroRankedBenchmarks: (viewer: string, hits: readonly searchV2Api.BenchmarkHit[]) =>
-    zeroReplica.rankedBenchmarks ? zeroReplica.rankedBenchmarks(viewer, hits) : { status: "unavailable", items: [] },
-}));
-
-vi.mock("@/lib/zero-reads", /** Stub only dataset Zero hooks and client status so existing REST tests stay unchanged. */ async (importOriginal) => ({
+vi.mock("@/lib/zero-reads", /** Stub only dataset Zero hooks so existing REST tests stay unchanged. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   useZeroDatasets: /** Expose mocked Zero rows to `useDatasets` without a live provider. */ (enabled: boolean) =>
     enabled ? zeroReplica.list : undefined,
@@ -62,17 +39,15 @@ vi.mock("@/lib/zero-reads", /** Stub only dataset Zero hooks and client status s
     _capabilityKey: string | null,
     enabled: boolean,
   ) => (enabled ? zeroReplica.facetCounts : undefined),
-  useZeroReadClient: /** Expose mocked Zero connection client for `omitDisplayMetrics` checks. */ () => zeroReplica.client,
-  useZeroReadRevokedAt: /** Expose mocked Zero revocation timestamp for `omitDisplayMetrics` checks. */ () => zeroReplica.revokedAt,
 }));
 
 /** Render the benchmark index with an inspectable query client. */
-function renderPage() {
+function renderPage(initialIdentity?: typeof identityStore.PRESETS.contributor) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}><IdentityProvider initialIdentity={initialIdentity}>{children}</IdentityProvider></QueryClientProvider>
   );
   return { ...render(<BenchmarksPage />, { wrapper: Wrapper }), client };
 }
@@ -127,9 +102,6 @@ beforeEach(() => {
   zeroReplica.list = undefined;
   zeroReplica.facets = undefined;
   zeroReplica.facetCounts = undefined;
-  zeroReplica.client = undefined;
-  zeroReplica.revokedAt = undefined;
-  zeroReplica.rankedBenchmarks = undefined;
   window.history.replaceState(null, "", "/benchmarks");
   vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
@@ -207,16 +179,7 @@ describe("BenchmarksPage", () => {
   it("still says how many benchmarks a search found when it found none (STA-291)", async () => {
     window.history.replaceState(null, "", "/benchmarks?q=nomatch");
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection());
-    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({
-      items: [],
-      total: 0,
-      facets: { domains: {}, capabilities: {} },
-      revision: {
-        binding: { manifest_digest: "sha256:empty", content_generation: 1, access_generation: 1 },
-        rebuild_reason: null,
-      },
-      next_cursor: null,
-    });
+    vi.spyOn(ranked, "useRankedBenchmarkSearch").mockReturnValue({ ...windowState, items: [], total: 0 });
 
     renderPage();
 
@@ -616,642 +579,65 @@ describe("BenchmarksPage", () => {
   });
 });
 
-describe("BenchmarksPage Search v2", () => {
-  const revision = {
-    binding: { manifest_digest: "sha256:v2", content_generation: 4, access_generation: 2 },
-    rebuild_reason: null,
-  } as const;
+const windowState = {
+  facets: { domains: {}, capabilities: {} }, scope: undefined, isPending: false, isUnavailable: false,
+  isFetchingNextPage: false, hasNextPage: false, refetch: vi.fn(), fetchNextPage: vi.fn(),
+};
 
-  it("keeps unfiltered /benchmarks on Zero with zero calls to searchBenchmarks", async () => {
-    const ranked = vi.spyOn(searchV2Api, "searchBenchmarks");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-
-    renderPage();
-
+describe("BenchmarksPage ranked views", () => {
+  it("keeps unfiltered visitor browse and asks visitors to sign in for ranked results", /** Exercise both paths without a replica. */ async () => {
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    renderPage({ ...identityStore.PRESETS.contributor, userId: "" });
     expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-    expect(ranked).not.toHaveBeenCalled();
+    act(/** Switch to a ranked query. */ () => {
+      history.replaceState(null, "", "/benchmarks?q=finance");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/sign in/i);
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves ranked relevance order, renders match and empirical badges, and paginates with Load more benchmarks", async () => {
-    const user = userEvent.setup();
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
-      { ...APEX_AGENTS, scoredRunCount: 99 },
-      { ...AGENCY_BENCH, scoredRunCount: 1 },
-    ));
-    const search = vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockResolvedValueOnce({
-        items: [
-          {
-            dataset_id: AGENCY_BENCH.id,
-            matching_task_count: 9,
-            visible_member_count: 14,
-            reason: { kind: "exact", fields: ["name"] },
-            empirical_metrics: {
-              source: "internal_ge",
-              model_count: 4,
-              strongest_score: 0.5,
-              weakest_score: 0.1,
-              mean_score: 0.28,
-              difficulty_band: "hard",
-              typical_runtime_sec: 12,
-              scored_task_count: 10,
-              total_task_count: 14,
-            },
-          },
-        ],
-        total: 2,
-        facets: { domains: { finance_accounting: 2 }, capabilities: { tool_api_use: 1 } },
-        revision,
-        next_cursor: "page-2",
-      })
-      .mockResolvedValueOnce({
-        items: [
-          {
-            dataset_id: APEX_AGENTS.id,
-            matching_task_count: 0,
-            visible_member_count: 480,
-            reason: { kind: "direct", fields: ["description"] },
-            empirical_metrics: null,
-          },
-        ],
-        total: 2,
-        facets: { domains: { finance_accounting: 2 }, capabilities: { tool_api_use: 1 } },
-        revision,
-        next_cursor: null,
-      });
-
-    renderPage();
-
-    expect(await screen.findByText("2 benchmarks found")).toBeInTheDocument();
-    expect(screen.getByText("Exact match")).toBeInTheDocument();
+  it("preserves relevance, live badges and campaign actions through Load more benchmarks", /** Expand with the second card in rank order. */ async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=agency");
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets");
+    const first = {
+      dataset_id: AGENCY_BENCH.id, benchmark: { ...AGENCY_BENCH, matchingTaskCount: 9 },
+      matching_task_count: 9, visible_member_count: 14, reason: { kind: "name" },
+      empirical_metrics: {
+        source: "internal_ge", model_count: 4, strongest_score: 0.5, weakest_score: 0.1, mean_score: 0.28,
+        difficulty_band: "hard", typical_runtime_sec: 12, scored_task_count: 10, total_task_count: 14,
+      },
+    } as const;
+    const second = {
+      dataset_id: APEX_AGENTS.id, benchmark: { ...APEX_AGENTS, matchingTaskCount: 0 },
+      matching_task_count: 0, visible_member_count: 480, reason: { kind: "benchmark" }, empirical_metrics: null,
+    } as const;
+    const fetchNextPage = vi.fn();
+    const search = vi.spyOn(ranked, "useRankedBenchmarkSearch").mockReturnValue({
+      ...windowState, items: [first], total: 2, fetchNextPage, hasNextPage: true,
+    });
+    const view = renderPage();
+    expect(screen.getByText("2 benchmarks found")).toBeInTheDocument();
+    expect(screen.getByText("Name match")).toBeInTheDocument();
     expect(screen.getByText("Empirical: hard")).toBeInTheDocument();
     expect(screen.getByText("9 matching of 14 tasks")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Load more benchmarks" }));
-    await waitFor(() => expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
-      "Agency Bench",
-      "Apex Agents",
-    ]));
+    expect(within(screen.getByRole("article")).getByRole("button", { name: "Start A Campaign" })).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Load more benchmarks" }));
+    expect(fetchNextPage).toHaveBeenCalledOnce();
+    search.mockReturnValue({ ...windowState, items: [first], total: 2, hasNextPage: true, isUnavailable: true });
+    view.rerender(<BenchmarksPage />);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 2, name: "Agency Bench" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Load more benchmarks" })).toBeNull();
+    search.mockReturnValue({ ...windowState, items: [first, second], total: 2 });
+    view.rerender(<BenchmarksPage />);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Agency Bench", "Apex Agents"]);
+    expect(screen.getByText("Benchmark match")).toBeInTheDocument();
     expect(screen.getByText("480 tasks")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "View 0 matching tasks" })).toBeNull();
     expect(screen.getAllByText(/^Empirical:/)).toHaveLength(1);
-    expect(search).toHaveBeenNthCalledWith(2, expect.objectContaining({ q: "finance", cursor: "page-2" }), expect.any(Object));
-  });
-
-  it("renders a minimal fallback card without invented counts or campaign actions when a ranked hit is absent from catalog", async () => {
-    const missingId = "99999999-9999-4999-8999-999999999999";
-    window.history.replaceState(null, "", "/benchmarks?q=newsuite");
-    vi.spyOn(datasetApi, "fetchDatasets").mockRejectedValue(new Error("Catalog unavailable"));
-    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({
-      items: [{
-        dataset_id: missingId,
-        matching_task_count: 3,
-        visible_member_count: 12,
-        reason: { kind: "member", fields: ["keywords"] },
-        empirical_metrics: null,
-      }],
-      total: 1,
-      facets: { domains: {}, capabilities: {} },
-      revision,
-      next_cursor: null,
-    });
-
-    renderPage();
-
-    const card = await screen.findByRole("article");
-    expect(within(card).getByRole("heading", { level: 2, name: missingId })).toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: new RegExp(missingId) })).toHaveAttribute("href", `/benchmarks/${missingId}`);
-    expect(within(card).getByText("3 matching tasks")).toBeInTheDocument();
-    expect(within(card).queryByRole("link", { name: "View 3 matching tasks" })).toHaveAttribute("href", `/benchmarks/tasks?q=newsuite&dataset_id=${missingId}`);
-    expect(within(card).getByText("3 matching of 12 tasks")).toBeInTheDocument();
-    expect(within(card).queryByText(`/${missingId}`)).not.toBeInTheDocument();
-    expect(within(card).queryByText(/scored runs/)).not.toBeInTheDocument();
-    expect(within(card).queryByText("No description yet.")).not.toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: "Start A Campaign" })).not.toBeInTheDocument();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Benchmark metadata could not be loaded.");
-  });
-
-  it("waits for pending catalog hydration before rendering ranked cards instead of flashing raw IDs", async () => {
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    let resolveCatalog!: (value: datasetApi.DatasetCollection) => void;
-    vi.spyOn(datasetApi, "fetchDatasets").mockImplementation(
-      /** Hold catalog hydration pending until the test releases it. */
-      () => new Promise((resolve) => { resolveCatalog = resolve; }),
-    );
-    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({
-      items: [{
-        dataset_id: APEX_AGENTS.id,
-        matching_task_count: 5,
-        visible_member_count: 480,
-        reason: { kind: "exact", fields: ["name"] },
-        empirical_metrics: null,
-      }],
-      total: 1,
-      facets: { domains: {}, capabilities: {} },
-      revision,
-      next_cursor: null,
-    });
-
-    renderPage();
-
-    await waitFor(() => expect(resolveCatalog).toBeDefined());
-    expect(screen.getByText("loading…")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { level: 2, name: APEX_AGENTS.id })).not.toBeInTheDocument();
-
-    await act(async () => { resolveCatalog(collection(APEX_AGENTS)); });
-    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-  });
-
-  it("falls back to legacy catalog with status banner on 503 search_unavailable for plain keywords and recovers on Retry", async () => {
-    const user = userEvent.setup();
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockRejectedValueOnce(new RankedSearchError("Search index unavailable", 503, "search_unavailable"))
-      .mockResolvedValueOnce({
-        items: [{
-          dataset_id: APEX_AGENTS.id,
-          matching_task_count: 4,
-          visible_member_count: 480,
-          reason: { kind: "exact", fields: ["name"] },
-          empirical_metrics: null,
-        }],
-        total: 1,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: null,
-      });
-
-    renderPage();
-
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Ranked search is temporarily unavailable. Showing standard catalog matching.",
-    );
-    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Exact match")).toBeInTheDocument();
-    expect(screen.queryByText(/Showing standard catalog matching/)).not.toBeInTheDocument();
-  });
-
-  it("blocks unfiltered fallback on 503 when advanced filters are active and lets the user clear them", async () => {
-    const user = userEvent.setup();
-    window.history.replaceState(null, "", "/benchmarks?app_slug=slack");
-    const legacyFetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(searchV2Api, "searchBenchmarks").mockRejectedValue(
-      new RankedSearchError("Search index unavailable", 503, "search_unavailable"),
-    );
-
-    renderPage();
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Ranked search is temporarily unavailable. Advanced filters require the search index.");
-    expect(legacyFetch).not.toHaveBeenCalled();
-    expect(screen.queryByRole("heading", { level: 2, name: "Apex Agents" })).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Clear advanced filters" }));
-    expect(window.location.search).toBe("");
-    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-  });
-
-  it("restarts from page 1 with a status banner on 409 stale_cursor during Load more", async () => {
-    const user = userEvent.setup();
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS, AGENCY_BENCH));
-    vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockResolvedValueOnce({
-        items: [{ dataset_id: APEX_AGENTS.id, matching_task_count: 1, visible_member_count: 480, reason: { kind: "direct", fields: ["name"] }, empirical_metrics: null }],
-        total: 2,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: "stale-cursor",
-      })
-      .mockRejectedValueOnce(new RankedSearchError("Restart paging", 409, "stale_cursor"))
-      .mockResolvedValueOnce({
-        items: [{ dataset_id: AGENCY_BENCH.id, matching_task_count: 2, visible_member_count: 14, reason: { kind: "exact", fields: ["name"] }, empirical_metrics: null }],
-        total: 1,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: null,
-      });
-
-    renderPage();
-
-    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Load more benchmarks" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Results updated; restarted from page 1.");
-    expect(await screen.findByRole("heading", { level: 2, name: "Agency Bench" })).toBeInTheDocument();
-  });
-
-  it("clears retained cards and renders an alert on 401 unauthorized", async () => {
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(searchV2Api, "searchBenchmarks").mockRejectedValue(
-      new RankedSearchError("Invalid credential", 401, "unauthorized"),
-    );
-
-    renderPage();
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid credential");
-    expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
-  });
-
-  it("keeps fallback cards and advanced-filter alert visible while a 503 retry is pending", async () => {
-    const user = userEvent.setup();
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    let resolveRetry!: (value: searchV2Api.RankedPage<searchV2Api.BenchmarkHit>) => void;
-    vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockRejectedValueOnce(new RankedSearchError("Search index unavailable", 503, "search_unavailable"))
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveRetry = resolve; }));
-
-    const first = renderPage();
-    expect(await screen.findByRole("status")).toHaveTextContent("Showing standard catalog matching.");
-    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(resolveRetry).toBeDefined());
-    expect(screen.getByRole("status")).toHaveTextContent("Showing standard catalog matching.");
-    expect(screen.getByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-    expect(screen.queryByText("loading…")).not.toBeInTheDocument();
-
-    await act(async () => {
-      resolveRetry({
-        items: [{
-          dataset_id: APEX_AGENTS.id,
-          matching_task_count: 4,
-          visible_member_count: 480,
-          reason: { kind: "exact", fields: ["name"] },
-          empirical_metrics: null,
-        }],
-        total: 1,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: null,
-      });
-    });
-    expect(await screen.findByText("Exact match")).toBeInTheDocument();
-    first.unmount();
-
-    window.history.replaceState(null, "", "/benchmarks?app_slug=slack");
-    let resolveAdvancedRetry!: (value: searchV2Api.RankedPage<searchV2Api.BenchmarkHit>) => void;
-    vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockRejectedValueOnce(new RankedSearchError("Search index unavailable", 503, "search_unavailable"))
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveAdvancedRetry = resolve; }));
-    renderPage();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Advanced filters require the search index.");
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(resolveAdvancedRetry).toBeDefined());
-    expect(screen.getByRole("alert")).toHaveTextContent("Advanced filters require the search index.");
-    expect(screen.getByRole("button", { name: "Clear advanced filters" })).toBeInTheDocument();
-    expect(screen.queryByText("loading…")).not.toBeInTheDocument();
-  });
-
-  it("uses live Zero ranked empirical metrics for signed-in viewers while preserving server order", async () => {
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS, AGENCY_BENCH));
-    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({
-      items: [
-        {
-          dataset_id: AGENCY_BENCH.id,
-          matching_task_count: 9,
-          visible_member_count: 14,
-          reason: { kind: "exact", fields: ["name"] },
-          empirical_metrics: null,
-        },
-        {
-          dataset_id: APEX_AGENTS.id,
-          matching_task_count: 2,
-          visible_member_count: 480,
-          reason: { kind: "direct", fields: ["description"] },
-          empirical_metrics: {
-            source: "public_leaderboard",
-            model_count: 3,
-            strongest_score: 0.4,
-            weakest_score: 0.1,
-            mean_score: 0.25,
-            difficulty_band: "hard",
-            typical_runtime_sec: 15,
-            scored_task_count: 10,
-            total_task_count: 480,
-          },
-        },
-      ],
-      total: 2,
-      facets: { domains: {}, capabilities: {} },
-      revision,
-      next_cursor: null,
-    });
-    zeroReplica.rankedBenchmarks = (_viewer, hits) => ({
-      status: "live",
-      items: hits.map((hit) => hit.dataset_id === AGENCY_BENCH.id
-        ? {
-          ...hit,
-          empirical_metrics: {
-            source: "internal_ge",
-            model_count: 5,
-            strongest_score: 0.9,
-            weakest_score: 0.7,
-            mean_score: 0.8,
-            difficulty_band: "easy",
-            typical_runtime_sec: 8,
-            scored_task_count: 14,
-            total_task_count: 14,
-          },
-        }
-        : { ...hit, empirical_metrics: null }),
-    });
-
-    renderPage();
-
-    expect(await screen.findByText("Empirical: easy")).toBeInTheDocument();
-    expect(screen.queryByText("Empirical: hard")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
-      "Agency Bench",
-      "Apex Agents",
-    ]);
-  });
-
-  it("waits while signed-in Zero ranked display is pending and keeps HTTP fallback for anonymous viewers", async () => {
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    let resolveCatalog!: (value: datasetApi.DatasetCollection) => void;
-    let resolveSearch!: (value: searchV2Api.RankedPage<searchV2Api.BenchmarkHit>) => void;
-    vi.spyOn(datasetApi, "fetchDatasets").mockImplementationOnce(
-      () => new Promise((resolve) => { resolveCatalog = resolve; }),
-    ).mockResolvedValue(collection(APEX_AGENTS));
-    const page: searchV2Api.RankedPage<searchV2Api.BenchmarkHit> = {
-      items: [{
-        dataset_id: APEX_AGENTS.id,
-        matching_task_count: 4,
-        visible_member_count: 480,
-        reason: { kind: "exact", fields: ["name"] },
-        empirical_metrics: {
-          source: "public_leaderboard",
-          model_count: 2,
-          strongest_score: 0.4,
-          weakest_score: 0.1,
-          mean_score: 0.25,
-          difficulty_band: "hard",
-          typical_runtime_sec: 12,
-          scored_task_count: 10,
-          total_task_count: 480,
-        },
-      }],
-      total: 1,
-      facets: { domains: {}, capabilities: {} },
-      revision,
-      next_cursor: null,
-    };
-    vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveSearch = resolve; }))
-      .mockResolvedValue(page);
-    zeroReplica.rankedBenchmarks = () => ({ status: "pending", items: [] });
-
-    const pendingView = renderPage();
-    await waitFor(() => expect(resolveSearch).toBeDefined());
-    await act(async () => { resolveSearch(page); });
-    await waitFor(() => expect(resolveCatalog).toBeDefined());
-    await act(async () => {
-      resolveCatalog(collection(APEX_AGENTS));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(screen.getByText("loading…")).toBeInTheDocument();
-    expect(screen.queryByText("Empirical: hard")).not.toBeInTheDocument();
-    pendingView.unmount();
-
-    identityStore.setIdentity({ ...identityStore.PRESETS.contributor, userId: "" });
-    zeroReplica.rankedBenchmarks = () => ({ status: "withdrawn", items: [] });
-    renderPage();
-    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-    expect(screen.getByText("Empirical: hard")).toBeInTheDocument();
-  });
-
-  it("omits withdrawn publications from signed-in ranked results, hides speculative totals while paging, and keeps Load more reachable", async () => {
-    const user = userEvent.setup();
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(AGENCY_BENCH, APEX_AGENTS));
-    vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockResolvedValueOnce({
-        items: [
-          { dataset_id: AGENCY_BENCH.id, matching_task_count: 9, visible_member_count: 14, reason: { kind: "exact", fields: ["name"] }, empirical_metrics: null },
-          { dataset_id: APEX_AGENTS.id, matching_task_count: 2, visible_member_count: 480, reason: { kind: "direct", fields: ["name"] }, empirical_metrics: null },
-        ],
-        total: 5,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: "page-2",
-      })
-      .mockResolvedValueOnce({
-        items: [
-          { dataset_id: APEX_AGENTS.id, matching_task_count: 2, visible_member_count: 480, reason: { kind: "direct", fields: ["name"] }, empirical_metrics: null },
-        ],
-        total: 5,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: null,
-      });
-    zeroReplica.rankedBenchmarks = (_viewer, hits) => ({
-      status: "withdrawn",
-      items: hits.filter((hit) => hit.dataset_id === AGENCY_BENCH.id),
-    });
-
-    const partial = renderPage();
-    expect(await screen.findByRole("heading", { level: 2, name: "Agency Bench" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { level: 2, name: "Apex Agents" })).not.toBeInTheDocument();
-    // While more cursor pages exist under withdrawal, omit speculative count rather than overcounting unloaded pages.
-    expect(screen.queryByText(/benchmarks found/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Load more benchmarks" }));
-    // Once all pages are loaded (!hasNextPage), show exact remaining visible count.
-    expect(await screen.findByText("1 benchmarks found")).toBeInTheDocument();
-    partial.unmount();
-
-    // When every hit on page 1 is withdrawn but next_cursor exists, keep Load more reachable to fetch page 2.
-    vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockResolvedValueOnce({
-        items: [{ dataset_id: AGENCY_BENCH.id, matching_task_count: 9, visible_member_count: 14, reason: { kind: "exact", fields: ["name"] }, empirical_metrics: null }],
-        total: 2,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: "page-2",
-      })
-      .mockResolvedValueOnce({
-        items: [{ dataset_id: APEX_AGENTS.id, matching_task_count: 2, visible_member_count: 480, reason: { kind: "direct", fields: ["name"] }, empirical_metrics: null }],
-        total: 2,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: null,
-      });
-    zeroReplica.rankedBenchmarks = (_viewer, hits) => ({
-      status: "withdrawn",
-      items: hits.filter((hit) => hit.dataset_id === APEX_AGENTS.id),
-    });
-    renderPage();
-    expect(await screen.findByRole("button", { name: "Load more benchmarks" })).toBeInTheDocument();
-    expect(screen.queryByText(/benchmarks found/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Load more benchmarks" }));
-    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-    expect(screen.getByText("1 benchmarks found")).toBeInTheDocument();
-  });
-
-  it("holds the ranked Library pager through Zero hydration and honors withdrawals offline", /** Hide a withdrawn publication after disconnect. */ async () => {
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(AGENCY_BENCH, APEX_AGENTS));
-    const first = { dataset_id: AGENCY_BENCH.id, matching_task_count: 1, visible_member_count: 14, reason: { kind: "member" as const } };
-    const second = { ...first, dataset_id: APEX_AGENTS.id };
-    const page = { total: 3, facets: {}, revision };
-    vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockResolvedValueOnce({ ...page, items: [first], next_cursor: "more" })
-      .mockResolvedValueOnce({ ...page, items: [second], next_cursor: "last" });
-    zeroReplica.rankedBenchmarks = /** Wait on the larger read. */ (_, hits) =>
-      hits.length === 1 ? { status: "live", items: [first] } : { status: "pending", items: [] };
-    const view = renderPage();
-    const more = await screen.findByRole("button", { name: "Load more benchmarks" });
-    await userEvent.setup().click(more);
-    expect(await screen.findByText("loading…")).toBeVisible();
-    expect(more).toHaveFocus();
-    expect(more).toHaveAttribute("aria-disabled", "true");
-    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
-    zeroReplica.rankedBenchmarks = /** Withdraw the first publication. */ () => ({ status: "withdrawn", items: [second] });
-    view.rerender(<BenchmarksPage />);
-    expect(screen.getByRole("heading", { name: "Apex Agents" })).toBeVisible();
-    expect(more).toHaveFocus();
-    zeroReplica.rankedBenchmarks = undefined;
-    view.rerender(<BenchmarksPage />);
-    expect(screen.queryByRole("heading", { name: "Agency Bench" })).toBeNull();
-    expect(screen.queryByText("3 benchmarks found")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Apex Agents" })).toBeVisible();
-  });
-
-  it("keeps restored publications visible offline and counts the latest survivors", /** Reconcile full and partial restoration. */ async () => {
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(AGENCY_BENCH, APEX_AGENTS));
-    const agency = { dataset_id: AGENCY_BENCH.id, matching_task_count: 1, visible_member_count: 14, reason: { kind: "member" as const } };
-    const apex = { ...agency, dataset_id: APEX_AGENTS.id, visible_member_count: 480 };
-    const items = [agency, apex];
-    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({ items, total: 2, next_cursor: null, facets: {}, revision });
-    zeroReplica.rankedBenchmarks = /** Start with one publication missing. */ () => ({ status: "withdrawn", items: [apex] });
-    const view = renderPage();
-    /** Change the replica answer while keeping the same search. */
-    function update(status: RankedDisplay<searchV2Api.BenchmarkHit>["status"], visible: searchV2Api.BenchmarkHit[] = []) {
-      zeroReplica.rankedBenchmarks = /** Return the current publication list. */ () => ({ status, items: visible });
-      view.rerender(<BenchmarksPage />);
-    }
-    expect(await screen.findByRole("heading", { name: "Apex Agents" })).toBeVisible();
-    update("live", items);
-    expect(screen.getByRole("heading", { name: "Agency Bench" })).toBeVisible();
-    update("unavailable");
-    expect(screen.getByRole("heading", { name: "Agency Bench" })).toBeVisible();
-    expect(screen.getByText("2 benchmarks found")).toBeVisible();
-    update("withdrawn");
-    update("withdrawn", [agency]);
-    update("pending");
-    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
-    update("unavailable");
-    expect(screen.getByRole("heading", { name: "Agency Bench" })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Apex Agents" })).toBeNull();
-    expect(screen.getByText("1 benchmarks found")).toBeVisible();
-  });
-
-  it("sends omitDisplayMetrics only when signed in with a connected unrevoked Zero client and refetches metrics on disconnect", async () => {
-    window.history.replaceState(null, "", "/benchmarks?q=finance");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    let connName = "connected";
-    const listeners = new Set<(state: { readonly name: string; readonly reason?: unknown }) => void>();
-    const fakeClient = {
-      connection: {
-        state: {
-          get current() { return { name: connName }; },
-          subscribe(listener: (state: { readonly name: string; readonly reason?: unknown }) => void) {
-            listeners.add(listener);
-            return () => { listeners.delete(listener); };
-          },
-        },
-      },
-    };
-    zeroReplica.client = fakeClient;
-    zeroReplica.rankedBenchmarks = (_viewer, hits) => connName === "connected"
-      ? {
-        status: "live",
-        items: hits.map((hit) => ({
-          ...hit,
-          empirical_metrics: {
-            source: "internal_ge",
-            model_count: 3,
-            strongest_score: 0.9,
-            weakest_score: 0.7,
-            mean_score: 0.8,
-            difficulty_band: "easy",
-            typical_runtime_sec: 10,
-            scored_task_count: 10,
-            total_task_count: 480,
-          },
-        })),
-      }
-      : { status: "unavailable", items: [] };
-    const search = vi.spyOn(searchV2Api, "searchBenchmarks")
-      .mockResolvedValueOnce({
-        items: [{ dataset_id: APEX_AGENTS.id, matching_task_count: 4, visible_member_count: 480, reason: { kind: "exact", fields: ["name"] }, empirical_metrics: null }],
-        total: 1,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: null,
-      })
-      .mockResolvedValue({
-        items: [{
-          dataset_id: APEX_AGENTS.id,
-          matching_task_count: 4,
-          visible_member_count: 480,
-          reason: { kind: "exact", fields: ["name"] },
-          empirical_metrics: {
-            source: "internal_ge",
-            model_count: 3,
-            strongest_score: 0.4,
-            weakest_score: 0.1,
-            mean_score: 0.25,
-            difficulty_band: "hard",
-            typical_runtime_sec: 12,
-            scored_task_count: 10,
-            total_task_count: 480,
-          },
-        }],
-        total: 1,
-        facets: { domains: {}, capabilities: {} },
-        revision,
-        next_cursor: null,
-      });
-
-    const first = renderPage();
-    expect(await screen.findByText("Empirical: easy")).toBeInTheDocument();
-    expect(search).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ q: "finance", omitDisplayMetrics: true }),
-      expect.any(Object),
-    );
-
-    act(() => {
-      connName = "disconnected";
-      for (const listener of [...listeners]) listener({ name: "disconnected" });
-    });
-    expect(await screen.findByText("Empirical: hard")).toBeInTheDocument();
-    expect(search).toHaveBeenCalledTimes(2);
-    expect(search.mock.calls[1]![0]).not.toHaveProperty("omitDisplayMetrics", true);
-    first.unmount();
-
-    connName = "connected";
-    zeroReplica.revokedAt = 1;
-    const revokedView = renderPage();
-    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-    expect(search.mock.calls[2]![0]).not.toHaveProperty("omitDisplayMetrics", true);
-    revokedView.unmount();
-
-    zeroReplica.revokedAt = undefined;
-    identityStore.setIdentity({ ...identityStore.PRESETS.contributor, userId: "" });
-    renderPage();
-    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
-    expect(search.mock.calls[3]![0]).not.toHaveProperty("omitDisplayMetrics", true);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("clears retained browse facets when a legacy facet read fails with 401/403", async () => {

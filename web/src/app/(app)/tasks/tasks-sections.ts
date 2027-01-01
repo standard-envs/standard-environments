@@ -3,26 +3,51 @@ import type { DocsTargetKey } from "@/lib/docs-targets";
 import type { SettingsAudience } from "../settings/settings-sections";
 import { EXTRA_TASKS_SECTIONS } from "./tasks-extensions";
 
-/** Server-safe metadata for one Hub sidebar section; `audience` only hides UI.
+/** Server-safe metadata for one child destination nested under a deployment sidebar section. */
+export interface TasksSectionChildMeta {
+  readonly id: string;
+  readonly label: string;
+  readonly tab?: string;
+  readonly href: string;
+  readonly docsFollowTarget?: DocsTargetKey;
+}
+
+/** Server-safe metadata for one workspace sidebar section; `audience` only hides UI.
  * The API behind a section enforces access, not `audience`. */
 export interface TasksSectionMeta {
   readonly id: string;
   readonly label: string;
   readonly audience?: SettingsAudience;
   readonly docsFollowTarget?: DocsTargetKey;
+  readonly pathPrefixes?: readonly string[];
+  readonly children?: readonly TasksSectionChildMeta[];
 }
 
-/** Core Hub sidebar sections, one row each. */
+/** Core workspace sidebar sections, one row each. */
 export const CORE_TASKS_SECTIONS = [
-  { id: "benchmarks", label: "My benchmarks" },
+  { id: "benchmarks", label: "My benchmarks", pathPrefixes: ["/tasks/build"] },
   { id: "tasks", label: "Tasks" },
   { id: "evals", label: "Evals" },
   { id: "eval-library", label: "Eval library" },
-  { id: "workflows", label: "Workflows" },
+  { id: "edd", label: "EDD" },
+  { id: "eval-planner", label: "Eval planner" },
+  { id: "workflows", label: "Workflows", pathPrefixes: ["/tasks/workflows", "/tasks/traces", "/tasks/refinement-sessions"] },
   { id: "refinements", label: "Refinements" },
 ] as const satisfies readonly TasksSectionMeta[];
 
 export type CoreTasksSection = (typeof CORE_TASKS_SECTIONS)[number]["id"];
+
+/** Docs follow targets for core workspace sidebar links. */
+export const CORE_TASKS_FOLLOW_TARGETS: Readonly<Record<CoreTasksSection, DocsTargetKey>> = {
+  benchmarks: "tasks-custom-benchmarks",
+  tasks: "tasks-table",
+  evals: "tasks-evals",
+  "eval-library": "tasks-eval-library",
+  edd: "tasks-edd",
+  "eval-planner": "tasks-eval-planner",
+  workflows: "tasks-agent-traces",
+  refinements: "tasks-refinements",
+};
 
 /** Append extra Hub sections after core sections, throwing on any duplicate id. */
 export function composeTasksSections<

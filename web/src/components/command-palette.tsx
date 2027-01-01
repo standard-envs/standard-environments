@@ -3,9 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { sectionVisibleTo } from "@/app/(app)/settings/settings-sections";
+import { TASKS_SECTIONS, tasksSectionHref } from "@/app/(app)/tasks/tasks-sections";
 import { ROLES } from "@/contracts";
 import { useIdentity } from "@/lib/identity";
-import { trapTab } from "@/lib/modal-focus";
+import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
@@ -36,22 +38,45 @@ export function CommandPalette() {
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
 
   const commands = useMemo<Command[]>(() => {
-    const nav = visibleNav(identity, capabilities).map((item) => ({
+    const workspace: Command[] = [];
+    for (const section of TASKS_SECTIONS) {
+      if (!sectionVisibleTo(section.audience ?? "all", capabilities)) continue;
+      if (section.children && section.children.length > 0) {
+        for (const child of section.children) {
+          workspace.push({
+            id: `go:tasks:${section.id}:${child.id}`,
+            label: `Go to ${section.label}: ${child.label}`,
+            icon: "→",
+            run: /** Navigate to a nested deployment workspace destination. */ () => router.push(child.href),
+          });
+        }
+      } else {
+        const href = tasksSectionHref(section.id);
+        workspace.push({
+          id: `go:tasks:${section.id}`,
+          label: `Go to ${section.label}`,
+          icon: "→",
+          run: /** Navigate to a workspace section. */ () => router.push(href),
+        });
+      }
+    }
+    const nav = visibleNav(identity, capabilities).map(/** Map each visible top-level route into a command. */ (item) => ({
       id: `go:${item.href}`,
       label: `Go to ${item.label}`,
       icon: "→",
-      run: () => router.push(item.href),
+      run: /** Navigate to a top-level destination. */ () => router.push(item.href),
     }));
     const roles: Command[] = ROLES
-      .filter((role) => role !== identity.role)
-      .map((role) => ({
+      .filter(/** Skip the role already active. */ (role) => role !== identity.role)
+      .map(/** Map a dev role switch command. */ (role) => ({
         id: `role:${role}`,
         label: `Switch identity to ${role}`,
         icon: "⇅",
         hint: "dev stub",
-        run: () => setRole(role),
+        run: /** Switch the local dev identity role. */ () => setRole(role),
       }));
-    return isDevelopment === false ? nav : [...nav, ...roles];
+    const destinations = [...workspace, ...nav];
+    return isDevelopment === false ? destinations : [...destinations, ...roles];
   }, [identity, capabilities, router, setRole, isDevelopment]);
 
   const filtered = useMemo(() => {
@@ -90,8 +115,10 @@ export function CommandPalette() {
       inputRef.current?.focus();
       return;
     }
-    returnFocus.current?.focus();
-    returnFocus.current = null;
+    if (returnFocus.current) {
+      restoreVisibleFocus(returnFocus.current);
+      returnFocus.current = null;
+    }
   }, [open]);
 
   if (!open) return null;
@@ -105,7 +132,7 @@ export function CommandPalette() {
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-start justify-items-center bg-scrim pt-[16vh] backdrop-blur-[3px]"
+      className="fixed inset-0 z-50 grid place-items-start justify-items-center bg-scrim pt-[16vh]"
       onClick={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}
@@ -151,7 +178,7 @@ export function CommandPalette() {
               runAt(selected);
             }
           }}
-          className="w-full border-b border-border bg-transparent px-4 py-4 text-[15px] text-text outline-none"
+          className="w-full border-b border-field-border bg-transparent px-4 py-4 text-[15px] text-text outline-none"
         />
         <div
           id="command-palette-options"

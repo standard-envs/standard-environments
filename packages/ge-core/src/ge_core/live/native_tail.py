@@ -32,6 +32,7 @@ from ge_cli_core.native_projection_registry import (
 )
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.task_layout import is_step_name
+from ge_cli_core.universal_projection import OPTIONAL_STATE_KEYS
 from ge_core.live.task_log import LOG_FILE_NAME
 from ge_core.live_trajectory import (
     CHECKPOINT_BYTES,
@@ -113,6 +114,7 @@ class _TailState:
     committed_event_count: int
     committed_checkpoint: str
     projector: IncrementalCodexProjector
+    generation: int = 0
 
 
 @dataclass(slots=True)
@@ -132,6 +134,7 @@ class _RawTailState:
     #: (181); ``None`` keeps today's one-step-per-poll raw floor.
     event_count: int = 0
     projector: IncrementalProjector | None = None
+    generation: int = 0
 
 
 class CodexNativeTailer:
@@ -283,6 +286,7 @@ class CodexNativeTailer:
             identity,
             last_step_id,
             resume,
+            file_size=file_stat.st_size,
         ):
             self.evict(trial)
             state = None
@@ -302,13 +306,11 @@ class CodexNativeTailer:
                 raise TailLimitError("durable native cursor is unavailable")
             if state is not None:
                 self._tails[trial] = state
+        same_source = state is not None and _same_native_source(
+            trial, state.source, source, state.identity == identity
+        )
         continued = (
-            state is not None
-            and _same_source_or_archived(
-                trial, state.source, source, state.identity == identity
-            )
-            and state.identity == identity
-            and file_stat.st_size >= state.offset
+            state is not None and same_source and file_stat.st_size >= state.offset
         )
         if continued and not _checkpoint_matches(descriptor, state):
             raise TailLimitError("native log committed history changed")
@@ -331,6 +333,7 @@ class CodexNativeTailer:
                 committed_event_count=0,
                 committed_checkpoint=_read_checkpoint(descriptor, 0),
                 projector=projector,
+                generation=state.generation + 1 if state and same_source else 0,
             )
             self._tails[trial] = state
         assert state is not None
@@ -595,7 +598,14 @@ class RawTextNativeTailer:
         identity = (file_stat.st_dev, file_stat.st_ino)
         state = self._tails.get(trial)
         if state and _should_evict_cached(
-            trial, state, state.next_step_id, source, identity, last_step_id, resume
+            trial,
+            state,
+            state.next_step_id,
+            source,
+            identity,
+            last_step_id,
+            resume,
+            file_size=file_stat.st_size,
         ):
             self.evict(trial)
             state = None
@@ -617,13 +627,11 @@ class RawTextNativeTailer:
                 raise TailLimitError("durable native cursor is unavailable")
             if state is not None:
                 self._tails[trial] = state
+        same_source = state is not None and _same_native_source(
+            trial, state.source, source, state.identity == identity
+        )
         continued = (
-            state is not None
-            and _same_source_or_archived(
-                trial, state.source, source, state.identity == identity
-            )
-            and state.identity == identity
-            and file_stat.st_size >= state.offset
+            state is not None and same_source and file_stat.st_size >= state.offset
         )
         if continued and not _checkpoint_matches(descriptor, state):
             raise TailLimitError("native log committed history changed")
@@ -656,6 +664,7 @@ class RawTextNativeTailer:
                 committed_checkpoint=_read_checkpoint(descriptor, 0),
                 next_step_id=last_step_id + 1,
                 projector=projector,
+                generation=state.generation + 1 if state and same_source else 0,
             )
             self._tails[trial] = state
         assert state is not None
@@ -970,6 +979,7 @@ def _cursor_for(
         offset=state.committed_offset,
         checkpoint_sha256=state.committed_checkpoint,
         event_count=state.committed_event_count,
+        generation=state.generation,
     )
 
 
@@ -1223,14 +1233,14 @@ def read_relative_json(
         return None
 
 
-def _same_source_or_archived(
+def _same_native_source(
     trial: Path, previous: Path, current: Path, same_identity: bool
 ) -> bool:
-    """True for identical paths, or a same-inode Harbor move into `steps/<step>/`."""
-    if previous == current:
-        return True
+    """Match the inode at its original path or after a move to a Harbor step."""
     if not same_identity:
         return False
+    if previous == current:
+        return True
     try:
         prev_p = previous.relative_to(trial).parts
         curr_p = current.relative_to(trial).parts
@@ -1253,21 +1263,24 @@ def _should_evict_cached(
     identity: tuple[int, int],
     last_step_id: int,
     resume: TailResume | None,
+    *,
+    file_size: int,
 ) -> bool:
     """Whether in-memory tail state must be evicted before resuming *source*."""
     if next_id != last_step_id + 1:
         return True
+    same = _same_native_source(trial, state.source, source, state.identity == identity)
+    if same and state.committed_offset <= file_size < state.offset:
+        return True  # The pending bytes were cut. Re-read from the committed cursor.
     if resume is None:
         return False
-    same = state.identity == identity
     prior = resume.prior_cursor
-    return (
-        not same
-        or not _same_source_or_archived(trial, state.source, source, same)
-        or bool(
-            prior
-            and (prior.device, prior.inode) == identity
-            and prior.offset > state.offset
+    return not same or bool(
+        prior
+        and (prior.device, prior.inode) == identity
+        and (
+            prior.generation > state.generation
+            or (prior.generation == state.generation and prior.offset > state.offset)
         )
     )
 
@@ -1573,7 +1586,8 @@ def _restore_projector(
     projector.agent_version = batch.agent_version or "unknown"
     projector.agent_extra = dict(batch.agent_extra)
     state = read_usage_state(trial, batch)
-    if state is None or state.keys() != projector.export_state().keys():
+    known = projector.export_state().keys()
+    if state is None or not known - OPTIONAL_STATE_KEYS <= state.keys() <= known:
         state = dict(
             model_name=batch.model_name,
             total_tokens=batch.total_tokens,
@@ -1624,6 +1638,7 @@ def _restore_tail_state(
         committed_event_count=cursor.event_count,
         committed_checkpoint=checkpoint,
         projector=projector,
+        generation=cursor.generation,
     )
     if not _checkpoint_matches(descriptor, state):
         raise TailLimitError("durable native cursor fence changed")
@@ -1686,6 +1701,7 @@ def _restore_raw_state(
         next_step_id=last_step_id + 1,
         event_count=cursor.event_count,
         projector=projector,
+        generation=cursor.generation,
     )
     if not _checkpoint_matches(descriptor, state):
         raise TailLimitError("durable native cursor fence changed")
@@ -1732,13 +1748,10 @@ def _resume_cursor(
         and published.last_step_id != last_step_id
     ):
         raise TailLimitError("durable native cursor step generation changed")
-    same_id = (cursor.device, cursor.inode) == identity
-    rotated = (
-        not _same_source_or_archived(trial, trial / cursor_source, source, same_id)
-        or not same_id
-        or os.fstat(descriptor).st_size < cursor.offset
+    same_source = _same_native_source(
+        trial, trial / cursor_source, source, (cursor.device, cursor.inode) == identity
     )
-    if not rotated:
+    if same_source and os.fstat(descriptor).st_size >= cursor.offset:
         return cursor, False
     return LiveTailCursor(
         source=str(current_source),
@@ -1747,6 +1760,7 @@ def _resume_cursor(
         offset=0,
         checkpoint_sha256=_read_checkpoint(descriptor, 0),
         event_count=0,
+        generation=cursor.generation + 1 if same_source else 0,
     ), True
 
 

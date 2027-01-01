@@ -2415,6 +2415,11 @@ it("shows each plugin as a tile that opens its own page", async () => {
   );
 
   const analysis = await screen.findByRole("button", { name: /Run analysis/ });
+  const tiles = within(screen.getByRole("list")).getAllByRole("listitem");
+  expect(tiles).toHaveLength(3);
+  expect(tiles[0]).toContainElement(analysis);
+  expect(within(tiles[1]).getByRole("button", { name: /Alert triage/ })).toBeVisible();
+  expect(within(tiles[2]).getByRole("link", { name: /Harbor checks/ })).toHaveAttribute("href", "/settings?section=plugins&plugin=harbor-checks");
   expect(within(analysis).getByText("Everyone")).toBeInTheDocument();
   expect(within(analysis).getByText("Needs setup")).toBeInTheDocument();
   const tile = screen.getByRole("button", { name: /Alert triage/ });
@@ -2608,6 +2613,7 @@ it("tells a non-admin when no plugin is open to everyone", async () => {
   );
 
   expect(await screen.findByText("No plugins are open to everyone right now.")).toBeInTheDocument();
+  expect(within(screen.getByRole("listitem")).getByRole("link", { name: /Harbor checks/ })).toBeVisible();
 });
 
 /** A row opened before the first answer shows the files a later read of the list brings. */
@@ -2780,6 +2786,7 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     vi.spyOn(pluginsApi, "fetchPluginSettings").mockRejectedValue(new Error("plugins unavailable"));
     pluginsAt(LIST);
     await screen.findByText("Could not read the plugins.");
+    expect(within(screen.getByRole("listitem")).getByRole("link", { name: /Harbor checks/ })).toBeVisible();
   },
   "plugin list read": async () => {
     vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);

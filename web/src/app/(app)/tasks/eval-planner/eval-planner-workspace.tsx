@@ -1,0 +1,425 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { type FormEvent, useRef, useState } from "react";
+import { z } from "zod";
+
+import { RefinementAvailability } from "@/components/refinement-availability";
+import { Button } from "@/components/ui/button";
+import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
+import { DatasetRequestError } from "@/data/dataset-client";
+import {
+  assertEvalPlanId, createEvalPlan, deleteEvalPlan, EvalPlannerConflictError, fetchEvalPlan, fetchEvalPlans,
+  type CreateEvalPlanInput, type DeleteEvalPlanInput, type EvalPlanDetail,
+} from "@/data/eval-planner-client";
+import {
+  ARTIFACT_ID_PATTERN, EvalArtifactConflictError, refinementKeys, saveEvalPlanArtifact,
+  type SaveEvalPlanArtifactRequest,
+} from "@/data/refinement-client";
+import { fetchTraceFolders, traceKeys } from "@/data/traces-client";
+import { accessFailure } from "@/lib/benchmark-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { queryView, useMarkContent } from "@/lib/page-reads";
+import { replaceUrl } from "@/lib/url-view";
+
+import { artifactWriteFailure } from "../eval-artifact-write";
+import { ConfiguredCatalogBrowser } from "./eval-planner-catalog";
+import { EvalPlannerConversion } from "./eval-planner-conversion";
+import { EvalPlannerPreviews } from "./eval-planner-previews";
+import { EvalPlannerSeeds } from "./eval-planner-seeds";
+import { EvalPlannerTraces } from "./eval-planner-traces";
+
+const views = [
+  ["catalog", "App Library"], ["plan", "Plan"], ["traces", "Traces"],
+  ["convert", "Convert"], ["seeds", "Seeds"], ["previews", "Previews"],
+] as const;
+type View = (typeof views)[number][0];
+
+/** Keep the section and guide parameters when changing the visible draft or view. */
+function show(plan: string | null, view: View) {
+  const params = new URLSearchParams(window.location.search);
+  if (plan === null) params.delete("plan");
+  else params.set("plan", plan);
+  params.set("view", view);
+  replaceUrl(`/tasks?${params}`);
+}
+
+/** Reject a malformed link before it can become a query or action target. */
+function validId(id: string): boolean {
+  try {
+    assertEvalPlanId(id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A missing answer replaces cached draft content even on a live refresh. */
+async function readDraft(id: string, signal: AbortSignal) {
+  try {
+    const result = await fetchEvalPlan(id, { signal });
+    return result.plan.id === id ? result : null;
+  } catch (error) {
+    if (error instanceof DatasetRequestError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/** Show a service refusal without leaking a transport or parsing error. */
+function message(error: unknown): string {
+  if (error instanceof DatasetRequestError && error.status < 500) return error.message;
+  return UNAVAILABLE;
+}
+
+/** A lost reply, server failure or unreadable success may follow a committed write. */
+function uncertain(error: unknown): boolean {
+  return !(error instanceof DatasetRequestError) || artifactWriteFailure(error).recovery === "retry";
+}
+
+/** Show the owner's Planner section in Workspace. */
+export function EvalPlannerWorkspace({ userId }: { userId: string }) {
+  return (
+    <section aria-label="Eval planner" data-docs-target="tasks-eval-planner" tabIndex={-1} className="grid min-w-0 content-start gap-3">
+      <RefinementAvailability userId={userId}>
+        <Workspace key={userId} userId={userId} />
+      </RefinementAvailability>
+    </section>
+  );
+}
+
+/** Observe the owner's list and selected draft separately from catalog searches. */
+function Workspace({ userId }: { userId: string }) {
+  const params = useSearchParams();
+  const id = params.get("plan");
+  const selected = id !== null && validId(id);
+  const requested = params.get("view");
+  const view: View = views.find(([value]) => value === requested)?.[0] ?? (id === null ? "catalog" : "plan");
+  const planView = view === "plan" || view === "convert" || view === "seeds" || view === "previews";
+
+  const client = useQueryClient();
+  const prefix = ["eval-planner", userId] as const;
+  const listKey = [...prefix, "list"];
+  /** One key per owner and draft, shared by reads and write receipts. */
+  const draftKey = (plan: string | null) => [...prefix, "draft", plan];
+  const list = useQuery({ queryKey: listKey, queryFn: ({ signal }) => fetchEvalPlans({ signal }), retry: false });
+  const draft = useQuery({
+    queryKey: draftKey(id), enabled: selected, retry: false,
+    queryFn: ({ signal }) => readDraft(id!, signal),
+  });
+  useLiveSubjects([liveSubject.refinementEvals(userId)], prefix);
+  const plans = accessFailure(list.error) ? undefined : list.data?.plans;
+  const missing = id !== null && (!selected || draft.data === null);
+  const detail = selected && !missing && !accessFailure(draft.error) ? draft.data : undefined;
+  const listReady = queryView(list, { keepsData: !accessFailure(list.error) }) === "content";
+  useMarkContent(planView && listReady && (id === null || !!detail));
+
+  const [creating, setCreating] = useState(false);
+  const pendingCreates = useRef(new Map<string, CreateEvalPlanInput>());
+  const [saves, setSaves] = useState(() => new Map<string, SaveState>());
+
+  /** Forget the previous save for this draft. */
+  function clearSave(plan: string) {
+    setSaves((old) => {
+      const next = new Map(old);
+      next.delete(plan);
+      return next;
+    });
+  }
+
+  /** Stop an older read from restoring a draft the write found missing or deleted. */
+  function discardDraft(plan: string) {
+    clearSave(plan);
+    const key = draftKey(plan);
+    void client.cancelQueries({ queryKey: key, exact: true });
+    client.setQueryData(key, null);
+    void client.invalidateQueries({ queryKey: listKey });
+  }
+
+  const save = useMutation({
+    mutationFn: ({ plan, body }: { plan: string; body: SaveEvalPlanArtifactRequest }) => saveEvalPlanArtifact(plan, body),
+    retry: false,
+    onSuccess: (receipt, { plan }) => {
+      clearSave(plan);
+      const key = draftKey(plan);
+      if (!accessFailure(client.getQueryState(key)?.error)) {
+        client.setQueryData<EvalPlanDetail | null>(key, (current) =>
+          current && { ...current, plan: { ...current.plan, eval_artifact: receipt } },
+        );
+      }
+      void client.invalidateQueries({ queryKey: refinementKeys.evalArtifactsAll(userId) });
+    },
+    onError: (error, { plan, body }) => {
+      if (error instanceof DatasetRequestError && error.status === 404) {
+        discardDraft(plan);
+        return;
+      }
+      setSaves((old) => new Map(old).set(plan, { error, retry: uncertain(error) ? body : undefined }));
+    },
+  });
+  const state = selected ? saves.get(id) : undefined;
+  const remove = useMutation({
+    mutationFn: ({ plan, body }: { plan: string; body: DeleteEvalPlanInput }) => deleteEvalPlan(plan, body),
+    retry: false,
+  });
+  const deletion = remove.variables?.plan === id ? remove : undefined;
+
+  /** Keep an unanswered create by name even when the owner closes the form. */
+  async function requestDraft(name: string) {
+    const requests = pendingCreates.current;
+    const body = requests.get(name) ?? { name, request_id: crypto.randomUUID() };
+    try {
+      const result = await createEvalPlan(body);
+      requests.delete(name);
+      return result;
+    } catch (error) {
+      if (uncertain(error)) requests.set(name, body);
+      else requests.delete(name);
+      throw error;
+    }
+  }
+
+  /** Open the newly created draft without waiting for the list notification. */
+  function created(result: EvalPlanDetail, origin: string) {
+    setCreating(false);
+    client.setQueryData(draftKey(result.plan.id), result);
+    void client.invalidateQueries({ queryKey: listKey });
+    if (window.location.search === origin) show(result.plan.id, "plan");
+  }
+
+  /** Keep the confirmation alive if a live 404 unmounts the draft before the deletion answers. */
+  function confirm(plan: string, version: number) {
+    const previous = deletion?.variables?.body;
+    const replay = previous?.expected_version === version && deletion?.isError && uncertain(deletion.error);
+    const body: DeleteEvalPlanInput = replay ? previous : {
+      confirm: true, expected_version: version, request_id: crypto.randomUUID(),
+    };
+    remove.mutate({ plan, body }, {
+      onError: (error) => {
+        if (error instanceof DatasetRequestError && error.status === 404) {
+          discardDraft(plan);
+          remove.reset();
+        }
+      },
+      onSuccess: () => {
+        discardDraft(plan);
+        if (new URLSearchParams(window.location.search).get("plan") === plan) show(null, "catalog");
+      },
+    });
+  }
+
+  return (
+    <>
+      <div className="surface-card grid min-w-0 gap-3 p-4">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+          <div role="group" aria-label="Eval planner views" className="flex flex-wrap gap-1">
+            {views.map(([value, label]) => (
+              <Button key={value} aria-pressed={value === view} variant={value === view ? "secondary" : "ghost"}
+                onClick={() => show(id, value)}>{label}</Button>
+            ))}
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {list.isPending && <span role="status" className="text-sm text-muted">Loading drafts…</span>}
+            {plans?.length === 0 && id === null && <span className="text-sm text-muted">No drafts yet.</span>}
+            {plans && (plans.length > 0 || id !== null) && (
+              <select aria-label="Draft" className="input min-w-0 max-w-full text-sm" value={id ?? ""}
+                onChange={(event) => show(event.target.value, view === "catalog" ? "plan" : view)}>
+                <option value="" disabled>Choose a draft</option>
+                {id && !plans.some((plan) => plan.id === id) && <option value={id}>{id}</option>}
+                {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name || plan.id}</option>)}
+              </select>
+            )}
+            {!creating && <Button variant="secondary" onClick={() => setCreating(true)}>New draft</Button>}
+          </div>
+        </div>
+        {list.isError && <Failure text={message(list.error)} onRetry={() => void list.refetch()} />}
+        {creating && <NewDraft request={requestDraft} onCreate={created} onClose={() => setCreating(false)} />}
+      </div>
+      {view === "catalog" && <ConfiguredCatalogBrowser userId={userId} listReady={listReady} />}
+      {view === "traces" && <Traces userId={userId} listReady={listReady} />}
+      {planView && id === null && (view !== "plan" || !!plans?.length) && <p className="text-sm text-muted">Choose a draft to inspect it.</p>}
+      {planView && missing && <Failure text="Draft not found." />}
+      {planView && selected && draft.isPending && <p role="status" className="text-sm text-muted">Loading draft…</p>}
+      {planView && selected && draft.isError && !missing && (
+        <Failure text={message(draft.error)} onRetry={() => void draft.refetch()} />
+      )}
+      {view === "convert" && detail && <EvalPlannerConversion key={detail.plan.id} plan={detail.plan} />}
+      {view === "seeds" && detail && <EvalPlannerSeeds plan={detail.plan} />}
+      {view === "previews" && detail && <EvalPlannerPreviews userId={userId} planId={detail.plan.id} planVersion={detail.version} />}
+      {view === "plan" && detail && (
+        <Draft key={detail.plan.id} detail={detail} state={state} deleteError={deletion?.error}
+          onDelete={(version) => confirm(detail.plan.id, version)} busy={save.isPending || remove.isPending}
+          onSave={(scaffold) => save.mutate({ plan: detail.plan.id, body: state?.retry ?? {
+            request_id: crypto.randomUUID(), expected_version: detail.version, include_scaffold: scaffold,
+          } })}
+          onReload={async () => {
+            const result = await draft.refetch();
+            if (!result.isSuccess) return false;
+            deletion?.reset();
+            clearSave(detail.plan.id);
+            return true;
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** Choose an owned workflow and inspect its recorded sessions. */
+function Traces({ userId, listReady }: { userId: string; listReady: boolean }) {
+  const key = traceKeys.folders(userId);
+  const folders = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolders(signal), retry: false });
+  useLiveSubjects([liveSubject.traceFolders(userId)], key);
+  const [choice, setChoice] = useState<string | null>(null);
+  const owned = accessFailure(folders.error) ? [] : (folders.data ?? []).filter((folder) => folder.owner_id === userId);
+  const workflowId = owned.some((folder) => folder.folder_id === choice) ? choice : owned[0]?.folder_id ?? null;
+  useMarkContent(listReady && queryView(folders, { keepsData: !accessFailure(folders.error) }) === "content");
+
+  return (
+    <div className="grid min-w-0 gap-3">
+      {folders.isPending && <p role="status" className="text-sm text-muted">Loading workflows…</p>}
+      {folders.isError && <Failure text={message(folders.error)} onRetry={() => void folders.refetch()} />}
+      {owned.length > 0 && (
+        <label className="grid gap-1 text-sm">Workflow
+          <select aria-label="Workflow" className="input max-w-full" value={workflowId ?? ""}
+            onChange={(event) => setChoice(event.target.value)}>
+            {owned.map((folder) => <option key={folder.folder_id} value={folder.folder_id}>{folder.name}</option>)}
+          </select>
+        </label>
+      )}
+      {!folders.isPending && (!folders.isError || owned.length > 0) && (
+        <TraceSelection key={workflowId} userId={userId} workflowId={workflowId} />
+      )}
+    </div>
+  );
+}
+
+/** Keep session selection local to the displayed workflow. */
+function TraceSelection({ userId, workflowId }: { userId: string; workflowId: string | null }) {
+  const [session, setSession] = useState<string | null>(null);
+  return (
+    <>
+      <EvalPlannerTraces userId={userId} workflowId={workflowId} selectedSessionId={session} onSelect={setSession} />
+      {session && <p className="break-all text-sm text-accent">Selected session: {session}</p>}
+    </>
+  );
+}
+
+/** Create a blank draft from the owner's name for it. */
+function NewDraft({ request, onCreate, onClose }: {
+  request: (name: string) => Promise<EvalPlanDetail>;
+  onCreate: (value: EvalPlanDetail, origin: string) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState("");
+  const create = useMutation({ mutationFn: request, retry: false });
+
+  /** Submit the trimmed name the owner entered. */
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (create.isPending || !name.trim()) return;
+    const origin = window.location.search;
+    create.mutate(name.trim(), {
+      onSuccess: (result) => onCreate(result, origin),
+    });
+  }
+
+  return (
+    <form className="flex max-w-4xl flex-wrap items-center gap-2" onSubmit={submit}>
+      <input aria-label="Draft name" className="input min-w-0 flex-1 text-sm" placeholder="Draft name"
+        value={name} disabled={create.isPending} onChange={(event) => setName(event.target.value)} />
+      <Button variant="primary" disabled={create.isPending || !name.trim()}>Create draft</Button>
+      <Button type="button" variant="ghost" disabled={create.isPending} onClick={onClose}>Cancel</Button>
+      {create.isError && <Failure text={message(create.error)} />}
+    </form>
+  );
+}
+
+type SaveState = { error: Error; retry?: SaveEvalPlanArtifactRequest };
+
+const counts = z.array(z.unknown()).transform((items) => items.length);
+const count = z.number().int().nonnegative();
+const overview = z.object({
+  graph: z.object({ nodes: counts, edges: counts }).nullish().catch(undefined),
+  scope_profile: z.object({ goal_text: z.string().nullish(), preset: z.string().nullish() }).nullish().catch(undefined),
+  conversion: z.object({ collector_count: count.optional(), gap_count: count.optional() }).nullish().catch(undefined),
+  seed_plan: z.object({ collectors: counts.optional() }).nullish().catch(undefined),
+  eval_artifact: z.object({ section: z.literal("eval-plans"), id: z.string(), revision: z.string() }).nullish().catch(undefined),
+});
+
+/** Count only fields the service reported. */
+function quantity(value: number | undefined, label: string) {
+  if (value === undefined) return null;
+  return <span className="font-mono tabular-nums">{value} {label}{value === 1 ? "" : "s"}</span>;
+}
+
+/** Display the selected draft, its last receipt and version-bound actions. */
+function Draft({ detail, state, busy, deleteError, onSave, onDelete, onReload }: {
+  detail: EvalPlanDetail; state?: SaveState; busy: boolean; deleteError?: Error | null;
+  onSave: (include: boolean) => void;
+  onDelete: (version: number) => void; onReload: () => Promise<boolean>;
+}) {
+  const { plan, version } = detail;
+  const info = overview.safeParse(plan).data;
+  const receipt = info?.eval_artifact;
+  const [scaffold, setScaffold] = useState(state?.retry?.include_scaffold ?? true);
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const conflict = state?.error instanceof EvalArtifactConflictError ||
+    (deleteError instanceof EvalPlannerConflictError && deleteError.conflict.error === "newer_version");
+
+  /** A fresh read requires a new confirmation. */
+  async function reload() {
+    if (await onReload()) setConfirming(null);
+  }
+
+  return (
+    <div className="surface-card grid min-w-0 gap-3 p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="min-w-0 break-words text-lg font-semibold">{plan.name || plan.id}</h2>
+        <span className="font-mono text-sm text-muted">Version {version}</span>
+      </div>
+      {info?.scope_profile?.goal_text && <p className="break-words text-sm">{info.scope_profile.goal_text}</p>}
+      <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-muted">
+        {info?.scope_profile?.preset && <span>{info.scope_profile.preset}</span>}
+        {quantity(info?.graph?.nodes, "node")}
+        {quantity(info?.graph?.edges, "edge")}
+        {quantity(info?.conversion?.collector_count ?? info?.seed_plan?.collectors, "collector")}
+        {quantity(info?.conversion?.gap_count, "gap")}
+      </div>
+      {receipt && ARTIFACT_ID_PATTERN.test(receipt.id) && (
+        <div className="grid min-w-0 gap-1 text-sm">
+          <Link className="justify-self-start text-accent hover:underline"
+            href={`/tasks?section=eval-library&view=artifacts&artifactSection=eval-plans&artifact=${encodeURIComponent(receipt.id)}`}>
+            Open saved artifact
+          </Link>
+          <span className="break-all font-mono text-xs text-muted">{receipt.revision}</span>
+        </div>
+      )}
+      {state?.error && <Failure text={artifactWriteFailure(state.error).message} />}
+      {state?.retry && state.retry.expected_version !== version && (
+        <p className="text-sm text-err">Retry uses version {state.retry.expected_version}.</p>
+      )}
+      {deleteError && <Failure text={message(deleteError)} />}
+      {conflict && <Button className="justify-self-start" variant="secondary" onClick={reload}>Reload draft</Button>}
+      {!conflict && confirming === null && (
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={state?.retry?.include_scaffold ?? scaffold}
+              disabled={busy || !!state?.retry} onChange={(event) => setScaffold(event.target.checked)} />
+            Include Builder scaffold
+          </label>
+          <Button variant="primary" disabled={busy} onClick={() => onSave(scaffold)}>{state?.retry ? "Retry save" : "Save to library"}</Button>
+          <Button variant="danger-soft" disabled={busy} onClick={() => setConfirming(version)}>Delete draft</Button>
+        </div>
+      )}
+      {!conflict && confirming !== null && (
+        <div role="group" aria-label="Confirm draft deletion" className="flex flex-wrap items-center gap-2">
+          <p className="text-sm text-err">Delete {plan.name} version {confirming} permanently?</p>
+          <Button variant="ghost" disabled={busy} onClick={() => setConfirming(null)}>Cancel</Button>
+          <Button variant="danger" disabled={busy} onClick={() => onDelete(confirming)}>Confirm delete</Button>
+        </div>
+      )}
+    </div>
+  );
+}

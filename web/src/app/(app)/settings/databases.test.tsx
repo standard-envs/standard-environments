@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AppSidebar } from "@/components/app-sidebar";
 import { WorkflowDatabase } from "@/components/workflow-database";
 import { refinementKeys } from "@/data/refinement-client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -182,6 +183,7 @@ describe("Settings → Databases", () => {
     const { Wrapper, client } = liveWrapper();
     render(
       <DocsProvider>
+        <AppSidebar />
         <SettingsSurface section="databases" />
         <WorkflowDatabase
           place={{ workflowId: WF_ONE, workflowName: "workflow-one", userId: USER, owned: true, lane: "mac" }}
@@ -261,8 +263,10 @@ describe("Settings → Databases", () => {
     expect(await within(loopCard).findByText("lanes_v2")).toBeInTheDocument();
 
     // Remove the lane connection from Settings -> Databases and verify fallback in Loop settings.
+    expect(within(macRow).getByRole("button", { name: "Remove" })).toHaveClass("bg-danger-soft");
     await user.click(within(macRow).getByRole("button", { name: "Remove" }));
     expect(within(macRow).getByText("The lane goes back to the workflow's database.")).toBeInTheDocument();
+    expect(within(macRow).getByRole("button", { name: "Confirm removal" })).toHaveClass("bg-danger");
     await user.click(within(macRow).getByRole("button", { name: "Confirm removal" }));
     await waitFor(() => {
       expect(within(settingsPane).queryByText("boards.tail1234.ts.net:5432")).toBeNull();

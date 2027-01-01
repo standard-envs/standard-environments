@@ -35,13 +35,13 @@ export function WorkspaceHeader({
       <div className="mx-auto flex w-full min-w-0 max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-1.5">
         {back ? (
           <>
-            <Link href={back.href} aria-label="Back" className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim text-accent shadow-[0_0_28px_var(--accent-dim)] transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+            <Link href={back.href} aria-label="Back" className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim text-accent transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
               <ArrowLeft aria-hidden="true" size={16} />
             </Link>
-            <span className="text-sm text-text-muted">{back.breadcrumb}</span>
+            <span className="text-sm text-muted">{back.breadcrumb}</span>
           </>
         ) : (
-          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim font-mono text-sm font-bold text-accent shadow-[0_0_28px_var(--accent-dim)]">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim font-mono text-sm font-bold text-accent">
             ◈
           </span>
         )}

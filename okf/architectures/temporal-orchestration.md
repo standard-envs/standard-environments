@@ -232,12 +232,12 @@ It carries the failure count across continue-as-new when Temporal suggests it.
 
 The `search-v2-cloud-run-v1` patch gives `search_v2_build` one launch attempt
 (`ONE_ATTEMPT`). Older calls without a launch argument drain. Temporal records
-the execution name and target generation so `search_v2_wait` can retry
+the execution name so `search_v2_wait` can retry
 (`RESTART_SAFE`) with the [original deadline](../runbooks/worker-loop.md#search-v2-builds).
 If the launch result is lost, the workflow waits out that deadline before
 failure recovery. A duplicate execution is still possible if Cloud Run accepted
 the request. The [next pass](catalog-search-index.md#publishing-and-refreshing-search-v2)
-checks publication before launching again.
+checks for pending marks or missing digests before launching again.
 
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so

@@ -5,21 +5,25 @@ and what the app keeps for it: credentials, databases (ADR-0092), staged setting
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
+from anyio import CancelScope
 from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
     Path,
     Query,
+    Request,
     Response,
     status,
 )
+from fastapi.responses import StreamingResponse
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -27,7 +31,9 @@ from pydantic import (
     StrictInt,
     StrictStr,
     StringConstraints,
+    field_validator,
 )
+from starlette.requests import ClientDisconnect
 
 from ge_api.db.tables import RefinementRound, TraceFolder
 from ge_api.deps import (
@@ -38,8 +44,11 @@ from ge_api.deps import (
     OptionalGithub,
     Refinement,
     SessionUser,
+    presented_api_key,
     require_refinement,
 )
+from ge_api.routers.refinement_edd import BoardId, PortBase
+from ge_api.services.api_keys import key_opens_workflow
 from ge_api.services.data_removals import (
     LANE_DELETING,
     has_blocking_lane_removal,
@@ -68,9 +77,12 @@ from ge_api.services.refinement_jobs import (
 from ge_api.services.refinement_pull_request import PullState, pull_request_state
 from ge_api.services.refinement_roles import RefinementRefused, RoleName, Text
 from ge_api.services.refinement_service import (
+    ARTIFACT_CONFLICTS,
     BAD_LOG_SELECTOR,
+    NO_SUCH_ARTIFACT,
     NO_SUCH_LOGS,
     UNAVAILABLE,
+    OpenArchive,
 )
 from ge_api.services.trace_ingest import Lane as TraceLane
 from ge_api.services.traces import (
@@ -114,6 +126,7 @@ from ge_api.services.workflow_staged_settings import (
     save_staged_setting,
 )
 from ge_core.models.credential import CredentialShapeRejected
+from ge_core.ports.identity import Role, principal_has_any_role
 
 router = APIRouter(
     prefix="/refinement",
@@ -1715,6 +1728,366 @@ async def get_refinement_eval_variation(
     )
 
 
+ArtifactSection = Literal["eval-plans", "edd", "state-packs", "eval-builds"]
+ArtifactId = Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9._-]*$")]
+_REVISION_PATTERN = r"^[0-9a-f]{64}$"
+ArtifactRevision = Annotated[str, Query(pattern=_REVISION_PATTERN)]
+ArtifactText = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]
+_ARTIFACT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: {"description": "Sign-in required"},
+    404: {"description": "Eval artifact not found, or refinement is not set up"},
+    409: {"description": "Revision changed or artifact unavailable"},
+    422: _REFUSED[422],
+}
+
+
+def _artifact_owner(principal: CurrentUser, response: Response) -> OwnedWorkflows:
+    """Scope saved artifacts to the caller and keep responses out of caches."""
+    response.headers["Cache-Control"] = "no-store"
+    return _own(principal.user_id)
+
+
+ArtifactOwner = Annotated[OwnedWorkflows, Depends(_artifact_owner)]
+
+
+@router.get("/eval-artifacts", responses=_ARTIFACT_RESPONSES)
+async def list_eval_artifacts(
+    owner: ArtifactOwner,
+    refinement: Refinement,
+    section: ArtifactSection | None = None,
+    q: ArtifactText | None = None,
+    before: str | None = None,
+    limit: Annotated[int | None, Query(ge=1)] = None,
+) -> dict[str, Any]:
+    """List the caller's saved artifacts, with counts and the next page cursor."""
+    params: dict[str, str | int] = {}
+    if section is not None:
+        params["section"] = section
+    if q is not None:
+        params["q"] = q
+    if before is not None:
+        params["before"] = before
+    if limit is not None:
+        params["limit"] = limit
+    return await refinement.read_artifact(owner, "/v1/eval-artifacts", params)
+
+
+@router.get("/eval-artifacts/{section}/{id}", responses=_ARTIFACT_RESPONSES)
+async def get_eval_artifact(
+    owner: ArtifactOwner,
+    refinement: Refinement,
+    section: ArtifactSection,
+    id: ArtifactId,
+) -> dict[str, Any]:
+    """Read the current manifest for one saved artifact."""
+    return await refinement.read_artifact(owner, f"/v1/eval-artifacts/{section}/{id}")
+
+
+@router.get("/eval-artifacts/{section}/{id}/file", responses=_ARTIFACT_RESPONSES)
+async def get_eval_artifact_file(
+    owner: ArtifactOwner,
+    refinement: Refinement,
+    section: ArtifactSection,
+    id: ArtifactId,
+    revision: ArtifactRevision,
+    path: ArtifactText,
+) -> dict[str, Any]:
+    """Preview a file listed in the selected revision."""
+    return await refinement.read_artifact(
+        owner,
+        f"/v1/eval-artifacts/{section}/{id}/file",
+        {"revision": revision, "path": path},
+    )
+
+
+async def _artifact_archive(
+    owner: ArtifactOwner,
+    refinement: Refinement,
+    section: ArtifactSection,
+    id: ArtifactId,
+    revision: ArtifactRevision,
+) -> AsyncIterator[OpenArchive]:
+    """Close the service stream when the response ends, including on disconnect."""
+    archive = await refinement.artifact_archive(
+        owner, f"/v1/eval-artifacts/{section}/{id}/archive", revision
+    )
+    try:
+        yield archive
+    finally:
+        with CancelScope(shield=True):
+            await archive.aclose()
+
+
+@router.get(
+    "/eval-artifacts/{section}/{id}/archive",
+    response_class=StreamingResponse,
+    responses={
+        **_ARTIFACT_RESPONSES,
+        200: {
+            "content": {
+                "application/gzip": {"schema": {"type": "string", "format": "binary"}}
+            }
+        },
+    },
+)
+async def download_eval_artifact(
+    archive: Annotated[OpenArchive, Depends(_artifact_archive)],
+) -> StreamingResponse:
+    """Download a saved artifact as a gzip-compressed tar at its current revision."""
+    return StreamingResponse(
+        archive.pieces,
+        media_type="application/gzip",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'attachment; filename="artifact.tar.gz"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+_ARTIFACT_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_ARTIFACT_RESPONSES,
+    403: {"description": "A signed-in browser session is required"},
+    409: {
+        "description": "A newer draft, a refusal sentence or "
+        + ", ".join(ARTIFACT_CONFLICTS),
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "required": ["detail"],
+                    "properties": {
+                        "detail": {
+                            "oneOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "required": ["error", "summary", "version"],
+                                    "properties": {
+                                        "error": {"const": "newer_version"},
+                                        "summary": {"type": "string"},
+                                        "version": {"type": "integer"},
+                                    },
+                                },
+                            ]
+                        }
+                    },
+                }
+            }
+        },
+    },
+}
+
+
+class ArtifactWrite(BaseModel):
+    """Identify one owner request across retries."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    request_id: Annotated[UUID, Field(strict=False)]
+
+
+class SaveEvalPlan(ArtifactWrite):
+    """Select a draft version and the contents of its saved copy."""
+
+    expected_version: Annotated[int, Field(ge=0)]
+    artifact_id: str | None = None
+    include_scaffold: bool = True
+    state_pack_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("state_pack_id", "state_pack")
+    )
+    gym_id: str | None = None
+    world: Literal["captured", "invented"] | None = None
+
+
+class SaveEddArtifact(ArtifactWrite):
+    """Select a saved copy of an EDD board and its optional scaffold."""
+
+    artifact_id: str | None = None
+    include_scaffold: bool = True
+    port_base: PortBase | None = None
+
+
+class DeleteEvalArtifact(ArtifactWrite):
+    """Confirm removal of one exact revision."""
+
+    confirm: Literal[True]
+    expected_version: str = Field(
+        pattern=_REVISION_PATTERN,
+        validation_alias=AliasChoices("expected_version", "revision"),
+    )
+
+    @field_validator("confirm", mode="before")
+    @classmethod
+    def confirmed(cls, value: object) -> Literal[True]:
+        """Require JSON true because numeric ones also compare equal to True."""
+        if value is not True:
+            raise ValueError("Confirm removal with true")
+        return True
+
+
+async def _artifact_press(
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+    path: str,
+    sent: ArtifactWrite,
+) -> dict[str, Any]:
+    """Keep an omitted pack distinct from an explicit null in the owner's request."""
+    return await _eval_press(
+        principal.user_id,
+        session,
+        refinement,
+        f"/v1/eval-artifacts/{path}",
+        "artifact",
+        sent.model_dump(mode="json", exclude_unset=True),
+        missing=NO_SUCH_ARTIFACT,
+    )
+
+
+# STA-2092 (2027-01-01): the service rejected a 16,783,290-byte gzip
+# with 413 in a local test. Reject it before forwarding the excess.
+_PACK_BYTES = 16 * 1024**2
+_PACK_TOO_LARGE = "Compressed State Packs cannot exceed 16 MiB"
+
+
+async def _pack_uploader(
+    request: Request, principal: CurrentUser, session: DbSession, services: CoreServices
+) -> str:
+    """Authorize the session or personal key before validating upload parameters."""
+    key = presented_api_key(request)
+    if key is not None:
+        prefix = services.settings.identity.api_key_prefix
+        if not principal_has_any_role(
+            principal, (Role.CONTRIBUTOR,)
+        ) or not await key_opens_workflow(session, key, prefix, None):
+            raise HTTPException(403, "Use a personal API key with push access")
+        await session.commit()
+    return principal.user_id
+
+
+async def _pack_chunks(request: Request) -> AsyncIterator[bytes]:
+    """Count the bytes received even when the sender omits Content-Length."""
+    size = 0
+    try:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > _PACK_BYTES:
+                raise HTTPException(413, _PACK_TOO_LARGE)
+            yield chunk
+    except ClientDisconnect:
+        raise HTTPException(422, "State Pack upload interrupted") from None
+
+
+@router.post(
+    "/eval-artifacts/state-packs/{pack_id}/save",
+    responses={
+        **_ARTIFACT_WRITE_RESPONSES,
+        403: {"description": "Requires a session or personal key with push access"},
+        413: {"description": _PACK_TOO_LARGE},
+    },
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/gzip": {"schema": {"type": "string", "format": "binary"}}
+            },
+        }
+    },
+)
+async def save_state_pack_artifact(
+    request: Request,
+    user_id: Annotated[str, Depends(_pack_uploader)],
+    session: DbSession,
+    refinement: Refinement,
+    pack_id: ArtifactId,
+    request_id: UUID,
+) -> dict[str, Any]:
+    """Stream a gzip tar to the caller's State Pack library."""
+    media = request.headers.get("content-type", "").partition(";")[0].strip()
+    if media.lower() != "application/gzip":
+        raise HTTPException(422, "Send a State Pack as application/gzip")
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        if not declared.isdecimal():
+            raise HTTPException(422, "Invalid Content-Length")
+        digits = declared.lstrip("0")
+        if len(digits) > len(str(_PACK_BYTES)) or int(digits or "0") > _PACK_BYTES:
+            raise HTTPException(413, _PACK_TOO_LARGE)
+    return await _eval_press(
+        user_id,
+        session,
+        refinement,
+        f"/v1/eval-artifacts/state-packs/{pack_id}/save?request_id={request_id}",
+        "artifact",
+        missing=NO_SUCH_ARTIFACT,
+        gzip_body=_pack_chunks(request),
+    )
+
+
+@router.post(
+    "/eval-artifacts/eval-plans/{plan_id}/save", responses=_ARTIFACT_WRITE_RESPONSES
+)
+async def save_eval_plan_artifact(
+    plan_id: Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+    sent: SaveEvalPlan,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Save a copy of the owner's selected draft version."""
+    return await _artifact_press(
+        principal, session, refinement, f"eval-plans/{plan_id}/save", sent
+    )
+
+
+@router.post("/eval-artifacts/edd/{board_id}/save", responses=_ARTIFACT_WRITE_RESPONSES)
+async def save_edd_artifact(
+    principal: SessionUser,
+    board_id: BoardId,
+    sent: SaveEddArtifact,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Save the owner's EDD board to the Eval library."""
+    return await _artifact_press(
+        principal, session, refinement, f"edd/{board_id}/save", sent
+    )
+
+
+@router.post(
+    "/eval-artifacts/eval-builds/{task_id}/save", responses=_ARTIFACT_WRITE_RESPONSES
+)
+async def save_eval_build_artifact(
+    task_id: UUID,
+    sent: ArtifactWrite,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Save the owner's selected Eval library task."""
+    return await _artifact_press(
+        principal, session, refinement, f"eval-builds/{task_id}/save", sent
+    )
+
+
+@router.post(
+    "/eval-artifacts/{section}/{id}/delete", responses=_ARTIFACT_WRITE_RESPONSES
+)
+async def delete_eval_artifact(
+    section: ArtifactSection,
+    id: ArtifactId,
+    sent: DeleteEvalArtifact,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Delete the saved copy at the revision the owner confirmed."""
+    return await _artifact_press(
+        principal, session, refinement, f"{section}/{id}/delete", sent
+    )
+
+
 @router.get(
     "/evals/{eval_id}/reasons",
     response_model=dict[str, Any],
@@ -1840,6 +2213,7 @@ async def _eval_press(
     claim: OwnedWorkflows | None = None,
     missing: str = NO_SUCH_EVAL,
     team_problems: bool = False,
+    gzip_body: AsyncIterator[bytes] | None = None,
 ) -> dict[str, Any]:
     """One press on the caller's own eval, and its pages told once."""
     told = False
@@ -1860,6 +2234,8 @@ async def _eval_press(
         unhurried=_starts_work(action, body),
         missing=missing,
         team_problems=team_problems,
+        artifact_write=action == "artifact",
+        gzip_body=gzip_body,
     )
     # An answer may name no change for an eval, which has no workflow, so the pages
     # are told here, unless the answer's own naming already told them.

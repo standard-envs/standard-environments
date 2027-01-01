@@ -63,9 +63,9 @@ function McpCatalogueBody({
   }
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
+    <div className="overflow-x-auto">
       <table className="w-full border-collapse text-left text-sm">
-        <thead className="border-b border-border bg-panel text-xs text-muted">
+        <thead className="border-b border-border text-xs text-muted">
           <tr>
             <th scope="col" className="px-4 py-3 font-medium">Name</th>
             <th scope="col" className="px-4 py-3 font-medium">Group</th>
@@ -139,7 +139,7 @@ export function McpLibrary() {
               placeholder="Search MCP servers…"
               value={query}
               onChange={/** Update the client-side MCP search query. */ (event) => setQuery(event.target.value)}
-              className="ml-auto rounded-lg border border-border bg-bg px-3 py-2 text-sm"
+              className="ml-auto min-w-0 max-w-full rounded-lg border border-field-border bg-bg px-3 py-2 text-sm"
             />
           </div>
 

@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Catalog search index"
-description: "A Tantivy index of the public catalog and published Community benchmark members, copied to each API process, so a text search reads no task text from Postgres, and the per-benchmark word sets the same build stores for the Library search; how they are built, stored, refreshed and rebuilt by hand."
+description: "The catalog index, legacy HTTP search and ranked Library and Task Search over Zero."
 resource: "services/api/src/ge_api/services/catalog_search.py"
 status: draft
 tags: [architecture, search, catalog, benchmark-builder, performance]
@@ -14,6 +14,10 @@ covers:
   - "services/api/src/ge_api/services/catalog_search_build.py"
   - "services/api/src/ge_api/db/tables/catalog_search.py"
   - "services/api/src/ge_api/services/search_v2_revisions.py"
+  - "services/api/migrations/versions/20261231_standalone_search_marks.py"
+  - "services/api/tests/test_standalone_search_marks.py"
+  - "services/api/migrations/versions/20261231_withdraw_search_rows.py"
+  - "services/api/tests/test_withdraw_search_rows.py"
   - "services/api/migrations/versions/20261229_search_v2_revisions.py"
   - "services/api/migrations/versions/20261229_public_score_storage.py"
   - "services/api/tests/test_public_score_storage.py"
@@ -45,6 +49,8 @@ covers:
   - "services/api/src/ge_api/services/search_v2_query.py"
   - "services/api/tests/test_search_v2_query.py"
   - "services/api/migrations/versions/20261229_search_v2_index_versions.py"
+  - "services/api/migrations/versions/20261231_benchmark_search_tables.py"
+  - "services/api/tests/test_benchmark_search_tables.py"
   - "services/api/src/ge_api/services/search_v2_sync.py"
   - "services/api/tests/test_search_v2_sync.py"
   - "services/worker/src/ge_worker/search_v2.py"
@@ -55,12 +61,26 @@ covers:
   - "services/worker/tests/test_search_v2_workflow.py"
   - "services/api/src/ge_api/routers/search.py"
   - "services/api/tests/test_search_v2_http.py"
-  - "web/src/data/search-v2-client.ts"
-  - "web/src/data/search-v2-client.test.ts"
+  - "services/api/src/ge_api/services/zero_search_build.py"
+  - "services/api/tests/test_zero_search_build.py"
+  - "services/api/src/ge_api/services/zero_search_codec.py"
+  - "services/api/tests/test_zero_search_codec.py"
+  - "web/src/data/zero-search-codec.ts"
+  - "web/src/data/zero-search-codec.test.ts"
+  - "web/src/data/zero-ranked-search.ts"
+  - "web/src/data/zero-ranked-search.test.tsx"
+  - "web/src/data/zero-search-hydration.ts"
+  - "web/src/data/zero-search-views.ts"
+  - "web/src/components/search/types.ts"
+  - "web/src/components/search/SearchMatchReasonBadge.tsx"
+  - "web/src/components/search/SearchMatchReasonBadge.test.tsx"
+  - "web/src/data/__fixtures__/zero-search-golden.json"
   - "web/src/data/search-v2-url.ts"
   - "web/src/data/search-v2-url.test.ts"
-  - "web/src/data/search-v2-hooks.ts"
-  - "web/src/data/search-v2-hooks.test.tsx"
+  - "web/src/app/(app)/benchmarks/benchmark-filters.test.tsx"
+  - "web/src/app/(app)/benchmarks/benchmarks-index.test.tsx"
+  - "web/src/app/(app)/benchmarks/ranked-results.test.tsx"
+  - "web/src/components/search/TaskSearchResultCard.tsx"
   - "web/src/app/(app)/benchmarks/ranked-results.tsx"
   - "web/src/app/(app)/benchmarks/tasks/page.tsx"
   - "web/src/app/(app)/benchmarks/tasks/task-search-index.tsx"
@@ -71,20 +91,71 @@ covers:
 
 # Catalog search index
 
-Search v2 publishes separate positional Benchmark and Task indexes as one
-generation under [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md).
-The ranked API returns results and exact facets together for keywords,
-advanced filters and Task Search. Live Library browsing stays on Zero.
+The [Cloud Run job](gcp-control-plane.md#search-v2-build-job) writes ranked
+search rows to PostgreSQL ahead of Zero publication. The API leaves the
+Tantivy pair unloaded. During this rollout the ranked endpoints report
+`503 search_unavailable` when they need the pair. The Library and Tasks
+use [ranked search over Zero](#ranked-search-over-zero). The pair, loading
+and HTTP ranking sections below describe the legacy code paths.
+
+## Ranked search tables for Zero
+
+The schema for the [ADR-0119 amendment](../adrs/adr-0119-ranked-dual-tantivy-search.md#amendment-on-2026-12-31)
+stores word scores and packed hits in `benchmark_search_words`, and counts and packed
+ordinals by axis in `benchmark_search_facets`. `task_search_keyed` uses an exact
+task-version foreign key. `benchmark_search_digests` records each publication's build
+digest. Fill the three reader tables before deploying the
+[Zero publication and queries](zero-display-sync.md#ranked-search-queries).
+`benchmark_search_digests` and `benchmark_search_stale` stay out of the publication.
+
+Changes to dataset text, publications, membership, pinned task versions,
+member metadata, MCP names, search metrics, taxonomy assignments and finished
+trials or outcomes append IDs to `benchmark_search_stale`. The queue can retain a
+deleted publication's ID. A pinned task's visibility, review state or supersession
+can mark its current publication. Writes that append marks send
+`search_v2_content_changed` at commit. An outcome update
+that sets just `projected_at` skips the trigger.
+
+Migration `9a25b0eb8b98` adds the all-zero UUID to the queue as the mark for tasks
+outside current publications. It replaces ten trigger functions and takes no lock on
+an application table. These changes append the mark:
+
+- A task version, its metadata, MCP names or search metrics added, edited or deleted
+  when no current publication pins that version. Taxonomy assignments match on the task
+  ID, having no digest.
+- A finished outcome whose task, or whose root trial's task, is in no current
+  publication, if its job holds a key in `run_visibility.account_run_keys`.
+- One of those keys added to or removed from a job with an authoritative outcome.
+- A `task_run_times.TIMINGS` value changed on a run whose authoritative outcome's job
+  holds one of those keys.
+- A run return added, removed or pointed at another task.
+- A job's first purge, if an authoritative outcome graded by that job or rooted in one
+  of its trials belongs to a job holding one of those keys.
+- A truncate of any table behind these ten functions, which also marks every publication.
+
+A run without one of those keys appends no all-zero mark through its outcome, timings or
+purge. Its finished outcome on a pinned task still marks that publication. A task that
+leaves a current publication marks the publication, so the writer must refresh
+standalone tasks on every build. A retry whose job status changes after its outcome
+commits waits for the next build.
+
+Packed rows hold words and ordinals from every visible task, so a reader cannot filter
+one task out of them. When a pinned task loses `audience:signed_in` in `task_keys`,
+the trigger `benchmark_search_withdraw_narrow` (migration `4d2c9b7ea615`) deletes the
+words, facets and digest of every publication that pins it, and marks each one, in the
+same transaction. Those benchmarks leave ranked search until the next build, which
+someone must run by hand while automatic builds are off. Losing any other key deletes
+nothing. A task that leaves `benchmark` visibility but keeps the signed-in key, such as
+one that becomes `listed` and accepted, stays in the packed rows until the next build.
 
 ## Search v2 input revisions
 
 A change to shared index inputs advances `content_generation` and sends
 `search_v2_content_changed` at commit. Grants, revocations and changes to
 live results advance `access_generation` and send `search_v2_access_changed`.
-Both channels carry empty payloads. An access change can restart paging
-for other viewers, but does not request a build. Subscribe before reading
-revisions, read again on reconnect and check `task_access.visible_to` on
-each request.
+Both channels carry empty payloads. These revision counters describe the
+legacy pair. A content notice now prompts a check for
+[pending work](#publishing-and-refreshing-search-v2).
 
 Migration `e7c153e1bd42` routes the inputs from `a2f7c4e91d68` and
 `d3a8b62f10ce` in `_ROUTES`. Statement triggers check matching rows on
@@ -96,10 +167,10 @@ Truncation advances the counters assigned to the table.
   counts, the selected dataset’s organization and description, and exact
   membership pins visible to anonymous readers.
 - Community benchmarks must be public, unarchived and not being deleted.
-  Publishing and withdrawing a benchmark both request a build. Tasks enter
+  Publishing and withdrawing a benchmark both advance content. Tasks enter
   the pair through benchmark visibility or Community membership without
   an unapproved generated origin. Metadata must match the task ID and
-  digest. Assignment changes on shared tasks can request a build. Taxonomy
+  digest. Assignment changes on shared tasks can advance content. Taxonomy
   labels come from the packaged registry, so editing the database registry
   has no direct effect on the pair.
 - Private task and Community edits invalidate live results. So do watched
@@ -110,7 +181,7 @@ Truncation advances the counters assigned to the table.
   from updates into one access increment per transaction.
 - Raw [score snapshots](../adrs/adr-0120-public-task-score-adapters.md#snapshot-identity-and-search-metrics)
   send no direct revision notice. Changes to public metrics on shared task
-  versions or selected publications request a build. Other metric changes
+  versions or selected publications advance content. Other metric changes
   advance access. Updating just `updated_at` changes neither revision.
 
 Writers take a free row in `search_v2_revisions` with `FOR UPDATE SKIP LOCKED`
@@ -120,6 +191,9 @@ Two writers can commit in either order and each commit increases the sum
 of the counters it changed.
 
 ## Search v2 index pair
+
+This section describes the retained Tantivy helpers. The Cloud Run job
+uses the [Zero writer](#publishing-and-refreshing-search-v2) instead.
 
 `publish_search_v2_index` reads revisions, current benchmarks, public
 benchmark metrics, streamed memberships and streamed tasks in one
@@ -183,39 +257,49 @@ permission checks.
 
 ## Publishing and refreshing Search v2
 
-After both CAS writes, the Cloud Run task inserts the manifest fields and digest into
-`search_v2_index_versions` and sends the digest on `search_v2_index_ready`
-in the same transaction. Repeating the digest leaves its row unchanged.
-Migration `e7c153e1bd42` creates the table and its lookup index. The v1
-worker prunes rows in its own table, `catalog_search_indexes`.
+With [automatic builds](../runbooks/main-vm.md#search-v2-build-job) enabled,
+the API checks for work on startup, LISTEN reconnect and content notices.
+Any stale mark or current publication missing a digest warrants a request.
+The worker checks again before launching the job and after the named
+execution succeeds. Outstanding work or a new ask prompts another check.
+The API ignores late `search_v2_index_ready` notices. Access notices still
+[wake subscribers](live-events.md). The v1 workflow remains separate.
 
-Each API process subscribes before checking for a stored pair. On the
-first connection and each reconnect, `resync()` starts a background load.
-When [automatic builds](../runbooks/main-vm.md#search-v2-build-job) are
-enabled, it also checks for a missing or outdated pair and requests a build
-if needed. Startup can proceed without a pair. Both reads match schema,
-normalizer and taxonomy versions. They choose
-the highest content generation, breaking ties by latest build time and then
-greatest manifest digest. A late build of an older snapshot cannot win
-by finishing last.
+The job runs `python -m ge_worker.search_v2_build_job`. Its `--selftest`
+checks imports. For a manual build use `uv run ge-ingest zero-search-build`.
+Both take the same advisory lock. The builder plans a full
+[metrics rollup](../adrs/adr-0120-public-task-score-adapters.md#audience-separated-search-metrics-rollup)
+and reads `benchmark_search_stale` mark IDs in a `REPEATABLE READ READ ONLY`
+transaction, applies metric diffs when non-empty in a `READ COMMITTED`
+transaction, and then reads marks and catalog data in a new
+`REPEATABLE READ READ ONLY` snapshot.
 
-The [Cloud Run job](gcp-control-plane.md#search-v2-build-job) runs
-`python -m ge_worker.search_v2_build_job` for one publication through
-`publish_and_announce`. The command exits on failure. Its `--selftest`
-checks imports without publishing.
-
-The API and control worker require `GE_SEARCH_V2_BUILD_ENABLED=true`
-and a nonblank project, job and region for new work. With builds enabled,
-content changes signal the [deployment workflow](temporal-orchestration.md).
-Before launch the worker checks whether a build is still due. After Cloud Run
-reports success, the latest compatible manifest must cover the prelaunch
-content generation. A newer revision still awaiting publication or an
-`ask` during the pass schedules another check.
-
-The v1 `CatalogSearchHolder` and `CatalogSearchIndexWorkflow` remain active.
-A ready notice prompts a fresh lookup even with builds off, so its payload
-cannot choose the pair. Failed loads retry with backoff.
-See [live events](live-events.md) for access changes and subscriber wakes.
+- Rebuild marked current publications and those missing a digest. Include
+  siblings that share a task with a changed publication and repair differences
+  between stored and current sharing after withdrawals. Use `--full` to
+  recompute every current publication, including after a codec change
+  that produces no database mark.
+- Pack exact pins with benchmark visibility, preserving their ordinals
+  and superseded status. A shared task belongs to at least two distinct
+  current publications. Use `signed_in` metrics for
+  task and benchmark documents.
+- Refresh non-superseded tasks outside current pins on every build,
+  including a wake with the all-zero dataset UUID. A pin hidden by a
+  visibility change stays out of the keyed rows while still pinned.
+- Skip matching digests. Otherwise compare stored values in Python and
+  commit changed words, facets and the digest together per publication.
+  Remove retired projections and write keyed changes in task batches.
+- Take a per-publication advisory lock before changing or removing packed
+  rows. The withdrawal trigger takes it too. Under the lock, read the visible
+  pins again. If a packed task is no longer among them, write nothing for that
+  publication. The change that hid it left a mark after the snapshot, so the
+  next build picks it up.
+- After the writes commit, delete the exact mark IDs visible both in the
+  rollup read snapshot and in the catalog snapshot. Marks added after the
+  rollup read snapshot (including trigger marks from metric writes) remain
+  for a follow-up pass; a run with zero metric diffs skips the metric write
+  transaction and drains all covered marks. A lower ID can commit late and
+  still need another pass.
 
 ## Loading a Search v2 pair
 
@@ -360,73 +444,22 @@ order. Pass `next_cursor` as `cursor` until it is null.
 | 409 `stale_cursor` | A signed cursor's binding or result order changed | Restart at the first page |
 | 503 `search_unavailable` | No active reader or the selected secret is absent or shorter than 32 bytes | Retry later |
 
-The web client in `web/src/data/search-v2-client.ts` sends both requests
-through the same-origin API bridge and parses successful pages with Zod.
-It sends each nonblank empirical difficulty selection as an
-`empirical_difficulty` parameter. The parsed hits retain empirical summaries
-on both routes and display fields on Task Search. The client forwards the
-caller's abort signal and sends a nonblank `dataset_id` on Task Search.
-It checks the HTTP status and structured `detail.code` together for cursor
-errors and search unavailability.
-A bridge 503 without that code is classified as `unknown`. The client exports
-`SEARCH_V2_LIVE_SUBJECT` for consumers that subscribe to `search_v2`.
+## Ranked search over Zero
 
-Shared URL state (`web/src/data/search-v2-url.ts`) and hooks
-(`web/src/data/search-v2-hooks.ts`) back the `/benchmarks` Library UI
-(`web/src/app/(app)/benchmarks/benchmarks-index.tsx`,
-`benchmark-filters.tsx`). `shouldUseRankedBenchmarkSearch` keeps unfiltered
-views and single-select `domain`/`capability` browsing on Zero (`useDatasets`
-and `useDatasetFacets`) and routes nonempty `q`, multi-select `domain` or
-`capability`, and advanced Search v2 filters (`app_slug`, `mcp`, `difficulty`,
-`empirical_difficulty`, `min_runtime_sec`, `max_runtime_sec`) to
-`useRankedBenchmarkSearch` (`GET /search/benchmarks`, `limit=50`, cursor
-paging via `Load more benchmarks`). `useRankedSearchPages` subscribes to
-`liveSubject.searchV2` via `useLiveSubjects` with no polling, resets to page 1
-with a dismissible `cursorResetNotice` on `409 stale_cursor` or
-`400 invalid_cursor` continuation errors (rearming after a new revision binding
-or successful continuation page while preventing back-to-back same-revision loops),
-retains `isUnavailable` while a `503 search_unavailable` refetch with no loaded
-data is in flight (clearing on success, a different error, disable, or query
-key change), participates in `BenchmarkSession` cancellation and cross-tab access
-purges (`web/src/lib/benchmark-session.tsx`), and clears retained hits on
-`accessFailure` (`401`/`403`/`404`). For signed-in viewers, `BenchmarksIndex` passes `omitDisplayMetrics: true` to
-`useRankedBenchmarkSearch` only while a Zero client is connected and unrevoked
-(omitting the flag for visitors or disconnected/revoked sessions, tagging each
-cached page with `omittedDisplayMetrics` so returning to or disconnecting on an
-omitted cached query refetches full `empirical_metrics` in place without resetting
-loaded pages on Zero connect), and passes ranked hits through
-`useZeroRankedBenchmarks` (`web/src/data/search-v2-zero.ts`) to display live
-`signed_in` empirical metrics in server relevance order, waiting while `pending`,
-omitting `withdrawn` publications without falling back to HTTP hits (hiding
-speculative totals and keeping `Load more benchmarks` reachable while
-`hasNextPage` is true), and falling back to HTTP hits for anonymous viewers or
-when Zero is `unavailable`. Retained
-facet options in `BenchmarksIndex` stay scoped per viewer and clear immediately
-on any access failure (`401`/`403`/`404`) across both Browse and ranked reads. Ranked facet pickers preserve
-same-axis controlled taxonomy options from `BUNDLED_TAXONOMY_REGISTRY` when
-active selections narrow the response counts. Ranked cards hydrate O(1) from the
-unfiltered Zero catalog map with a safe `dataset_id` fallback card during
-replication lag, render `SearchMatchReasonBadge` and an optional
-`Empirical: <band>` chip, and fall back on `503 search_unavailable` to legacy
-`useDatasets`/`useDatasetFacets` with a `role="status"` banner and Retry when
-no advanced filter is active (or a `role="alert"` banner with Retry and
-`Clear advanced filters` when an advanced filter is active).
+The Library keeps unfiltered and single-select taxonomy browsing on
+`useDatasets` and `useDatasetFacets`, including their REST fallback.
+A word, multiple domains or capabilities, or an advanced filter selects
+`useRankedBenchmarkSearch`. The [packed reader](#packed-rows-for-ranking-over-zero)
+supplies the cards and counts. Both ranked pages require sign-in and a live
+Zero connection. Neither calls the ranked HTTP routes or subscribes to `search_v2`.
 
 ### Ranked paging and withdrawals
 
-In the Library and Task Search, `RankedResults` measures the result area on
-Load more. It reserves that height and keeps the button focusable while
-Zero checks the expanded list. The pending view hides the cards.
-
-`useRankedDisplay` records withdrawn publication IDs and task ID/digest pairs
-against the first HTTP page of each viewer's search. Each complete Zero
-answer replaces the exclusions with the loaded hits missing from that answer.
-Restored hits return even if others are still missing. Pending and unavailable
-reads leave the exclusions unchanged. On disconnect, the cached fallback
-omits the excluded hits. When it drops hits, it hides the total
-until the last page, then counts the survivors. Appending a page or
-remounting a cached search keeps the exclusions. A successful refresh
-replaces the first page even if the response has identical content.
+Load more reserves the grid height and keeps the button focusable while the
+window expands. Missing cards stay hidden. If more pages remain, a missing
+card hides the total but leaves Load more available. The last page counts
+the surviving cards. If the next page stalls, Retry replaces Load more and
+keeps live cards visible. Disconnect clears ranked results.
 
 ### Task Search
 
@@ -442,21 +475,17 @@ cancels a pending edit during the 300 ms delay. Both offer App and Named MCP ent
 before counts arrive. The task page also offers Domain, Capability and both
 difficulty pickers. The Library keeps its taxonomy controls and puts the other
 four pickers and runtime bounds under More filters. The shared bar shows
-counts from the ranked response. Options without a count show just the label.
+counts from the ranked matches. Options without a count show just the label.
 An empty bucket keeps the built-in choices for that axis. A populated bucket
 replaces those choices unless the reader has selected a value on that axis.
 
-Visitors see the HTTP hits. Signed-in results use
-[`useZeroRankedTasks`](zero-display-sync.md#ranked-search-display), wait on
-a pending display and use HTTP hits when the display is unavailable.
-After a withdrawal, the page shows surviving rows and withholds the total
-until the final page. Load more tasks remains available even if the loaded
-pages have no survivors. The shared hook clears retained data on an access
-failure. Search unavailability shows an alert with Retry.
+A scope without words or filters lists pinned versions in ordinal order.
+The scope label uses the catalog from the ranked read. Task links skip
+[speculative reads](prepared-display-reads.md).
 
 ## Current v1 index
 
-Every catalog text search answers from one lookup in a Tantivy index, and Postgres reads only the
+A v1 catalog text search uses one lookup in a Tantivy index, and Postgres reads only the
 rows a page shows. Before this, one word made Postgres read the text of every task: a builder search
 for "biology" took 620.9 s on 2026-11-09. `okf/research/catalog-search-bakeoff-2026-11-09.md` has the
 designs measured and why this one won.
@@ -505,8 +534,7 @@ found in at least one of them, and every word must be found.
 | Benchmarks page and its facets | `names`, `body`, `bench` |
 | Builder `search_benchmarks` | all four |
 
-Since 2026-12-09 (STA-469) the Benchmarks page does not read this index: its one search
-reads the Library word sets below. `BENCHMARKS_PAGE` stays for `GET /datasets?search_tasks=true`
+The Benchmarks page uses [Zero](#ranked-search-over-zero). `BENCHMARKS_PAGE` stays for `GET /datasets?search_tasks=true`
 callers, and the builder's `search_tasks` keeps its separate `BUILDER_BENCHMARKS` scope.
 
 Filters live in the index too, so a common word needs no 100,000-row join in Postgres. A raw `facet`
@@ -566,8 +594,7 @@ Unicode releases. An edit to one of those files, a comment included, costs one b
 
 ## Library word sets
 
-[ADR-0026](../adrs/adr-0026-library-search-over-zero-word-sets.md) records why the Library
-searches these sets. The same build writes, from the same snapshot, a word set for each current canonical
+[ADR-0026](../adrs/adr-0026-library-search-over-zero-word-sets.md) records the earlier Library search. The same build writes, from the same snapshot, a word set for each current canonical
 publication: the unique lowercased whitespace tokens of its `benchmark` members' `names`,
 `body` and `meta` text (MCP server names included) and of its own name, organization and
 description, sorted and packed into chunks of at most 256 bytes (`publication_search.CHUNK_BYTES`).
@@ -614,7 +641,8 @@ the first occurrence of each piece. An empty result adds no keyword filter.
 
 Run `uv run python scripts/generate_search_words.py` from the repository root to regenerate
 `services/zero/src/search-words.generated.ts` and `scripts/search-words.generated.json`.
-The TypeScript exports `pinnedLower`, `isSearchSeparator` for one character and `splitSearchWords`.
+The TypeScript exports `pinnedLower`, `isSearchSeparator` and `isAlphanumeric` for one character,
+and `splitSearchWords`.
 Its `lookup` binary search takes its midpoint as `(left + right) >>> 1`, not `/ 2`, so
 `scripts/zero_runtime_inputs.py` strips the generated TypeScript instead of falling back to raw
 bytes (2026-12-16, FIX-STRIP-938).
@@ -685,6 +713,7 @@ by its first endpoint and has no overlaps.
 | `expansions` | Replace the first code point of each row with all remaining code points in order. U+0130 becomes U+0069 U+0307. |
 | `ignorable` | Skip each `[first,last]` when looking for neighbors of capital sigma. |
 | `cased` | Each `[first,last]` counts as cased after skipping ignorable neighbors. |
+| `alphanumeric` | Each `[first,last]` is a letter or number to Python's `str.isalnum`. Only the packed Zero search words use it. |
 
 For U+03A3, look in both directions in the original input. Use final sigma (U+03C2)
 when the nearest non-ignored predecessor is cased and the next non-ignored character
@@ -736,13 +765,9 @@ built_at DESC` shows the versions.
 
 ## Rules users see
 
-These apply to every builder chat on every harness, the benchmarks page and the task list.
+These v1 rules apply to builder chat and the task list.
 
 - Several words find tasks holding all of them, in any order, and each may match inside a longer word.
-- On the Benchmarks page several words find benchmarks holding all of them anywhere in their own
-  text or their tasks' text, generated metadata included; a new task text is found after the next build.
-  Right after the migration that adds the word sets, until the first build commits (about 60 s
-  plus a build, 28.5 s on 2026-11-09), a search finds benchmarks only by name, organization and description.
 - A task imported into the public catalog appears shortly after the import finishes. No time is
   promised, and counts may lag until the next version is swapped in.
 - A published Community benchmark's members appear in builder searches shortly after it is
@@ -795,3 +820,55 @@ the v1 index and word-set builder untouched.
   `dataset_filters.current_publication_ids`, `dataset_filters.member_task_join`
   (retaining pinned superseded versions), `task_access.visible_to`,
   `task_access.public_member`, `task_access.returned_fork`, and `task_run_times`.
+
+## Packed rows for ranking over Zero
+
+`zero_search_codec.py` builds one benchmark's search rows and `web/src/data/zero-search-codec.ts`
+provides the browser ranker (STA-1347). The writer runs before the reader rollout.
+Both languages test against
+`web/src/data/__fixtures__/zero-search-golden.json`: Python must produce its rows, and
+TypeScript must rank those rows into its expected results.
+
+- **Words:** lowercase runs of letters and numbers, without repeats. Text with none has no
+  words. The browser uses the generated `alphanumeric` table because Node 24 (Unicode 17)
+  counts 9,039 characters as letters or numbers that Python 3.13 (Unicode 15.1) does not.
+- **Packed lists:** ascending ordinals stored as base-128 gaps, low bits first, then base64.
+  In `hits`, a score byte from 1 to 255 follows each gap. An empty list is an empty string.
+- **Scores:** a word's score adds `boost * 2.2 * tf / (tf + 1.2)` over the registry's text
+  fields and scales the sum so the highest possible total is 255. It uses nothing from other
+  benchmarks, so each can be rebuilt alone. `content_digest` changes only when a row does.
+- **Facets:** `[value, task count, packed ordinals]` for each value on `app`, `mcp`, `domain`,
+  `capability`, `difficulty`, `band`, `runtime`, `superseded` and `shared`. An axis with no
+  values has no row. Runtime values are exact seconds, the empirical time first and then the
+  observed one. A `shared` value is `task_id:digest`, for a task the caller says is in two or
+  more current benchmarks.
+- **Keyed tasks:** `keyed_task_row` is for a task outside every current benchmark. Its
+  `search_text` holds `word:score` pairs, so it ranks with the same scores.
+
+`matchZeroSearch` requires every word and every filtered axis on the same task, and weights
+each word by how rare it is among the tasks in scope. Without a benchmark scope, a task search
+adds keyed tasks, drops superseded ones of both kinds, and keeps one copy of a `shared` task:
+the highest score, then the lowest benchmark ID. It compares only benchmarks in the rows it was
+given, so a reader who cannot see one benchmark still gets the other's copy. Benchmark and
+scoped searches keep superseded pins and every benchmark's own copy. `rankTasks` sorts by
+score, and `rankBenchmarks` follows ADR-0119's order.
+
+Results can differ from Search v2:
+
+- A word matches only as a whole word, except at the start of a benchmark's name.
+- Field length does not change a score, and a phrase in a title earns no bonus.
+- Rarity counts every task in scope, a shared one once per benchmark. Search v2 counts only the
+  tasks that matched.
+- A query does not match a taxonomy subject by itself, though its label is searchable text.
+- Facet counts leave out run times.
+
+### Ranked search hooks
+
+The hooks in `zero-ranked-search.ts` use the signed-in Zero client and request
+zero retention for their views. They rank the hits, then load cards for the
+first 50 and the first hit of the next page. Each additional page expands
+that window by 50. While a page loads, the hooks keep the last completed
+window live and ignore further page requests, even after the loading deadline.
+Retry reopens unanswered views. A task scope without words or filters uses ordinals from
+the canonical member pages and the facet mapping in `zero-search-codec.ts`.
+The [display queries](zero-display-sync.md#ranked-search-display) supply the cards.

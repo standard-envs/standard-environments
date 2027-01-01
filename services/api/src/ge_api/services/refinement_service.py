@@ -24,6 +24,13 @@ from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "Refinement is unavailable. Try again later."
+NO_SUCH_ARTIFACT = "Eval artifact not found"
+ARTIFACT_CONFLICTS = (
+    "request_conflict",
+    "artifact_unavailable",
+    "artifact_in_use",
+    "revision_changed",
+)
 NO_SUCH_LOGS = "Refinement logs not found"
 BAD_LOG_SELECTOR = "Invalid refinement logs selector"
 #: For a press no claim could be made for. The page shows it word for word.
@@ -41,6 +48,7 @@ _NOT_A_SENTENCE = re.compile(r"[\r\n\\]|Traceback|(?<!\w)(?:~|\.{1,2})?/\S")
 _FILE_GONE = "This file is no longer kept."
 #: What the service calls a claim it refuses: a wrong key, or a wrong clock.
 _CLAIM_CODES = ("claim_refused", "claim_expired")
+VERSION_CONFLICT_CODES = ("newer_version", "different_form")
 _PROBLEM_NAME = re.compile(r"[a-z_]+(?:\.[a-z_]+)?")
 
 
@@ -50,7 +58,7 @@ class _NoAnswer(Exception):
 
 @dataclass(frozen=True)
 class OpenArchive:
-    """A workflow's tar as the service sends it; *pieces* raises if it breaks off."""
+    """An open tar stream whose *pieces* raises if the transfer breaks off."""
 
     pieces: AsyncIterator[bytes]
     #: Hangs up, whether or not all of it came.
@@ -126,23 +134,52 @@ class RefinementService:
         missing: str | None = None,
         refusable: bool = False,
         body: dict[str, Any] | None = None,
+        may_act: bool | None = None,
+        unprocessable: bool = False,
     ) -> dict[str, Any]:
         """Read signed records, using POST when the read takes a body.
         Missing records get 404; *refusable* passes a 409's sentence on."""
         try:
-            headers = await self._headers(viewer_id, workflows)
+            headers = await self._headers(viewer_id, workflows, may_act=may_act)
             if body is None:
                 reply = await self._call("GET", path, headers, params=params)
             else:
                 reply = await self._call(
                     "POST", path, headers, params=params, json=body
                 )
-            _refuse_missing(reply, missing)
-            if refusable and reply.status_code == httpx.codes.CONFLICT:
-                raise HTTPException(reply.status_code, _sentence(reply))
+            codes = []
+            if refusable:
+                codes.append(httpx.codes.CONFLICT)
+            if unprocessable:
+                codes.append(httpx.codes.UNPROCESSABLE_ENTITY)
+            _refuse(reply, missing, *codes)
             return _records(reply)
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc) from None
+
+    async def preview(
+        self,
+        owner_id: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        missing: str,
+    ) -> dict[str, Any]:
+        """What the service works out for an owner and does not store. Always a POST
+        that may not act; *missing* as a 404, a 409/422 sentence, or 503."""
+        owned = OwnedWorkflows(owner_id, ())
+        try:
+            headers = await self._headers(owner_id, owned, may_act=False)
+            reply = await self._call("POST", path, headers, json=body or {})
+            _refuse(
+                reply,
+                missing,
+                httpx.codes.CONFLICT,
+                httpx.codes.UNPROCESSABLE_ENTITY,
+            )
+            return _records(reply)
+        except _NoAnswer as exc:
+            raise _unavailable(owned, exc) from None
 
     async def read_logs(
         self, owner_id: str, workflow_id: UUID, params: dict[str, str]
@@ -204,17 +241,29 @@ class RefinementService:
         unhurried: bool = False,
         missing: str | None = None,
         team_problems: bool = False,
+        artifact_write: bool = False,
+        gzip_body: AsyncIterator[bytes] | None = None,
+        notify_on_ok: bool = False,
+        method: Literal["POST", "PUT", "DELETE"] = "POST",
+        may_act: bool | None = None,
+        conflict_version: bool = False,
     ) -> dict[str, Any]:
         """The service's records after a press, a 402/409/422 sentence, *missing*
         as a 404, or 503. *changed* gets the rounds to tell, if done."""
         try:
-            headers = await self._headers(viewer_id, workflows)
+            headers = await self._headers(viewer_id, workflows, may_act=may_act)
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc, NOT_SENT) from None
         try:
-            reply = await self._call(
-                "POST", path, headers, unhurried=unhurried, json=body
-            )
+            if gzip_body is None:
+                reply = await self._call(
+                    method, path, headers, unhurried=unhurried, json=body
+                )
+            else:
+                headers["Content-Type"] = "application/gzip"
+                reply = await self._call(
+                    method, path, headers, unhurried=True, content=gzip_body
+                )
         except _NoAnswer as exc:
             # It may have been done. If this notice fails too, the 503 turns 500, which
             # the pages say the same of.
@@ -222,11 +271,14 @@ class RefinementService:
             raise _unavailable(workflows, exc) from None
         named = reply.headers.get(_CHANGED)
         if named is not None:
-            # Every 200 of an action names what changed, by the service's contract:
-            # the workflow, then the rounds. The service sends no empty name.
+            # The first name is the workflow or subject, followed by any rounds.
             await changed([name.strip() for name in named.split(",")[1:]])
-        elif reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
+        elif (notify_on_ok and reply.status_code == httpx.codes.OK) or (
+            reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR
+        ):
             await changed([])
+        if gzip_body is not None:
+            _refuse(reply, missing, 401, 403, 413)
         # Review note: a 404 is not passed on. The service gives it for an address it
         # does not have too, so "not found" could be said of a run that is there.
         if reply.status_code in (
@@ -236,6 +288,18 @@ class RefinementService:
         ):
             said = _refusal_body(reply)
             detail = _public_sentence(said.get("summary"))
+            if reply.status_code == httpx.codes.CONFLICT:
+                error = said.get("error")
+                version = said.get("version")
+                if artifact_write and error in ARTIFACT_CONFLICTS:
+                    raise HTTPException(reply.status_code, error)
+                if (conflict_version and error in VERSION_CONFLICT_CODES) or (
+                    artifact_write and error == "newer_version" and type(version) is int
+                ):
+                    conflict: dict[str, Any] = {"error": error, "summary": detail}
+                    if type(version) is int:
+                        conflict["version"] = version
+                    raise HTTPException(reply.status_code, conflict)
             if team_problems and reply.status_code == httpx.codes.UNPROCESSABLE_ENTITY:
                 raise HTTPException(reply.status_code, _team_refusal(said, detail))
             raise HTTPException(reply.status_code, detail)
@@ -243,6 +307,12 @@ class RefinementService:
         try:
             return _records(reply)
         except _NoAnswer as exc:
+            if (
+                not notify_on_ok
+                and named is None
+                and reply.status_code == httpx.codes.OK
+            ):
+                await changed([])
             raise _unavailable(workflows, exc) from None
 
     async def read_each(
@@ -256,24 +326,9 @@ class RefinementService:
         """All the service keeps of the owner's one workflow, None when that is nothing,
         or 503. No limit of its own on the call, as for an *unhurried* one."""
         owner, path = workflows.owner_id, f"/v1/workflows/{workflows.workflow_ids[0]}"
-        try:
-            headers = await self._headers(owner, workflows)
-            async with AsyncExitStack() as opened:
-                client = await opened.enter_async_context(
-                    httpx.AsyncClient(transport=self._transport, timeout=None)
-                )
-                reply = await opened.enter_async_context(
-                    client.stream("GET", f"{self._url}{path}/archive", headers=headers)
-                )
-                if reply.status_code == httpx.codes.OK:
-                    return OpenArchive(reply.aiter_bytes(), opened.pop_all().aclose)
-                await reply.aread()
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            raise _unavailable(
-                workflows, _NoAnswer(f"the call: {type(exc).__name__}")
-            ) from None
-        except _NoAnswer as exc:
-            raise _unavailable(workflows, exc) from None
+        reply = await self._open_archive(workflows, f"{path}/archive")
+        if isinstance(reply, OpenArchive):
+            return reply
         # A 404 is also what a service without this address says, so ask what it holds.
         if (
             reply.status_code == httpx.codes.NOT_FOUND
@@ -282,8 +337,59 @@ class RefinementService:
             return None
         raise _unavailable(workflows, _NoAnswer(f"status {reply.status_code}"))
 
+    async def read_artifact(
+        self,
+        owner: OwnedWorkflows,
+        path: str,
+        params: dict[str, str | int] | None = None,
+    ) -> dict[str, Any]:
+        """Read an owner's saved artifacts, a manifest or a file preview."""
+        try:
+            headers = await self._headers(owner.owner_id, owner)
+            reply = await self._call("GET", path, headers, params=params)
+            _artifact_refusal(reply)
+            return _records(reply)
+        except _NoAnswer as exc:
+            raise _unavailable(owner, exc) from None
+
+    async def artifact_archive(
+        self, owner: OwnedWorkflows, path: str, revision: str
+    ) -> OpenArchive:
+        """Open a pinned download without looking up a workflow."""
+        reply = await self._open_archive(owner, path, {"revision": revision})
+        if isinstance(reply, OpenArchive):
+            return reply
+        _artifact_refusal(reply)
+        raise _unavailable(owner, _NoAnswer(f"status {reply.status_code}"))
+
+    async def _open_archive(
+        self, workflows: OwnedWorkflows, path: str, params: dict[str, str] | None = None
+    ) -> OpenArchive | httpx.Response:
+        """Hand off the open stream on success and read only refusals into memory."""
+        try:
+            headers = await self._headers(workflows.owner_id, workflows)
+            async with AsyncExitStack() as opened:
+                client = await opened.enter_async_context(
+                    httpx.AsyncClient(transport=self._transport, timeout=None)
+                )
+                reply = await opened.enter_async_context(
+                    client.stream(
+                        "GET", self._url + path, headers=headers, params=params
+                    )
+                )
+                if reply.status_code == httpx.codes.OK:
+                    return OpenArchive(reply.aiter_bytes(), opened.pop_all().aclose)
+                await reply.aread()
+                return reply
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise _unavailable(
+                workflows, _NoAnswer(f"the call: {type(exc).__name__}")
+            ) from None
+        except _NoAnswer as exc:
+            raise _unavailable(workflows, exc) from None
+
     async def _headers(
-        self, viewer_id: str, workflows: OwnedWorkflows
+        self, viewer_id: str, workflows: OwnedWorkflows, *, may_act: bool | None = None
     ) -> dict[str, str]:
         """The new claim, and Google's token where the service sits behind it."""
         if self._private_key is None:
@@ -295,7 +401,9 @@ class RefinementService:
                 "GE_API_REFINEMENT_CLAIM_PRIVATE_KEY is not an Ed25519 PEM key"
             ) from None
         headers = {
-            refinement_claim.HEADER: refinement_claim.sign(viewer_id, workflows, key)
+            refinement_claim.HEADER: refinement_claim.sign(
+                viewer_id, workflows, key, may_act=may_act
+            )
         }
         if self._google_token is not None:
             try:
@@ -354,6 +462,23 @@ def _refuse_missing(reply: httpx.Response, missing: str | None) -> None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, _FILE_GONE)
         if "not_found" in reply.text:
             raise HTTPException(status.HTTP_404_NOT_FOUND, missing)
+
+
+def _refuse(reply: httpx.Response, missing: str | None, *codes: int) -> None:
+    """Pass on a refusal: 404 with *missing*, or one of *codes* with its sentence."""
+    _refuse_missing(reply, missing)
+    if reply.status_code in codes:
+        raise HTTPException(reply.status_code, _sentence(reply))
+
+
+def _artifact_refusal(reply: httpx.Response) -> None:
+    """Keep missing, stale and invalid artifact selectors distinct from outages."""
+    _refuse(
+        reply,
+        NO_SUCH_ARTIFACT,
+        httpx.codes.CONFLICT,
+        httpx.codes.UNPROCESSABLE_ENTITY,
+    )
 
 
 def _records(reply: httpx.Response) -> dict[str, Any]:

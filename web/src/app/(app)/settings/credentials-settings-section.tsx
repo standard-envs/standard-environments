@@ -79,7 +79,7 @@ export function CredentialsSettingsSection() {
               Check usage reads them again.
             </p>
           ) : null}
-          <div className="surface-card overflow-hidden">
+          <div className="min-w-0">
             <ModuleHost
               layout={settingsLayout}
               slot="main"

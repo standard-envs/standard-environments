@@ -43,7 +43,7 @@ const FACET_AXES: readonly FacetAxisSpec[] = [
 ];
 
 const CONTROL_CLASS =
-  "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent disabled:opacity-50";
+  "w-full rounded-md border border-field-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent disabled:opacity-50";
 
 interface FacetOption {
   readonly key: string;

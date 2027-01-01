@@ -147,7 +147,7 @@ export const SourcePaths = memo(function SourcePaths({ tree, path, onSelect, onS
       <div className="space-y-2 border-b border-border p-3 text-xs">
         <input type="search" aria-label="Search source paths" placeholder="Search source paths…"
           value={query} onChange={/** Restart at the first page when the path filter changes. */ (event) => { setQuery(event.target.value); setPage(0); }}
-          className="w-full rounded border border-border bg-bg px-2 py-1" />
+          className="w-full rounded border border-field-border bg-bg px-2 py-1" />
         <PageSteps page={currentPage} total={matches.length} unit={unit}
           previous={folderMode ? "Previous folders" : "Previous files"}
           next={folderMode ? "Next folders" : "Next files"} onPage={setPage} />

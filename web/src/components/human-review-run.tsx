@@ -97,7 +97,7 @@ function HumanReviewDialog({ review, taskName, devUserId, onClose, onSaved }: {
   useRestoreFocus();
   useHumanReviewEvents(review.groupId, true);
   useEffect(() => { ref.current?.focus(); }, []);
-  return <div className="fixed inset-0 z-50 overflow-auto bg-black/50 p-3 sm:p-6">
+  return <div className="fixed inset-0 z-50 overflow-auto bg-scrim p-3 sm:p-6">
     <section ref={ref} role="dialog" aria-modal="true" aria-label={`Review ${taskName}`} tabIndex={-1}
       className="mx-auto max-w-7xl rounded bg-surface p-3 text-foreground shadow-xl outline-none" onKeyDown={(event) => {
         if (event.key === "Escape") { event.stopPropagation(); onClose(); } trapTab(event, ref.current);

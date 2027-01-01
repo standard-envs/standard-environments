@@ -9,6 +9,7 @@ import os
 import stat
 from collections.abc import Callable
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -37,6 +38,7 @@ from ge_core.live.native_tail import (
 from ge_core.live.task_log import read_task_live_log
 from ge_core.live_trajectory import (
     MAX_LIVE_STREAM_BYTES,
+    MAX_SAVED_SESSIONS,
     LiveStepBatch,
     LiveStreamFull,
     LiveStreamMeta,
@@ -338,11 +340,12 @@ class LiveTrialPublisher:
                         evidence_digests=evidence_digests,
                     )
                     if result.usage_state is not None:
-                        usage_state = {
-                            k: _safe_label(v, scrub) if k.endswith("model_name") else v
-                            for k, v in result.usage_state.items()
-                        }
-                        write_usage_state(trial, published, batch, usage_state)
+                        write_usage_state(
+                            trial,
+                            published,
+                            batch,
+                            _safe_usage_state(result.usage_state, scrub),
+                        )
                     append_step_batch(trial, batch)
                 except LiveStreamFull as exc:
                     self._full_trials[trial] = stream_ref
@@ -717,6 +720,7 @@ def _batch_progress(batch: LiveStepBatch | None) -> tuple[Any, ...] | None:
     if not (
         cursor.offset
         or cursor.event_count
+        or cursor.generation
         or batch.last_step_id
         or batch.evidence_digests
     ):
@@ -728,6 +732,7 @@ def _batch_progress(batch: LiveStepBatch | None) -> tuple[Any, ...] | None:
         cursor.offset,
         cursor.checkpoint_sha256,
         cursor.event_count,
+        cursor.generation,
         batch.last_step_id,
         tuple(sorted(batch.evidence_digests.items())),
     )
@@ -737,7 +742,27 @@ def _safe_label(value: Any, scrub: Scrub) -> str | None:
     if not isinstance(value, str):
         return None
     candidate = scrub(value)
-    return candidate if len(candidate.encode()) <= _MAX_LABEL_BYTES else None
+    try:
+        size = len(candidate.encode())
+    except UnicodeEncodeError:  # a lone surrogate, which no record can hold
+        return None
+    return candidate if size <= _MAX_LABEL_BYTES else None
+
+
+def _safe_usage_state(state: dict[str, Any], scrub: Scrub) -> dict[str, Any]:
+    """Mask each model name a checkpoint saves; session IDs are already hashed."""
+    safe = {
+        k: _safe_label(v, scrub) if k.endswith("model_name") else v
+        for k, v in state.items()
+    }
+    if "session_models" in state:
+        newest = islice(reversed(state["session_models"].items()), MAX_SAVED_SESSIONS)
+        # An unusable name stays as "", so no other model prices its session.
+        safe["session_models"] = {
+            session: _safe_label(model, scrub) or ""
+            for session, model in reversed(list(newest))
+        }
+    return safe
 
 
 def _safe_extra(value: Any, scrub: Scrub) -> dict[str, str]:
@@ -1169,9 +1194,9 @@ def _scrub_steps(
     expected_step_id = last_step_id + 1
     for step in steps:
         try:
-            candidate = json.loads(
-                scrub(json.dumps(step, ensure_ascii=False, separators=(",", ":")))
-            )
+            text = scrub(json.dumps(step, ensure_ascii=False, separators=(",", ":")))
+            # A lone surrogate, which no record can hold, becomes "?".
+            candidate = json.loads(text.encode("utf-8", "replace"))
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             raise ValueError("scrubber returned an invalid preview step") from exc
         if (

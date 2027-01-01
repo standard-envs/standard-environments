@@ -479,7 +479,7 @@ function BenchmarkDetailForDataset({
         aria-label="Benchmark views"
         data-docs-target="benchmark-tabs"
         tabIndex={-1}
-        className="flex items-center gap-1 border-b border-border-soft bg-panel/55 px-4 py-2 backdrop-blur"
+        className="flex items-center gap-1 border-b border-border-soft bg-panel px-4 py-2"
       >
         {(
           [
@@ -518,7 +518,7 @@ function BenchmarkDetailForDataset({
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Search
           <input
-            className="rounded border border-border bg-elev px-2 py-1 text-[12px] text-text"
+            className="rounded border border-field-border bg-elev px-2 py-1 text-[12px] text-text"
             value={search}
             placeholder="title or name"
             onChange={(event) => filter({ search: event.target.value })}

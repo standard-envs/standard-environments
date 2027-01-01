@@ -63,8 +63,8 @@ function refreshAfterUpdate(queryClient: QueryClient, userId: string, taskIds: r
   void queryClient.invalidateQueries({ queryKey: ["run-group-retry-state", userId] });
 }
 
-/** A dialog over the page, on document.body: a header's backdrop blur makes it the
- *  containing block of a fixed child, so the overlay would take its size and hide rows. */
+/** A dialog over the page, on document.body: a header with a blur or transform contains
+ *  its fixed children, so the overlay would take the header's size and hide rows. */
 function Overlay({
   label,
   dialogRef,
@@ -81,7 +81,7 @@ function Overlay({
       role="dialog"
       aria-label={label}
       aria-modal="true"
-      className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
+      className="fixed inset-0 z-50 grid place-items-center bg-scrim p-6"
       onKeyDown={(event) => {
         trapTab(event, dialogRef.current);
         if (event.key === "Escape") {
