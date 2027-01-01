@@ -67,9 +67,9 @@ function asStringList(value: unknown): string[] {
   return Array.isArray(value) ? value.map(asText).filter(Boolean) : [];
 }
 
-/** Parse an unknown array through a row parser, dropping invalid rows. */
+/** Count each invalid row or supplied non-array, leaving omitted lists empty. */
 function parseList<T>(raw: unknown, parse: (row: unknown) => T | null): { items: T[]; dropped: number } {
-  if (!Array.isArray(raw)) return { items: [], dropped: 0 };
+  if (!Array.isArray(raw)) return { items: [], dropped: raw === undefined ? 0 : 1 };
   const items = raw.flatMap((row) => {
     const parsed = parse(row);
     return parsed ? [parsed] : [];
@@ -154,7 +154,7 @@ function parseExcluded(row: unknown): ExcludedItem | null {
   };
 }
 
-/** Count accepted components for the summary and skipped top-level rows for the alert. */
+/** Count accepted components for the summary and invalid top-level lists or rows for the alert. */
 function parseConversion(raw: unknown) {
   if (!isRecord(raw)) return null;
   const parsedItems = parseList(raw.items, parseItem);
@@ -179,7 +179,7 @@ function parseConversion(raw: unknown) {
   };
 }
 
-/** Render a standalone, read-only Convert & Gaps view for an `EvalPlan`. */
+/** Render the standalone Convert & Gaps view. The Planner shell owns mounting and actions. */
 export function EvalPlannerConversion({
   plan, onRecompute, busy = false, onOpenBrief,
 }: EvalPlannerConversionProps) {

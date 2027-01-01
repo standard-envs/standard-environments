@@ -422,3 +422,17 @@ it("renders empty states for missing conversion, empty items, and empty filter r
   await user.click(within(filterGroup).getByRole("button", { name: /Unresolved gaps/ }));
   expect(screen.getByText("No components match this filter.")).toBeVisible();
 });
+
+it.each([
+  ["items", null, { excluded_items: [{ node_id: "archive" }] }, "archive"],
+  ["excluded_items", {}, { items: [conversionItem()] }, "GitHub API"],
+] as const)("reports malformed %s while keeping the other list visible", (field, value, other, label) => {
+  const plan = samplePlan({ ...other, [field]: value });
+  const { rerender } = render(<EvalPlannerConversion plan={plan} />);
+  expect(screen.getByText("1 conversion entry could not be displayed.")).toBeVisible();
+  expect(screen.getByText(label)).toBeVisible();
+
+  rerender(<EvalPlannerConversion plan={samplePlan(other)} />);
+  expect(screen.queryByText(/could not be displayed/)).not.toBeInTheDocument();
+  expect(screen.getByText(label)).toBeVisible();
+});
