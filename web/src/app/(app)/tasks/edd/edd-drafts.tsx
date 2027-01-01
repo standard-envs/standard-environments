@@ -107,6 +107,7 @@ export function useEddDrafts() {
       change(boardId, (draft) => ({ status: { ...draft.status, [part]: { busy: true } } }));
       try {
         await send();
+        // Clearing the whole part drops nothing newer: every control that edits it is disabled while it is busy.
         change(boardId, (draft) => ({
           [part]: part === "log" ? { ...draft.log, summary: "", what_broke: "", fix_plan: "", path_results: {} } : {},
           status: { ...draft.status, [part]: { saved: true } },

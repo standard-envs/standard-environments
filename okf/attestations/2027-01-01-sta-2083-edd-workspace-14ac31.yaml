@@ -43,3 +43,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because gcp-control-plane.md gained a sentence on when EDD marks its page load. Searched both notes for page_load, content mark, queryView, useMarkContent, time to content and EDD: no match. Did not read either note."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-2083-edd-workspace"
+  at: "2027-01-01T06:37:02.652345Z"
+  kind: reread
+  status: pass
+  method: "Read the EDD entry again after the edit and after the rebase beside the new Eval library entry, against edd-workspace.tsx (missing, openId) and isEddBoardId in edd-client.ts. Did not re-read the other entries."
+  details: "Said that an id no board can have reads as not found before any answer."

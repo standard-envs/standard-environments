@@ -10,7 +10,7 @@ import { Chip } from "@/components/ui/chip";
 import { Failure } from "@/components/workflow-refinement";
 import {
   createEddBoard, deleteEddBoard, type EddBoard, type EddBriefStage, fetchEddBoard,
-  fetchEddBoards, fetchEddTemplates, logEddIteration,
+  fetchEddBoards, fetchEddTemplates, isEddBoardId, logEddIteration,
   previewEddBrief, updateEddBoard,
 } from "@/data/edd-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -141,7 +141,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   }
   if (!boardsQuery.data) return <p role="status" className="font-mono text-[11px] text-faint">Loading EDD boards…</p>;
   const board = boardQuery.data;
-  const missing = !board && isEddNotFound(boardQuery.error);
+  // An id no board can have may be a crafted link, so nothing acts on it even before the read answers.
+  const missing = !board && (isEddNotFound(boardQuery.error) || Boolean(activeBoardId && !isEddBoardId(activeBoardId)));
+  const openId = missing ? null : activeBoardId;
   const draft = drafts.draftOf(activeBoardId ?? "");
 
   return (
@@ -160,11 +162,11 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             </label>
             {canWrite ? <button type="button" className="button-primary gap-1.5" onClick={() => setNewOpen(true)}><Plus className="size-3.5" aria-hidden="true" />New board</button> : null}
           </div>
-          {activeBoardId && !missing ? (
+          {openId ? (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <button type="button" className="button-secondary" onClick={() => setScaffoldOpen(true)}>Validate &amp; Compose</button>
               <button type="button" className="button-secondary" onClick={() => setBriefStage("design_and_build")}>Brief</button>
-              {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" onClick={() => setDeleting({ id: activeBoardId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
+              {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
             </div>
           ) : null}
         </div>
@@ -185,7 +187,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           <p>No EDD boards yet.</p>
           {canWrite ? <button type="button" className="button-primary" onClick={() => setNewOpen(true)}>Create your first board</button> : null}
         </div>
-      ) : !board && boardQuery.isError ? (
+      ) : missing || (!board && boardQuery.isError) ? (
         <Failure text={missing ? "Board not found." : eddErrorMessage(boardQuery.error, "Could not load board.")} onRetry={() => void boardQuery.refetch()} />
       ) : !board ? (
         <p role="status" className="font-mono text-[11px] text-faint">Loading board…</p>
@@ -226,8 +228,8 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           </div>
         </div>
       ) : null}
-      {scaffoldOpen && activeBoardId ? <EddScaffoldModal userId={userId} boardId={activeBoardId} onClose={() => setScaffoldOpen(false)} /> : null}
-      {briefStage && activeBoardId ? <EddBriefModal userId={userId} boardId={activeBoardId} stage={briefStage} onChangeStage={setBriefStage} onClose={() => setBriefStage(null)} /> : null}
+      {scaffoldOpen && openId ? <EddScaffoldModal userId={userId} boardId={openId} onClose={() => setScaffoldOpen(false)} /> : null}
+      {briefStage && openId ? <EddBriefModal userId={userId} boardId={openId} stage={briefStage} onChangeStage={setBriefStage} onClose={() => setBriefStage(null)} /> : null}
     </div>
   );
 }

