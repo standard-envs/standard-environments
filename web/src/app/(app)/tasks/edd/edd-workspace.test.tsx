@@ -31,6 +31,7 @@ const replaceState = window.history.replaceState.bind(window.history);
 
 const USER_ID = "user-edd-1";
 const REPO_SOURCE_ID = "ee5247d1-8c14-453b-aa9e-66bb475828a7";
+const GENERATE = "Generate board from repos";
 const ATTACHED_REPO = {
   id: "example-payments", name: "example/payments", source_kind: "tree", role: "target_repo", notes: "",
   source_id: REPO_SOURCE_ID, path: REPO_SOURCE_ID + "/branch/topic%2Fui",
@@ -129,6 +130,7 @@ function renderWorkspace(options?: {
 
 beforeEach(() => {
   useRepoSources.mockReset().mockReturnValue({
+    lookupState: "ready",
     data: [{
       source_id: REPO_SOURCE_ID, full_name: "example/payments", installation_id: 42, github_repo_id: 77,
       default_branch: "main", manifest_path: "se.toml", created_at: "2027-01-01T00:00:00Z",
@@ -179,6 +181,100 @@ describe("EddWorkspace", () => {
     expect(scan).toHaveBeenCalledWith("payments-eval", { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" });
   });
 
+  it("reviews every connected selection and generates the whole board after confirmation", /** Distinguish branches from folders. */ async () => {
+    const user = userEvent.setup();
+    const second = { ...ATTACHED_REPO, id: "second", path: REPO_SOURCE_ID + "/default/services/pay%20ments" };
+    const board = sampleBoard({ repos: [{ ...ATTACHED_REPO, name: "example/old" }, second] });
+    const read = vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(board);
+    const saved = { ...board, repos: [ATTACHED_REPO, second] };
+    const generate = vi.spyOn(eddClient, "generateEddBoard").mockImplementation(/** Return the saved board on refresh. */ async () => {
+      read.mockResolvedValue(saved);
+      return saved;
+    });
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    const opener = panel.getByRole("button", { name: GENERATE });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    const dialog = within(screen.getByRole("dialog", { name: GENERATE }));
+    expect(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(dialog.getByRole("button", { name: "Confirm generation" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(opener).toHaveFocus();
+    fireEvent.click(opener);
+    const review = within(screen.getByRole("dialog", { name: GENERATE }));
+    const rows = review.getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent(/example\/payments.*topic\/ui/);
+    expect(rows[0]).toHaveTextContent("Repository root");
+    expect(rows[1]).toHaveTextContent(/example\/payments.*Default branch.*services\/pay ments/);
+    expect(generate).not.toHaveBeenCalled();
+    fireEvent.click(review.getByRole("button", { name: "Confirm generation" }));
+    await waitFor(() => expect(panel.queryByText("example/old")).not.toBeInTheDocument());
+    expect(generate).toHaveBeenCalledExactlyOnceWith("payments-eval", { repos: [
+      { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" },
+      { repo_source_id: REPO_SOURCE_ID, folder: "services/pay ments" },
+    ] });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds the review through verification and requires a new review after a rename", /** Retained cache cannot authorize generation. */ async () => {
+    const available = useRepoSources.getMockImplementation()!();
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    const { rerender } = renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    const opener = panel.getByRole("button", { name: GENERATE });
+    fireEvent.click(opener);
+    const dialog = within(screen.getByRole("dialog", { name: GENERATE }));
+    const confirm = dialog.getByRole("button", { name: "Confirm generation" });
+    confirm.focus();
+    const retry = vi.fn();
+    for (const lookupState of ["waiting", "failed"]) {
+      useRepoSources.mockReturnValue({ ...available, lookupState, isError: true, error: new Error("Lookup failed"), refetch: retry });
+      rerender(<EddWorkspace userId={USER_ID} canWrite />);
+      expect(opener).toBeDisabled();
+      expect(confirm).toBeDisabled();
+      expect(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
+      expect(dialog.getByRole("listitem")).toHaveTextContent("example/payments");
+      expect(dialog.getByRole(lookupState === "waiting" ? "status" : "alert")).toBeVisible();
+    }
+    const retryButton = dialog.getByRole("button", { name: "Retry" });
+    retryButton.focus();
+    fireEvent.click(retryButton);
+    expect(retry).toHaveBeenCalledOnce();
+    useRepoSources.mockReturnValue(available);
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    expect(confirm).toBeEnabled();
+    expect(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    useRepoSources.mockReturnValue({ ...available, data: [{ ...available.data[0], full_name: "example/renamed" }] });
+    rerender(<EddWorkspace userId={USER_ID} canWrite />);
+    expect(confirm).toBeDisabled();
+    expect(dialog.getByRole("alert")).toHaveTextContent(/review/i);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(opener);
+    expect(within(screen.getByRole("dialog")).getByRole("listitem")).toHaveTextContent("example/renamed");
+  });
+
+  it.each([
+    [REPO_SOURCE_ID, "branch/other"],
+    [REPO_SOURCE_ID, "branch/topic%2Fui/sub"],
+    ["f9ab880b-bc77-4608-9cf9-e7fd5163c832", "branch/topic%2Fui"],
+  ])("rejects a new selection %s/%s during review", /** Board refresh changes one field. */ async (sourceId, path) => {
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    const { client } = renderWorkspace();
+    fireEvent.click(await screen.findByRole("button", { name: GENERATE }));
+    const confirm = screen.getByRole("button", { name: "Confirm generation" });
+    expect(confirm).toBeEnabled();
+    const available = useRepoSources.getMockImplementation()!();
+    useRepoSources.mockReturnValue({ ...available, data: [{ ...available.data[0], source_id: sourceId }] });
+    client.setQueryData(eddKeys.board(USER_ID, "payments-eval"), sampleBoard({
+      repos: [{ ...ATTACHED_REPO, source_id: sourceId, path: sourceId + "/" + path }],
+    }));
+    await waitFor(() => expect(confirm).toBeDisabled());
+    expect(screen.getByRole("alert")).toHaveTextContent(/review/i);
+  });
+
   it("confirms removal of a legacy attachment and refreshes the board and list", async () => {
     const legacy = { id: "portable-fixture", name: "Portable fixture", role: "template", path: "fixture", discovered: [] };
     const defaultScope = {
@@ -196,6 +292,8 @@ describe("EddWorkspace", () => {
 
     expect(panel.getByText("Default branch")).toBeVisible();
     expect(panel.getByText("services/pay ments")).toBeVisible();
+    expect(panel.getByRole("button", { name: GENERATE })).toBeDisabled();
+    expect(panel.getByText(/Portable fixture.*GitHub/)).toBeVisible();
     const removeButton = panel.getByRole("button", { name: "Remove repo Portable fixture" });
     fireEvent.click(removeButton);
     fireEvent.click(within(screen.getByRole("dialog", { name: "Remove repository" })).getByRole("button", { name: "Cancel" }));
@@ -203,6 +301,7 @@ describe("EddWorkspace", () => {
     fireEvent.click(removeButton);
     fireEvent.click(within(screen.getByRole("dialog", { name: "Remove repository" })).getByRole("button", { name: "Confirm removal" }));
     await waitFor(() => expect(panel.queryByText("Portable fixture")).not.toBeInTheDocument());
+    expect(panel.getByRole("button", { name: GENERATE })).toBeEnabled();
 
     expect(remove).toHaveBeenCalledWith("payments-eval", "portable-fixture");
     expect(client.getQueryData(eddKeys.board(USER_ID, "payments-eval"))).toEqual(updated);
@@ -211,25 +310,27 @@ describe("EddWorkspace", () => {
   });
 
   it("leaves a disconnected attachment removable", async () => {
-    useRepoSources.mockReturnValue({ data: [] });
+    useRepoSources.mockReturnValue({ lookupState: "ready", data: [] });
     vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
     renderWorkspace();
     const panel = within(await screen.findByRole("region", { name: "Repositories" }));
 
     expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeDisabled();
     expect(panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" })).toBeEnabled();
+    expect(panel.getByRole("button", { name: GENERATE })).toBeDisabled();
+    expect(panel.getByText(/example\/payments.*connected/)).toBeVisible();
   });
 
   it("offers Retry in the panel when the GitHub source lookup fails", async () => {
     const available = useRepoSources.getMockImplementation()!();
     const retry = vi.fn();
-    useRepoSources.mockReturnValue({ isPending: true });
+    useRepoSources.mockReturnValue({ lookupState: "waiting", isPending: true });
     const { rerender } = renderWorkspace();
     const panel = within(await screen.findByRole("region", { name: "Repositories" }));
     expect(panel.getByText("Loading GitHub repositories…")).toBeVisible();
     expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeDisabled();
 
-    useRepoSources.mockReturnValue({ isError: true, error: new Error("Connection lookup failed"), refetch: retry });
+    useRepoSources.mockReturnValue({ lookupState: "failed", isError: true, error: new Error("Connection lookup failed"), refetch: retry });
     rerender(<EddWorkspace userId={USER_ID} canWrite />);
     expect(panel.getByRole("alert")).toHaveTextContent("Connection lookup failed");
     fireEvent.click(panel.getByRole("button", { name: "Retry" }));
@@ -335,7 +436,7 @@ describe("EddWorkspace", () => {
   });
 
   it("links the empty GitHub picker to the repository settings route", async () => {
-    useRepoSources.mockReturnValue({ data: [] });
+    useRepoSources.mockReturnValue({ lookupState: "ready", data: [] });
     vi.spyOn(settingsSections, "settingsSectionHref").mockReturnValue("/settings/repositories");
     renderWorkspace();
 
@@ -357,6 +458,7 @@ describe("EddWorkspace", () => {
     fireEvent.change(path, { target: { value: "Unsaved path" } });
     fireEvent.click(screen.getByRole("button", { name: "Seed First" }));
     expect(panel.getByText("Save or discard unsaved board edits before changing repositories.")).toBeVisible();
+    expect(panel.getByRole("button", { name: GENERATE })).toBeDisabled();
     expect(remove).toBeDisabled();
     expect(scan).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Fake Data Specification"), { target: { value: "Seed draft" } });
