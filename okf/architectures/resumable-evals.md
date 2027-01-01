@@ -8,7 +8,7 @@ tags:
   - resumable-evals
   - record-replay
   - polling
-timestamp: "2026-12-31T00:00:00Z"
+timestamp: "2027-01-02T00:00:00Z"
 status: draft
 sources:
   - "packages/resumable-evals/pyproject.toml"
@@ -78,8 +78,8 @@ No part of the package re-checks state on a timer (Code rule 10):
 `--ready` and `--idle-wait` get `RESUMABLE_EVALS_TIMEOUT` and `RESUMABLE_EVALS_WAITER`, the waiter's
 path inside the environment. Its `file` mode blocks until a file matches a pattern, re-reading it
 only on inotify events, and watches the nearest existing ancestor of a directory not yet there.
-The `pids` mode needs Python 3.9 in the image. The Docker tests use it to wait for Postgres's `postmaster.pid`, and for
-the queue fixture's pending count. The harness never sees the waiter's variable.
+The `pids` mode needs Python 3.9 in the image. The Docker tests use the `file` mode to wait for
+Postgres's `postmaster.pid` and for the queue fixture's pending count. The harness never sees the waiter's variable.
 
 ## Tests
 

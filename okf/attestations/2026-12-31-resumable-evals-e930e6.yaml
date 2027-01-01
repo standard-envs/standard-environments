@@ -64,3 +64,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/adrs/adr-0131-resumable-evals-package.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T17:38:30.274512Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against the branch head: EventServer and its shutdown in model_proxy.py, the reap thread with exited.wait(10) in mcp_proxy.py, the wake event with on_diverge, on_live and one deadline in orchestrator.py, the one container-start check in environments.py, the waiter's pidfd and inotify modes with the Linux and Python 3.9 refusal, RESUMABLE_EVALS_TIMEOUT and RESUMABLE_EVALS_WAITER, --idle-wait with not_idle in settle_timeouts, and pytest --collect-only (88 tests, 15 in test_docker.py). Fixed the note saying the Docker tests use the pids mode; they use the file mode. The image builds, DESIGN.md's record and rebuild semantics, and rebuild behaviour beyond the tests were not checked."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T17:38:30.274512Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against the branch head: EventServer and its shutdown in model_proxy.py, the reap thread with exited.wait(10) in mcp_proxy.py, the wake event with on_diverge, on_live and one deadline in orchestrator.py, the one container-start check in environments.py, the waiter's pidfd and inotify modes with the Linux and Python 3.9 refusal, RESUMABLE_EVALS_TIMEOUT and RESUMABLE_EVALS_WAITER, --idle-wait with not_idle in settle_timeouts, and pytest --collect-only (88 tests, 15 in test_docker.py). Fixed the note saying the Docker tests use the pids mode; they use the file mode. The image builds, DESIGN.md's record and rebuild semantics, and rebuild behaviour beyond the tests were not checked."
