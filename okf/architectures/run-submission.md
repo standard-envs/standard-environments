@@ -2639,9 +2639,11 @@ A token's characters inside a base64url blob, such as a Codex reasoning record's
 still is. Masking (`scrubber.SHAPES` and the browser's redaction) keeps the policy's `\b`, so
 a key right after a `-` is still masked wherever run files are shown. Each 4 MiB window
 carries its 64 KiB overlap plus the byte before it, so a run at the overlap's start is judged
-beside its real neighbour. For dotenv templates, the scanner waits for a line ending or
-the end of the file before judging a partial binding that fits in the overlap. It checks
-longer fragments as they arrive. Before 2026-11-04 the scan used `\b`, which let a match start after
+beside its real neighbour. Dotenv templates have a separate line buffer. It holds up to
+64 KiB between windows and finishes the last line at end of file. On longer lines the
+scanner skips comments and nonsensitive assignments, remembers sensitive assignments
+across padding and keeps enough of a possible placeholder to check its ending.
+Before 2026-11-04 the scan used `\b`, which let a match start after
 a `-` inside such a blob and refused an import.
 
 The shared scanner searches each credential shape from its literal: a shape's leading

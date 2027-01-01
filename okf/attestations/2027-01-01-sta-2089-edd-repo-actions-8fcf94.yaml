@@ -136,3 +136,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the note bodies for run-submission, dotenv, LeakScan, secret scan, credential checks and content_scans. Checked matching passages against the partial dotenv binding change in run-submission. No template parsing rule changed here. Did not reread the remaining sections or their implementations."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T12:33:04.561222Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked duplicate scope rejection before source lookup, folder order and scan cleanup in repo_tree_scan, EDD grouping and forwarding in refinement_edd, and tree fields against companion b089fcf7. Checked the dotenv paragraphs of run-submission against LeakScan and _TemplateScan, including long bindings, comments and end of file. Did not reread the rest of run-submission."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T12:33:04.561222Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs. Checked duplicate scope rejection before source lookup, folder order and scan cleanup in repo_tree_scan, EDD grouping and forwarding in refinement_edd, and tree fields against companion b089fcf7. Checked the dotenv paragraphs of run-submission against LeakScan and _TemplateScan, including long bindings, comments and end of file. Did not reread the rest of run-submission."

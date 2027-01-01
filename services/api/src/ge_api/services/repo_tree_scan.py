@@ -293,6 +293,18 @@ class _Folder:
         return ExtractedRepoTree(self.files, warnings, False)
 
 
+def _select_folders(folders: list[str | None]) -> dict[tuple[str, ...], _Folder]:
+    """Validate each scope once and reserve one result per folder in request order."""
+    selected: dict[tuple[str, ...], _Folder] = {}
+    for folder in folders:
+        parts = _path_parts(folder) if folder else []
+        scope = tuple(parts)
+        if scope in selected:
+            raise ValueError("Duplicate repository folder")
+        selected[scope] = _Folder(_detector_root(parts))
+    return selected
+
+
 def extract_repo_tree(
     data: bytes | IO[bytes],
     *,
@@ -303,22 +315,24 @@ def extract_repo_tree(
 ) -> ExtractedRepoTree:
     """Validate a GitHub tarball and keep eligible text below the optional folder."""
     return _extract_repo_trees(
-        data, folders=[folder], budget=budget, max_files=max_files, max_chars=max_chars
+        data,
+        selected=_select_folders([folder]),
+        budget=budget,
+        max_files=max_files,
+        max_chars=max_chars,
     )[0]
 
 
 def _extract_repo_trees(
     data: bytes | IO[bytes],
     *,
-    folders: list[str | None],
+    selected: dict[tuple[str, ...], _Folder],
     budget: SourceArchiveBudget | None,
     max_files: int | None,
     max_chars: int | None,
 ) -> list[ExtractedRepoTree]:
     """Read each member once and charge every selected copy of its path and text."""
-    scopes = [_path_parts(folder) if folder else [] for folder in folders]
-    selected = {tuple(scope): _Folder(_detector_root(scope)) for scope in scopes}
-    depths = {len(scope) for scope in scopes}
+    depths = {len(scope) for scope in selected}
     root: str | None = None
     paths: dict[str, _ArchivePath] = {}
     with source_archive(data, budget=budget) as tar:
@@ -452,9 +466,7 @@ async def _scan_repo_trees(
     max_chars: int | None = None,
 ) -> list[ScannedRepoTree]:
     """Resolve and read one branch tip while the caller holds a scan slot."""
-    for folder in folders:
-        if folder:
-            _path_parts(folder)
+    selected = _select_folders(folders)
     if ref is not None:
         _path_parts(ref)
     source = await load_own_repo_source(session, principal, source_id)
@@ -474,7 +486,7 @@ async def _scan_repo_trees(
             partial(
                 _extract_repo_trees,
                 budget=budget,
-                folders=folders,
+                selected=selected,
                 max_files=max_files,
                 max_chars=max_chars,
             ),

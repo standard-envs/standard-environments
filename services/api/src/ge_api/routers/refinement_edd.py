@@ -378,6 +378,8 @@ async def _send_trees(
     """Hold the scan slot through delivery and keep refusal summaries private."""
     try:
         with repo_scans(session, principal, github) as scanner:
+            # The scan requires the caller's own connection. Refinement checks board
+            # ownership at write time, since a separate lookup could race deletion.
             body = await _tree_body(scanner, sent)
             try:
                 return await _change(

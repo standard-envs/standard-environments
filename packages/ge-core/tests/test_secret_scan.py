@@ -249,6 +249,90 @@ def test_dotenv_binding_across_scan_windows(
 
 
 @pytest.mark.parametrize(
+    ("start", "width", "last", "expected"),
+    [
+        (b"PASSWORD=", 65537, b"fixture\r\n", True),
+        (b"export 'PASSWORD' =", 130000, b'"fixture"', True),
+        (b"#PASSWORD=", 65537, b"fixture\n", False),
+        (b"PORT=", 130000, b"PASSWORD=fixture\r\n", False),
+        (b"PASSWORD=", 130000, b"${PASSWORD} # example\n", False),
+        (b"PASSWORD=changeme", 130000, b"# note\r\n", False),
+        (b"PASSWORD=changeme", 130000, b"more", True),
+        (b"PASSWORD=", 130000, b"", False),
+        (b"# comment", 130000, b"\rPASSWORD=fixture", True),
+    ],
+    ids=[
+        "literal-crlf",
+        "export-quoted-eof",
+        "comment",
+        "ordinary-key",
+        "placeholder",
+        "trailing-comment",
+        "suffix",
+        "empty",
+        "next-line",
+    ],
+)
+def test_long_template_line_keeps_its_context(
+    monkeypatch: pytest.MonkeyPatch,
+    start: bytes,
+    width: int,
+    last: bytes,
+    expected: bool,
+) -> None:
+    """Dropping a long line's key or comment changes the meaning of its suffix."""
+    monkeypatch.setattr(secret_scan, "_SCAN_BYTES", 65536)
+    scan = LeakScan(".env.sample", PLATFORM)
+    scan.feed(start.ljust(width))
+    scan.feed(last)
+    assert scan.close() is expected
+
+
+@pytest.mark.parametrize(
+    ("prefix", "fill", "ending", "expected"),
+    [
+        (b'PASSWORD="${', b"A", b':-}"', False),
+        (b"PASSWORD=<", b"a", b"> # example", False),
+        (b"PASSWORD='", b"x", b"'", False),
+        (b"PASSWORD=", b"*", b"more", True),
+        (b"PASSWORD=your-", b"b", b" # note", False),
+        (b'PASSWORD="', b"x", b" # note", True),
+        (b"PASSWORD", b" ", b"=fixture", True),
+        (b"APP", b"A", b"_PASSWORD=fixture", True),
+        (b"'APP", b"A", b"_PASSWORD'=fixture", True),
+        (b"export ", b" ", b"export PASSWORD=fixture", False),
+    ],
+    ids=[
+        "variable",
+        "brackets",
+        "quoted",
+        "literal",
+        "dummy",
+        "unclosed",
+        "key",
+        "long-key",
+        "long-quoted-key",
+        "repeated-export",
+    ],
+)
+def test_long_template_values_across_multiple_windows(
+    monkeypatch: pytest.MonkeyPatch,
+    prefix: bytes,
+    fill: bytes,
+    ending: bytes,
+    expected: bool,
+) -> None:
+    """Preserve the key and the value's ending across several full windows."""
+    monkeypatch.setattr(secret_scan, "_SCAN_BYTES", 65536)
+    scan = LeakScan(".env.example", PLATFORM)
+    scan.feed(prefix)
+    for _ in range(3):
+        scan.feed(fill * 65536)
+    scan.feed(ending)
+    assert scan.close() is expected
+
+
+@pytest.mark.parametrize(
     ("text", "found"),
     [
         (b"[pypi]\nusername = __token__\npassword =\n    opaque-value\n", True),

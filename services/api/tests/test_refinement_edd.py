@@ -849,13 +849,15 @@ async def test_generation_stops_inside_the_second_archive(
 
 
 @pytest.mark.parametrize("selection", [SELECTOR, {"repo_source_id": SOURCE}])
+@pytest.mark.parametrize("earlier", [False, True])
 async def test_generation_rejects_duplicate_selection_before_scanning(
-    boards: Boards, connected: _GitHub, selection: dict[str, str]
+    boards: Boards, connected: _GitHub, selection: dict[str, str], earlier: bool
 ) -> None:
     """A role, note or empty root folder cannot distinguish a repeated selection."""
     repeated = {**selection, "role": "template", "notes": "second"}
     repeated.setdefault("folder", "")
-    sent = {"repos": [selection, repeated]}
+    prefix = [{"repo_source_id": SECOND}] if earlier else []
+    sent = {"repos": [*prefix, selection, repeated]}
     answer = await boards.ask("POST", GENERATE, sent)
     assert (answer.status_code, connected.revoked, boards.calls) == (422, 0, [])
     assert boards.store.log == []

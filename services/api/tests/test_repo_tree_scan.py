@@ -300,6 +300,31 @@ def test_keeps_a_template_placeholder_split_across_scan_windows(
     assert tree.files == {".env.example": content.decode()}
 
 
+@pytest.mark.parametrize("width", [65537, 130000])
+def test_long_template_lines_across_archive_reads(
+    monkeypatch: pytest.MonkeyPatch, width: int
+) -> None:
+    """Omit the padded literal and keep both the comment and the placeholder."""
+    monkeypatch.setattr(secret_scan, "_SCAN_BYTES", 131072)
+    prefix = b"#" + b" " * (131072 - width - 2) + b"\n"
+    binding = prefix + b"PASSWORD=".ljust(width)
+    comment = prefix + b"#PASSWORD=".ljust(width) + b"fixture\r\n"
+    placeholder = binding + b"${PASSWORD}"
+    tree = scan.extract_repo_tree(
+        _archive(
+            {
+                ".env.example": binding + b"fixture",
+                ".env.sample": comment,
+                ".env.template": placeholder,
+            }
+        )
+    )
+    assert set(tree.files) == {".env.sample", ".env.template"}
+    assert tree.files[".env.sample"] == comment.decode()
+    assert tree.files[".env.template"] == placeholder.decode()
+    assert tree.warnings == ("Skipped matching files with detected credentials (1).",)
+
+
 def test_keeps_a_large_matching_file() -> None:
     """Pass complete eligible text to detectors within the archive budget."""
     text = "# generated code\n" * 16_000
@@ -405,6 +430,23 @@ async def github(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_GitHub]:
     service = _GitHub()
     async with service.client:
         yield service
+
+
+@pytest.mark.parametrize("folders", [[None, ""], ["app", "app"]])
+async def test_duplicate_scopes_fail_before_lookup(
+    session: AsyncSession, github: _GitHub, folders: list[str | None]
+) -> None:
+    """Reject duplicates before loading the source or reading the archive."""
+    lookup = AsyncMock(wraps=session.scalar)
+    with (
+        scan.repo_scans(
+            AsyncMock(wraps=session, scalar=lookup), _OWNER, github.app
+        ) as scanner,
+        pytest.raises(ValueError),
+    ):
+        await scanner(_SOURCE_ID, folders=folders)
+    assert github.archives == github.revoked == 0
+    lookup.assert_not_awaited()
 
 
 @pytest.mark.parametrize("ref", [None, "topic/ui"])
