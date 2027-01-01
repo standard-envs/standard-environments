@@ -26,6 +26,7 @@ const TARGETS = [
   { key: "tasks-build-agent", label: "Hub: Build with agent", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write", contextNotice: "Look in My benchmarks. The builder plugin must be installed and allow you to start a conversation or read a saved one." },
   { key: "tasks-evals", label: "Hub: Evals", href: "/tasks?section=evals", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-eval-library", label: "Hub: Eval library", href: "/tasks?section=eval-library", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-edd", label: "Hub: EDD", href: "/tasks?section=edd", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-agent-traces", label: "Hub: Workflows", href: "/tasks?section=workflows", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-refinements", label: "Hub: Refinements", href: "/tasks?section=refinements", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-custom-benchmarks", label: "Hub: My benchmarks", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },

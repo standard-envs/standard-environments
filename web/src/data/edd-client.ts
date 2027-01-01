@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { datasetJson } from "./dataset-client";
+import { datasetJson, DatasetRequestError } from "./dataset-client";
 
 // The hosted EDD whiteboard's records become front-end types here (ADR-0133).
 // The proxy answers dict[str, Any] and checks only the address, so a record keeps every key it arrived with.
@@ -11,14 +11,20 @@ const BOARD_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
 /** The proxy answers 422 for a port base outside this before it calls the service. */
 const portBaseSchema = z.number().int().min(1024).max(64500);
 
+/** Whether a board can have this id, which also makes it safe to put in a shell command. */
+export function isEddBoardId(boardId: string): boolean {
+  return BOARD_ID_RE.test(boardId);
+}
+
 /**
  * A board id the proxy will forward.
- * Throws before the request: the proxy answers 404 for anything else.
+ * Throws the 404 the proxy answers for anything else, before the request.
  */
 export function assertEddBoardId(boardId: string): string {
-  if (!BOARD_ID_RE.test(boardId)) {
-    throw new Error(
+  if (!isEddBoardId(boardId)) {
+    throw new DatasetRequestError(
       `invalid board id ${JSON.stringify(boardId)}; use lowercase letters, digits, '-' or '_'`,
+      404,
     );
   }
   return boardId;

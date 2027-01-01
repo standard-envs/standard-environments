@@ -28,18 +28,22 @@ describe("tasks sections", () => {
     expect(tasksSectionFrom("unknown")).toBe("benchmarks");
   });
 
-  it("places the Eval library core section directly after Evals with its target href", () => {
+  it("places the Eval library and EDD core sections directly after Evals with their target hrefs", () => {
     expect(CORE_TASKS_SECTIONS.map((section) => section.id)).toEqual([
       "benchmarks",
       "tasks",
       "evals",
       "eval-library",
+      "edd",
       "workflows",
       "refinements",
     ]);
     expect(CORE_TASKS_SECTIONS.find((section) => section.id === "eval-library")?.label).toBe("Eval library");
     expect(tasksSectionFrom("eval-library")).toBe("eval-library");
     expect(tasksSectionHref("eval-library")).toBe("/tasks?section=eval-library");
+    expect(CORE_TASKS_SECTIONS.find((section) => section.id === "edd")?.label).toBe("EDD");
+    expect(tasksSectionFrom("edd")).toBe("edd");
+    expect(tasksSectionHref("edd")).toBe("/tasks?section=edd");
   });
 
   it("resolves every registered benchmarks sub-tab and falls back to mine", () => {

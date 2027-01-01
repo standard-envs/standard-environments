@@ -627,7 +627,9 @@ lists and their pages (`selection-run.tsx`). Hub (`/tasks`) uses a left-sidebar 
 organization benchmark tabs mirrored in `?tab=`), Tasks (`?section=tasks`, `tasks-pane.tsx`,
 hosting Tasks, Drafts, Forks, and conditional teammates' organization tasks), Evals
 (`?section=evals`), Eval library (`?section=eval-library`, `eval-library.tsx`, showing the
-owner's dated eval tasks with filters), Workflows (`?section=workflows`, which shows
+owner's dated eval tasks with filters), EDD (`?section=edd`, `edd/edd-workspace.tsx`, Paths &
+Probes, Seed First, Agent Loop & Briefs, and read-only Board summary over the hosted EDD routes),
+Workflows (`?section=workflows`, which shows
 `AgentTraces` for every signed-in user), and Refinements (`?section=refinements`, `refinements.tsx`,
 also for every signed-in user; `?section=refinement-sessions` redirects there, while the `admin` role's
 collected runs moved to Settings → Plugins → Workflow refinement), plus any build-time deployment sections appended

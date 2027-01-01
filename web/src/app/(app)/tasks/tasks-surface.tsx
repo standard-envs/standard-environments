@@ -33,6 +33,7 @@ import type { ModuleCapabilities } from "@/modules/types";
 import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
 import { sectionVisibleTo } from "../settings/settings-sections";
 import { BenchmarksPane } from "./benchmarks-pane";
+import { EddWorkspace } from "./edd/edd-workspace";
 import { EvalLibrary } from "./eval-library";
 import { EvalsList } from "./evals-list";
 import { SelectionRun } from "./selection-run";
@@ -277,6 +278,7 @@ function IdentityTasksSurface({
     tasks: needsTasks ? tasksQuery.data?.total : undefined,
     evals: undefined,
     "eval-library": undefined,
+    edd: undefined,
     workflows: undefined,
     refinements: undefined,
   };
@@ -431,6 +433,8 @@ function IdentityTasksSurface({
         return <EvalsList userId={identity.userId} />;
       case "eval-library":
         return <EvalLibrary userId={identity.userId} />;
+      case "edd":
+        return <EddWorkspace userId={identity.userId} canWrite={capabilities.canWrite} />;
       case "workflows":
         return (
           <section aria-label="Workflows" className="min-h-0">
