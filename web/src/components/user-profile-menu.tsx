@@ -69,7 +69,7 @@ export function UserProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
   function closeAll(): void { setOpen(false); onNavigate?.(); }
   /** Switch between light and dark themes and persist the selection. */
   function selectTheme(next: "light" | "dark"): void { setTheme(next); applyTheme(next); }
-  /** Clear private caches and invoke sign-out before unmounting the popover form. */
+  /** Clear private caches and invoke signOutAccount (production overlay replaces the dev no-op stub). */
   async function handleSignOut(): Promise<void> { clearDocsRecovery(); clearBenchmarkSession(queryClient); await signOutAccount(); closeAll(); }
 
   return (

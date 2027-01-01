@@ -38,16 +38,17 @@ it("includes visible native disclosure summaries in focus wrapping", /** Keep di
 it("falls back to a visible shell trigger when the saved opener is detached", () => {
   const { rerender } = render(
     <div>
-      <button type="button">Opener</button>
-      <button type="button" data-mobile-nav-trigger>Menu</button>
+      <button key="opener" type="button">Opener</button>
+      <button key="menu" type="button" data-mobile-nav-trigger>Menu</button>
     </div>,
   );
   const opener = screen.getByRole("button", { name: "Opener" });
   rerender(
     <div>
-      <button type="button" data-mobile-nav-trigger>Menu</button>
+      <button key="menu" type="button" data-mobile-nav-trigger>Menu</button>
     </div>,
   );
+  expect(opener.isConnected).toBe(false);
   restoreVisibleFocus(opener);
   expect(screen.getByRole("button", { name: "Menu" })).toHaveFocus();
 });

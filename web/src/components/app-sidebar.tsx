@@ -28,8 +28,6 @@ import { activeTasksChildId, activeTasksTarget, isNavHrefActive, visibleNav } fr
 import { SITE_NAME } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
-const CORE_EXPLORE_HREFS = new Set(["/benchmarks", "/harnesses", "/mcp", "/campaigns"]);
-const ACCOUNT_SETTINGS_IDS = new Set(["profile", "credentials", "api-keys"]);
 const GROUP_LABEL_CLASS = "px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-faint";
 
 const WORKSPACE_ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -49,18 +47,15 @@ const SETTINGS_ICONS: Readonly<Record<string, LucideIcon>> = {
 export function groupSettingsSections(
   sections: readonly SettingsSectionMeta[],
 ): readonly { readonly heading: string; readonly items: readonly SettingsSectionMeta[] }[] {
-  const account: SettingsSectionMeta[] = [];
-  const workspace: SettingsSectionMeta[] = [];
-  const administration: SettingsSectionMeta[] = [];
+  const groups = { account: [] as SettingsSectionMeta[], workspace: [] as SettingsSectionMeta[], administration: [] as SettingsSectionMeta[] };
   for (const section of sections) {
-    if (ACCOUNT_SETTINGS_IDS.has(section.id)) account.push(section);
-    else if (section.audience === "admin" || section.audience === "owner") administration.push(section);
-    else workspace.push(section);
+    const key = section.group ?? (section.audience === "admin" || section.audience === "owner" ? "administration" : "workspace");
+    groups[key].push(section);
   }
   return [
-    { heading: "Account", items: account },
-    { heading: "Workspace", items: workspace },
-    { heading: "Administration", items: administration },
+    { heading: "Account", items: groups.account },
+    { heading: "Workspace", items: groups.workspace },
+    { heading: "Administration", items: groups.administration },
   ].filter(/** Omit groups with no visible sections for the active identity. */ (group) => group.items.length > 0);
 }
 
@@ -162,8 +157,8 @@ function SidebarContents({ backHref, onNavigate }: { backHref: string; onNavigat
   const coreSections = visibleTasks.filter(/** Select built-in Workspace sections. */ (s) => isCoreTasksSection(s.id));
   const extraSections = visibleTasks.filter(/** Select deployment-supplied sections. */ (s) => !isCoreTasksSection(s.id));
   const navItems = visibleNav(identity, capabilities).filter(/** Settings lives in the account popover. */ (item) => item.href !== "/settings");
-  const exploreItems = navItems.filter(/** Select core Explore catalogue links. */ (item) => CORE_EXPLORE_HREFS.has(item.href));
-  const extraNavItems = navItems.filter(/** Select deployment-supplied top-level links. */ (item) => !CORE_EXPLORE_HREFS.has(item.href));
+  const exploreItems = navItems.filter(/** Select Explore catalogue links declared in navigation metadata. */ (item) => item.group === "explore");
+  const extraNavItems = navItems.filter(/** Select deployment-supplied top-level links outside Explore. */ (item) => item.group !== "explore");
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-clip">

@@ -150,5 +150,10 @@ describe("sidebar route helpers", /** Cover all calling patterns of activeTasksT
     expect(isNavHrefActive("/harnesses", "/harnesses/versions/v-1")).toBe(true);
     expect(isNavHrefActive("/mcp", "/mcp-other")).toBe(false);
     expect(isNavHrefActive("/campaigns", "/benchmarks")).toBe(false);
+    const customNav = [
+      { href: "/catalog", label: "Catalog", group: "explore" as const, aliases: ["/legacy-catalog"], visible: () => true },
+    ];
+    expect(isNavHrefActive("/catalog", "/legacy-catalog/item-1", customNav)).toBe(true);
+    expect(isNavHrefActive("/catalog", "/other", customNav)).toBe(false);
   });
 });

@@ -16,6 +16,8 @@ import { EXTRA_NAV_ITEMS } from "@/lib/nav-extensions";
 export interface NavItem {
   href: string;
   label: string;
+  readonly group?: "explore";
+  readonly aliases?: readonly string[];
   visible: (identity: Identity, capabilities: ModuleCapabilities) => boolean;
 }
 
@@ -27,11 +29,13 @@ export const CORE_NAV: readonly NavItem[] = [
     // The benchmark hierarchy: domains/categories -> benchmarks -> tasks -> runs -> traces.
     href: "/benchmarks",
     label: "Benchmarks",
+    group: "explore",
+    aliases: ["/bench", "/trials"],
     visible: always,
   },
-  { href: "/harnesses", label: "Harnesses", visible: always },
-  { href: "/mcp", label: "MCP", visible: always },
-  { href: "/campaigns", label: "Campaigns", visible: always },
+  { href: "/harnesses", label: "Harnesses", group: "explore", visible: always },
+  { href: "/mcp", label: "MCP", group: "explore", visible: always },
+  { href: "/campaigns", label: "Campaigns", group: "explore", visible: always },
   {
     // Kept, and never shown (#2475). RouteStub reads this row, and a missing
     // row would open /review to every identity.
@@ -124,11 +128,8 @@ export function activeTasksChildId(section: TasksSectionMeta, activeTab: string 
   return fallback?.id ?? children[0]!.id;
 }
 
-/** Check whether an Explore or extension top-level route matches *pathname*. */
-export function isNavHrefActive(href: string, pathname: string): boolean {
-  if (pathname === href || pathname.startsWith(`${href}/`)) return true;
-  if (href === "/benchmarks") {
-    return pathname === "/bench" || pathname.startsWith("/bench/") || pathname === "/trials" || pathname.startsWith("/trials/");
-  }
-  return false;
+/** Check whether a navigation item's href or declared aliases match *pathname*. */
+export function isNavHrefActive(href: string, pathname: string, items: readonly NavItem[] = NAV): boolean {
+  const prefixes = [href, ...(items.find(/** Look up declared route aliases for *href*. */ (item) => item.href === href)?.aliases ?? [])];
+  return prefixes.some(/** Match an exact route or nested sub-route prefix. */ (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }

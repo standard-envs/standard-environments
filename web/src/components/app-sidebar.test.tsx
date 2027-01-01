@@ -28,7 +28,7 @@ vi.mock("@/app/(app)/tasks/traces/[groupId]/trace-group", () => ({
   TraceGroupView: ({ groupId }: { groupId: string }) => <div data-testid="trace-group">{groupId}</div>,
 }));
 
-import { AppSidebar } from "./app-sidebar";
+import { AppSidebar, groupSettingsSections } from "./app-sidebar";
 
 const WF = "f0000000-0000-4000-8000-000000000001";
 
@@ -316,6 +316,52 @@ describe("AppSidebar navigation", () => {
       expect(detail.parentElement).toHaveClass("empty:hidden");
     } finally {
       vi.doUnmock("@/components/shell-footer-extensions");
+      vi.resetModules();
+    }
+  });
+
+  it("classifies custom Settings groups and Explore nav items from registry metadata", async () => {
+    const grouped = groupSettingsSections([
+      { id: "custom-account", label: "Sessions", audience: "all", group: "account" },
+      { id: "custom-workspace", label: "Billing", audience: "write" },
+      { id: "custom-admin", label: "Audit", audience: "admin" },
+    ]);
+    expect(grouped.map(/** Extract group headings and section ids. */ (g) => [g.heading, g.items.map((s) => s.id)])).toEqual([
+      ["Account", ["custom-account"]],
+      ["Workspace", ["custom-workspace"]],
+      ["Administration", ["custom-admin"]],
+    ]);
+
+    vi.resetModules();
+    vi.doMock("@/lib/nav-extensions", () => ({
+      EXTRA_NAV_ITEMS: [
+        {
+          href: "/catalog",
+          label: "Catalog",
+          group: "explore" as const,
+          aliases: ["/legacy-catalog"],
+          visible: /** Always show the test Explore route. */ () => true,
+        },
+      ],
+    }));
+    try {
+      const { AppSidebar: MockedSidebar } = await import("./app-sidebar");
+      const { DocsProvider: MockedDocs } = await import("@/lib/docs-context");
+      const { IdentityProvider: MockedIdentityProvider } = await import("@/lib/identity");
+      navState.pathname = "/legacy-catalog/item-1";
+      navState.search = "";
+      render(
+        <MockedIdentityProvider initialIdentity={identityStore.PRESETS.contributor}>
+          <MockedDocs>
+            <MockedSidebar />
+          </MockedDocs>
+        </MockedIdentityProvider>,
+      );
+      const nav = within(screen.getByRole("complementary", { name: "Sidebar" })).getByRole("navigation", { name: "Main navigation" });
+      const exploreGroup = within(nav).getByText("Explore").parentElement!;
+      expect(within(exploreGroup).getByRole("link", { name: "Catalog" })).toHaveAttribute("aria-current", "page");
+    } finally {
+      vi.doUnmock("@/lib/nav-extensions");
       vi.resetModules();
     }
   });
