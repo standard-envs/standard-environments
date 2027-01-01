@@ -2548,6 +2548,9 @@ Each report history sizes its scrolling area to the header and first four rows.
 Scroll within the history to see older reports.
 The report picker and actions wrap together. Open and resolved issue counts
 stay visible when the reader folds [Issues](../strategy/ge-analyze-implementation.md).
+When a run's newest analysis is not ready and carries an error, the error renders
+in a focusable bounded scrolling region (`max-h-40`, `tabIndex={0}`) above the
+run's report history and report.
 
 Under Standard on a custom benchmark, SE Analyze keeps its rows and the open report while a
 rebuild's new page loads over REST (2026-12-23). `useKeptRows` lists the rows of the new stored
