@@ -392,10 +392,17 @@ int openat64(int dirfd, const char *path, int flags, ...) {
     return real_openat64(dirfd, path, flags, mode);
 }
 
+/* The pipe as a stream; closed if fdopen fails, or every failure would leak it. */
+static FILE *pipe_stream(int fd) {
+    FILE *f = fdopen(fd, "r");
+    if (!f) { int err = errno; close(fd); errno = err; }
+    return f;
+}
+
 FILE *fopen(const char *path, const char *mode) {
     if (is_random_dev(AT_FDCWD, path)) {
         int fd = random_dev_fd(strchr(mode, 'e') ? O_CLOEXEC : 0);
-        if (fd != -2) return fdopen(fd, "r");
+        if (fd != -2) return pipe_stream(fd);
     }
     REAL(fopen, fopen_fn);
     return real_fopen(path, mode);
@@ -404,7 +411,7 @@ FILE *fopen(const char *path, const char *mode) {
 FILE *fopen64(const char *path, const char *mode) {
     if (is_random_dev(AT_FDCWD, path)) {
         int fd = random_dev_fd(strchr(mode, 'e') ? O_CLOEXEC : 0);
-        if (fd != -2) return fdopen(fd, "r");
+        if (fd != -2) return pipe_stream(fd);
     }
     REAL(fopen64, fopen_fn);
     return real_fopen64(path, mode);

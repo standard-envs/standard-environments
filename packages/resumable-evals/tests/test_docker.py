@@ -844,3 +844,36 @@ def test_a_signal_to_the_random_device_feeder_does_not_end_its_stream(image):
         check=True,
     ).stdout
     assert out == "200000\n"
+
+
+def test_a_failed_fdopen_of_the_random_device_leaks_no_descriptor(image):
+    """When fopen's fdopen fails (no memory for the FILE), the shim closes the pipe's
+    read end, so failures leave none open; each feeder then closes its write end."""
+    script = (
+        "import ctypes, os\n"
+        "def read_ends():\n"
+        "    ends = set()\n"
+        "    for fd in os.listdir('/proc/self/fd'):\n"
+        "        try:\n"
+        "            pipe = os.readlink(f'/proc/self/fd/{fd}').startswith('pipe:')\n"
+        "            flags = open(f'/proc/self/fdinfo/{fd}').read().split()[3]\n"
+        "        except OSError:\n"
+        "            continue\n"
+        "        if pipe and int(flags, 8) & 3 == 0:\n"
+        "            ends.add(fd)\n"
+        "    return ends\n"
+        "libc = ctypes.CDLL(None); libc.fopen.restype = ctypes.c_void_p\n"
+        "before = read_ends()\n"
+        "got = [libc.fopen(b'/dev/urandom', b'r') for _ in range(50)]\n"
+        "print(got.count(None), len(read_ends() - before))"
+    )
+    preload = f"{RANDPIN}:/usr/local/lib/libnofdopen.so"
+    out = subprocess.run(
+        ["docker", "run", "--rm", "-e", f"LD_PRELOAD={preload}"]
+        + ["-e", "RESUMABLE_EVALS_SEED=0", "-e", "RESUMABLE_EVALS_RANDOM_DIR=/tmp/r"]
+        + [image, "python", "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out == "50 0\n"

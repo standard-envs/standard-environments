@@ -9,6 +9,7 @@ exit 1 at TIMEOUT. Standard library only; ``pids`` needs Python 3.9
 from __future__ import annotations  # runs on the image's Python, 3.8 included
 
 import ctypes
+import errno
 import os
 import re
 import select
@@ -70,6 +71,8 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
             nearest = os.path.dirname(nearest)
         if nearest != watched:  # a directory on the path appeared: watch closer to it
             if libc.inotify_add_watch(fd, nearest.encode(), mask) < 0:
+                if ctypes.get_errno() == errno.ENOENT:  # gone since isdir: look again
+                    continue
                 sys.exit(
                     f"waiter: inotify on {nearest}: {os.strerror(ctypes.get_errno())}"
                 )
