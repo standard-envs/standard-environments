@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import re
 import tarfile
+import threading
 import unicodedata
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import IO
+from typing import IO, Protocol
 from uuid import UUID
 
 import anyio
@@ -292,6 +295,49 @@ def extract_repo_tree(
     return ExtractedRepoTree(files, warnings, False)
 
 
+# STA-2089, 2027-01-01: three local scans retained trees through simulated delivery,
+# even for one owner. Reserve room for a second owner without a third reader.
+_SCAN_SLOTS = 2
+_SCANNING: set[str] = set()
+_SCAN_LOCK = threading.Lock()
+
+
+class RepoScanBusy(RuntimeError):
+    """The owner or the API process is already using its scan capacity."""
+
+
+@contextmanager
+def repo_scans(
+    session: AsyncSession, principal: Principal, github: GithubApp
+) -> Iterator[RepoScanner]:
+    """Reserve one owner's slot until the caller finishes using the scanned trees."""
+    owner = principal.user_id
+    with _SCAN_LOCK:
+        if owner in _SCANNING or len(_SCANNING) >= _SCAN_SLOTS:
+            raise RepoScanBusy
+        _SCANNING.add(owner)
+    try:
+        yield partial(_scan_repo_tree, session, principal, github)
+    finally:
+        with _SCAN_LOCK:
+            _SCANNING.remove(owner)
+
+
+class RepoScanner(Protocol):
+    """Read a selection using the connection and owner bound by repo_scans."""
+
+    async def __call__(
+        self,
+        source_id: UUID,
+        *,
+        folder: str | None = None,
+        ref: str | None = None,
+        expected_commit: str | None = None,
+    ) -> ScannedRepoTree:
+        """Authorize the owner and scan the selected branch tip."""
+        ...
+
+
 async def scan_repo_tree(
     session: AsyncSession,
     principal: Principal,
@@ -303,6 +349,23 @@ async def scan_repo_tree(
     expected_commit: str | None = None,
 ) -> ScannedRepoTree:
     """Authorize the owner and scan one GitHub archive at the selected branch tip."""
+    with repo_scans(session, principal, github) as scanner:
+        return await scanner(
+            source_id, folder=folder, ref=ref, expected_commit=expected_commit
+        )
+
+
+async def _scan_repo_tree(
+    session: AsyncSession,
+    principal: Principal,
+    github: GithubApp,
+    source_id: UUID,
+    *,
+    folder: str | None = None,
+    ref: str | None = None,
+    expected_commit: str | None = None,
+) -> ScannedRepoTree:
+    """Resolve and read one branch tip while the caller holds a scan slot."""
     if folder:
         _path_parts(folder)
     if ref is not None:

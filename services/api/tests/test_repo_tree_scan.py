@@ -448,7 +448,7 @@ async def test_revokes_token_when_the_archive_cannot_be_read(
 async def test_revokes_token_when_the_scan_is_cancelled(
     session: AsyncSession, github: _GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Close an interrupted archive and revoke the App token before returning."""
+    """Block overlap until cancellation releases the reader, token and slot."""
     opened, closed, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def stalled_archive(
@@ -462,6 +462,7 @@ async def test_revokes_token_when_the_scan_is_cancelled(
         finally:
             closed.set()
 
+    original = GithubApp.archive
     monkeypatch.setattr(GithubApp, "archive", stalled_archive)
     async with asyncio.timeout(0.8):
         task = asyncio.create_task(
@@ -469,11 +470,19 @@ async def test_revokes_token_when_the_scan_is_cancelled(
         )
         try:
             await opened.wait()
+            (overlap,) = await asyncio.gather(
+                scan.scan_repo_tree(session, _OWNER, github.app, UUID(int=999)),
+                return_exceptions=True,
+            )
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
         finally:
             finish.set()
     assert closed.is_set()
+    assert isinstance(overlap, scan.RepoScanBusy)
     assert github.revoked == 1
     assert not github.token_active
+    monkeypatch.setattr(GithubApp, "archive", original)
+    retried = await scan.scan_repo_tree(session, _OWNER, github.app, _SOURCE_ID)
+    assert retried.files == {"app/main.py": "pass\n"}

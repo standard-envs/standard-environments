@@ -23,7 +23,12 @@ from ge_api.services.live_changes import notify_refinement
 from ge_api.services.refinement_claim import OwnedWorkflows
 from ge_api.services.refinement_service import NOT_ACCEPTED
 from ge_api.services.repo_sources import RepoSourceNotFound, SourceUnavailable
-from ge_api.services.repo_tree_scan import scan_repo_tree
+from ge_api.services.repo_tree_scan import (
+    RepoScanBusy,
+    RepoScanner,
+    ScannedRepoTree,
+    repo_scans,
+)
 from ge_core.github_app import GithubFileMissing
 
 router = APIRouter(
@@ -91,10 +96,22 @@ class ScanRepoRequest(_Sent):
     notes: str = ""
 
 
+# STA-2089, 2027-01-01: local tests ran 101 scans on one board and sent 25.9 MB
+# for eight trees before a simulated refusal. Match the service's generation limits.
+_MAX_REPOS = 100
+_MAX_FILES = 5_000
+_MAX_CHARS = 8_000_000
+_SCAN_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_NO_BOARD,
+    422: {"description": "Invalid or oversized scan request, or service refusal"},
+    429: {"description": "The owner or API process is busy scanning repositories"},
+}
+
+
 class GenerateBoard(_Sent):
     """The repositories for whole-board generation."""
 
-    repos: list[ScanRepoRequest] = Field(min_length=1)
+    repos: list[ScanRepoRequest] = Field(min_length=1, max_length=_MAX_REPOS)
     include_agent_placeholder: bool = True
 
 
@@ -248,19 +265,10 @@ async def delete_board(
     )
 
 
-async def _scan(
-    sent: ScanRepoRequest, principal: SessionUser, session: DbSession, github: Github
-) -> dict[str, Any]:
-    """Read a branch tip under the caller's GitHub access and build a shelf entry."""
+async def _scan(scanner: RepoScanner, sent: ScanRepoRequest) -> ScannedRepoTree:
+    """Read a branch tip under the caller's GitHub access."""
     try:
-        tree = await scan_repo_tree(
-            session,
-            principal,
-            github,
-            sent.repo_source_id,
-            folder=sent.folder,
-            ref=sent.ref,
-        )
+        return await scanner(sent.repo_source_id, folder=sent.folder, ref=sent.ref)
     except RepoSourceNotFound:
         raise HTTPException(404, "Repository source not found") from None
     except (SourceUnavailable, GithubFileMissing):
@@ -274,6 +282,9 @@ async def _scan(
             422, "Invalid repository path, branch or archive."
         ) from None
 
+
+def _tree_payload(sent: ScanRepoRequest, tree: ScannedRepoTree) -> dict[str, Any]:
+    """Identify a shelf entry by connection, branch selection and folder."""
     # Escape branch slashes so they cannot move the folder boundary.
     branch = "default" if sent.ref is None else "branch/" + quote(sent.ref, safe="")
     path = f"{tree.source_id}/{branch}"
@@ -287,28 +298,66 @@ async def _scan(
     }
 
 
+async def _tree_body(
+    scanner: RepoScanner, sent: ScanRepoRequest | GenerateBoard
+) -> dict[str, Any]:
+    """Stop at the first tree that would exceed the service's generation budget."""
+    selections = sent.repos if isinstance(sent, GenerateBoard) else [sent]
+    repos = []
+    file_count = chars = 0
+    for selection in selections:
+        tree = await _scan(scanner, selection)
+        file_count += len(tree.files)
+        chars += sum(len(path) + len(text) for path, text in tree.files.items())
+        if file_count > _MAX_FILES or chars > _MAX_CHARS:
+            raise HTTPException(
+                422, "Repository scans exceed the board's file or text limit."
+            )
+        repos.append(_tree_payload(selection, tree))
+    if isinstance(sent, GenerateBoard):
+        return {
+            "repos": repos,
+            "include_agent_placeholder": sent.include_agent_placeholder,
+        }
+    return repos[0]
+
+
 async def _send_trees(
     principal: SessionUser,
     session: DbSession,
     refinement: Refinement,
+    github: Github,
     path: str,
-    body: dict[str, Any],
+    sent: ScanRepoRequest | GenerateBoard,
 ) -> dict[str, Any]:
-    """Keep service refusal summaries private because they could quote file contents."""
+    """Hold the scan slot through delivery and keep refusal summaries private."""
     try:
-        return await _change(
-            principal, session, refinement, "POST", path, body, missing=NO_SUCH_BOARD
-        )
-    except HTTPException as exc:
-        if exc.status_code in (402, 409, 422):
-            raise HTTPException(exc.status_code, NOT_ACCEPTED) from None
-        raise
+        with repo_scans(session, principal, github) as scanner:
+            body = await _tree_body(scanner, sent)
+            try:
+                return await _change(
+                    principal,
+                    session,
+                    refinement,
+                    "POST",
+                    path,
+                    body,
+                    missing=NO_SUCH_BOARD,
+                )
+            except HTTPException as exc:
+                if exc.status_code in (402, 409, 422):
+                    raise HTTPException(exc.status_code, NOT_ACCEPTED) from None
+                raise
+    except RepoScanBusy:
+        raise HTTPException(
+            429, "Repository scans are busy. Try again later."
+        ) from None
 
 
 @router.post(
     "/boards/{board_id}/repos/scan-repo",
     summary="Attach or refresh one GitHub repository on an EDD board",
-    responses={**_NO_BOARD, **_REFUSED},
+    responses=_SCAN_RESPONSES,
 )
 async def scan_repo(
     board_id: BoardId,
@@ -319,20 +368,20 @@ async def scan_repo(
     refinement: Refinement,
 ) -> dict[str, Any]:
     """Refresh the repository shelf without regenerating the board."""
-    tree = await _scan(sent, principal, session, github)
     return await _send_trees(
         principal,
         session,
         refinement,
+        github,
         f"/v1/edd/boards/{board_id}/repos/scan-tree",
-        tree,
+        sent,
     )
 
 
 @router.post(
     "/boards/{board_id}/generate",
     summary="Generate an EDD board from connected GitHub repositories",
-    responses={**_NO_BOARD, **_REFUSED},
+    responses=_SCAN_RESPONSES,
 )
 async def generate_board(
     board_id: BoardId,
@@ -343,13 +392,13 @@ async def generate_board(
     refinement: Refinement,
 ) -> dict[str, Any]:
     """Send the whole set once every repository has been authorized and scanned."""
-    repos = [await _scan(repo, principal, session, github) for repo in sent.repos]
     return await _send_trees(
         principal,
         session,
         refinement,
+        github,
         f"/v1/edd/boards/{board_id}/generate-from-trees",
-        {"repos": repos, "include_agent_placeholder": sent.include_agent_placeholder},
+        sent,
     )
 
 

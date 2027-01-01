@@ -16,3 +16,15 @@
   kind: reread
   status: pass
   method: "Reread ADR-0133 after integrating the planner changes. Compared default read and preview refusals and EDD notification timing with refinement_service and the EDD and planner routers."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T06:21:37.070504Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs against the shared scanner and archive reader, ownership and GitHub access checks, EDD limits and write flow. Compared aggregate and per-tree limits with the refinement service."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T06:21:37.070504Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs against the shared scanner and archive reader, ownership and GitHub access checks, EDD limits and write flow. Compared aggregate and per-tree limits with the refinement service."

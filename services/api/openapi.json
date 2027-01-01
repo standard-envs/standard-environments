@@ -14277,6 +14277,7 @@
             "items": {
               "$ref": "#/components/schemas/ScanRepoRequest"
             },
+            "maxItems": 100,
             "minItems": 1,
             "title": "Repos",
             "type": "array"
@@ -58723,7 +58724,10 @@
             "description": "Board not found, or refinement is not set up"
           },
           "422": {
-            "description": "The service refused this"
+            "description": "Invalid or oversized scan request, or service refusal"
+          },
+          "429": {
+            "description": "The owner or API process is busy scanning repositories"
           }
         },
         "summary": "Generate an EDD board from connected GitHub repositories",
@@ -58825,7 +58829,10 @@
             "description": "Board not found, or refinement is not set up"
           },
           "422": {
-            "description": "The service refused this"
+            "description": "Invalid or oversized scan request, or service refusal"
+          },
+          "429": {
+            "description": "The owner or API process is busy scanning repositories"
           }
         },
         "summary": "Attach or refresh one GitHub repository on an EDD board",

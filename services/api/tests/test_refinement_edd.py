@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -26,7 +27,7 @@ from test_repo_tree_scan import _ACCESS, _ARCHIVE, _SHA, _archive, _GitHub
 from ge_api import deps
 from ge_api.db.tables import RepoSource
 from ge_api.routers import refinement_edd
-from ge_api.services import refinement_service
+from ge_api.services import refinement_service, repo_tree_scan
 from ge_api.services.refinement_service import RefinementService
 from ge_api.settings import ApiSettings
 from ge_core import github_app
@@ -684,3 +685,82 @@ async def test_sibling_branch_and_folder_keep_distinct_identities(
         f"{SOURCE}/branch/topic/ui/app",
     ]
     assert paths[1] == paths[0][::-1]
+
+
+async def test_scan_capacity_covers_the_board_write(
+    boards: Boards, connected: _GitHub
+) -> None:
+    """One owner cannot fill both slots or start another scan while sending trees."""
+    first, second, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def hold(request: httpx.Request) -> httpx.Response:
+        """Keep two owners' trees in flight until the exercise ends."""
+        if len(boards.calls) <= 2:
+            (first if len(boards.calls) == 1 else second).set()
+            await release.wait()
+        return _ok(request)
+
+    for row in boards.store.rows:
+        if isinstance(row, RepoSource) and row.source_id == UUID(SECOND):
+            row.owner_id = SHAREE.user_id
+    boards.answer = hold
+    generate = {"repos": [{"repo_source_id": SECOND}]}
+    async with asyncio.timeout(0.9), asyncio.TaskGroup() as tasks:
+        try:
+            scan = tasks.create_task(boards.ask("POST", SCAN, SELECTOR))
+            await first.wait()
+            other = tasks.create_task(
+                boards.ask("POST", GENERATE, generate, who=SHAREE)
+            )
+            await second.wait()
+            full = await boards.ask("POST", SCAN, SELECTOR, who=ADMIN)
+            scan.cancel()
+            await asyncio.gather(scan, return_exceptions=True)
+            busy = await boards.ask(
+                "POST", SCAN, {"repo_source_id": SECOND}, who=SHAREE
+            )
+            again = await boards.ask("POST", SCAN, SELECTOR)
+        finally:
+            release.set()
+    assert (full.status_code, busy.status_code, again.status_code) == (429, 429, 200)
+    assert other.result().status_code == 200
+    assert boards.store.log.count("read") == 3
+    assert connected.revoked == 3
+    assert boards.store.log.count("notify refinement_evals:owner") == 1
+
+
+async def test_generation_rejects_too_many_selections_before_github(
+    boards: Boards, connected: _GitHub
+) -> None:
+    """Do not start fetching a board the service cannot accept."""
+    sent = {"repos": [SELECTOR] * 101}
+    answer = await boards.ask("POST", GENERATE, sent)
+    assert (answer.status_code, connected.archives, boards.calls) == (422, 0, [])
+
+
+@pytest.mark.parametrize(
+    ("path", "count", "size", "scans"),
+    [(GENERATE, 1667, 0, 3), (GENERATE, 16, 166_666, 3), (SCAN, 32, 250_000, 1)],
+)
+async def test_stops_at_the_first_tree_over_budget(
+    boards: Boards,
+    connected: _GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    count: int,
+    size: int,
+    scans: int,
+) -> None:
+    """Count paths as well as contents before sending a scan or a whole board."""
+    files = dict.fromkeys((f"src/module_{i}.py" for i in range(count)), "x" * size)
+
+    def extracted(*args: Any, **kwargs: Any) -> repo_tree_scan.ExtractedRepoTree:
+        """Return a full file map without building a large tarball."""
+        return repo_tree_scan.ExtractedRepoTree(files, (), False)
+
+    monkeypatch.setattr(repo_tree_scan, "extract_repo_tree", extracted)
+    generation = {"repos": [SELECTOR] * 4}
+    sent = SELECTOR if path == SCAN else generation
+    answer = await boards.ask("POST", path, sent)
+    assert (answer.status_code, connected.archives, boards.calls) == (422, scans, [])
+    assert connected.revoked == scans

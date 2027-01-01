@@ -14,6 +14,7 @@ related:
   - "okf/adrs/adr-0121-committed-eval-reads.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-2056"
+  - "https://linear.app/standard-environments/issue/STA-2089"
 ---
 
 # ADR-0131: Scan a connected GitHub repository at its branch tip
@@ -34,3 +35,9 @@ caller. Files with detected credentials are left out so returned text comes from
 pinned commit. The scanner runs without a checkout and leaves no files on disk.
 The scanner uses the shared archive expansion and tree-entry limits. If either limit
 is exceeded, the scan fails. Each successful scan returns `truncated: false`.
+
+An archive limit applies to one reader. To bound simultaneous readers and retained
+trees, each API process admits one scan request per owner and two in total. Both
+`scan_repo_tree` and the multi-repository `repo_scans` context reserve capacity
+before looking up a connection. They raise `RepoScanBusy` without queuing and
+release the slot on exit, including cancellation.
