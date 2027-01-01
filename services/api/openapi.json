@@ -2230,6 +2230,22 @@
         "title": "AppendOwnedTasks",
         "type": "object"
       },
+      "ArtifactWrite": {
+        "additionalProperties": false,
+        "description": "Identify one owner request across retries.",
+        "properties": {
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "title": "ArtifactWrite",
+        "type": "object"
+      },
       "AttemptFailureRead": {
         "description": "Structured failure of an attempt: phase, stable code, bounded detail (166).",
         "properties": {
@@ -9887,6 +9903,34 @@
           "decision"
         ],
         "title": "DecisionCreate",
+        "type": "object"
+      },
+      "DeleteEvalArtifact": {
+        "additionalProperties": false,
+        "description": "Confirm removal of one exact revision.",
+        "properties": {
+          "confirm": {
+            "const": true,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "expected_version": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expected Version",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "confirm",
+          "expected_version"
+        ],
+        "title": "DeleteEvalArtifact",
         "type": "object"
       },
       "DeletionConfirm": {
@@ -32276,6 +32320,81 @@
         ],
         "title": "SandboxStage",
         "type": "string"
+      },
+      "SaveEvalPlan": {
+        "additionalProperties": false,
+        "description": "Select a draft version and the contents of its saved copy.",
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "expected_version": {
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "gym_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gym Id"
+          },
+          "include_scaffold": {
+            "default": true,
+            "title": "Include Scaffold",
+            "type": "boolean"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "state_pack_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Pack Id"
+          },
+          "world": {
+            "anyOf": [
+              {
+                "enum": [
+                  "captured",
+                  "invented"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "World"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_version"
+        ],
+        "title": "SaveEvalPlan",
+        "type": "object"
       },
       "SavedLogin-Input": {
         "additionalProperties": false,
@@ -58737,6 +58856,210 @@
         ]
       }
     },
+    "/refinement/eval-artifacts/eval-builds/{task_id}/save": {
+      "post": {
+        "description": "Save the owner's selected Eval library task.",
+        "operationId": "saveEvalBuildArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Saveevalbuildartifact",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "A signed-in browser session is required"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "newer_version"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "summary",
+                            "version"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A newer draft, a refusal sentence or request_conflict, artifact_unavailable, artifact_in_use, revision_changed"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Save Eval Build Artifact",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-artifacts/eval-plans/{plan_id}/save": {
+      "post": {
+        "description": "Save a copy of the owner's selected draft version.",
+        "operationId": "saveEvalPlanArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveEvalPlan"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Saveevalplanartifact",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "A signed-in browser session is required"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "newer_version"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "summary",
+                            "version"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A newer draft, a refusal sentence or request_conflict, artifact_unavailable, artifact_in_use, revision_changed"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Save Eval Plan Artifact",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/eval-artifacts/{section}/{id}": {
       "get": {
         "description": "Read the current manifest for one saved artifact.",
@@ -58873,6 +59196,123 @@
           }
         },
         "summary": "Download Eval Artifact",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-artifacts/{section}/{id}/delete": {
+      "post": {
+        "description": "Delete the saved copy at the revision the owner confirmed.",
+        "operationId": "deleteEvalArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "enum": [
+                "eval-plans",
+                "edd",
+                "state-packs",
+                "eval-builds"
+              ],
+              "title": "Section",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteEvalArtifact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Deleteevalartifact",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "A signed-in browser session is required"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "newer_version"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "summary",
+                            "version"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A newer draft, a refusal sentence or request_conflict, artifact_unavailable, artifact_in_use, revision_changed"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Delete Eval Artifact",
         "tags": [
           "refinement"
         ]

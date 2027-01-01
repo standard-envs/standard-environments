@@ -108,6 +108,7 @@ STA-1871 (2026-12-29) adds two operations tagged `refinement`, both called from 
 
 STA-2067 adds four GETs under `/refinement/eval-artifacts`. The list, manifest and
 file preview are `api-read`. The gzip download is `file-or-stream`.
+STA-2084 adds three `write` POSTs there for plan saves, build saves and confirmed deletion.
 
 STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as a `refinement` page read from `web/src/data/refinement-client.ts` (`page-read`).
 

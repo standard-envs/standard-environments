@@ -1,9 +1,10 @@
-"""Saved Eval library reads across the signed service boundary."""
+"""Saved Eval library requests across the signed service boundary."""
 
 from __future__ import annotations
 
 import asyncio
 import gzip
+import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -11,15 +12,21 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from starlette.types import Message
+from test_refinement_presses import Presses
+from test_refinement_presses import world as presses
 from test_refinement_routes import OWNER, SERVICE_URL, STRANGER, World, _claim, world
 from test_workflow_archive import Body
 
 from ge_api import deps
 from ge_api.routers import refinement
-from ge_api.services.refinement_service import RefinementService
+from ge_api.services.refinement_service import (
+    NOT_ACCEPTED,
+    UNAVAILABLE,
+    RefinementService,
+)
 from ge_api.settings import ApiSettings
 
-__all__ = ["world"]
+__all__ = ["presses", "world"]
 
 ROOT = "/refinement/eval-artifacts"
 REV = "b" * 64
@@ -252,3 +259,235 @@ def test_artifact_clients_can_receive_refusal_sentences() -> None:
     detail = f"{ROOT}/{{section}}/{{id}}"
     for path in (ROOT, detail, f"{detail}/file", f"{detail}/archive"):
         assert "content" not in paths[path]["get"]["responses"]["422"]
+
+
+REQUEST = {"request_id": "92869790-1d58-4e0b-aa69-8b696977a42c"}
+TASK = "cd14d2fa-f954-5a59-9c54-2d8aba279e27"
+PLAN = f"{ROOT}/eval-plans/plan_1/save"
+BUILD = f"{ROOT}/eval-builds/{TASK}/save"
+DELETE = f"{PACK}/delete"
+DRAFT = {**REQUEST, "expected_version": 0}
+REMOVE = {**REQUEST, "confirm": True, "expected_version": REV}
+WRITES: list[tuple[str, dict[str, Any]]] = [
+    (PLAN, DRAFT),
+    (BUILD, REQUEST),
+    (DELETE, REMOVE),
+]
+TOLD = ["call", f"notify refinement_evals:{OWNER.user_id}", "commit"]
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "receipt"),
+    [
+        (PLAN, DRAFT, {"section": "eval-plans", "id": "plan_1", "revision": REV}),
+        (BUILD, REQUEST, {"section": "eval-builds", "id": TASK, "revision": REV}),
+        (
+            DELETE,
+            REMOVE,
+            {
+                "section": "state-packs",
+                "id": "pack.v1",
+                "revision": REV,
+                "blobs_removed": 1,
+                "freed_bytes": 40,
+            },
+        ),
+    ],
+)
+@pytest.mark.parametrize("changed", [True, False])
+async def test_owner_writes(
+    presses: Presses,
+    path: str,
+    body: dict[str, Any],
+    receipt: dict[str, Any],
+    changed: bool,
+) -> None:
+    """Refresh only the signed owner, even without a change header."""
+    headers = {"X-Refinement-Changed": "evals"} if changed else {}
+    presses.answer = lambda _: httpx.Response(200, json=receipt, headers=headers)
+    reply = await presses.press(OWNER, path, body)
+
+    assert (reply.status_code, reply.json()) == (200, receipt)
+    (call,) = presses.calls
+    assert (call.method, str(call.url)) == (
+        "POST",
+        SERVICE_URL + path.replace("/refinement/", "/v1/"),
+    )
+    assert json.loads(call.content) == body
+    claim = _claim(call)
+    assert (claim["sub"], claim["owner"], claim["may_act"], claim["workflows"]) == (
+        OWNER.user_id,
+        OWNER.user_id,
+        True,
+        [],
+    )
+    assert presses.store.log == TOLD
+
+
+async def test_save_choices_and_revision_alias(presses: Presses) -> None:
+    """Preserve an explicit null pack and normalize both aliases."""
+    choices = {
+        **DRAFT,
+        "artifact_id": "plan.v2",
+        "gym_id": "shop",
+        "world": "invented",
+        "include_scaffold": False,
+    }
+    presses.answer = lambda _: httpx.Response(
+        200, json={"section": "eval-plans", "id": "plan.v2", "revision": REV}
+    )
+    await presses.press(OWNER, PLAN, {**choices, "state_pack": "pack.v1"})
+    await presses.press(OWNER, PLAN, {**choices, "state_pack_id": None})
+    await presses.press(OWNER, DELETE, {**REQUEST, "confirm": True, "revision": REV})
+    assert [json.loads(call.content) for call in presses.calls] == [
+        {**choices, "state_pack_id": "pack.v1"},
+        {**choices, "state_pack_id": None},
+        REMOVE,
+    ]
+
+
+@pytest.mark.parametrize(("path", "body"), WRITES)
+async def test_writes_require_browser_session(
+    presses: Presses, path: str, body: dict[str, Any]
+) -> None:
+    """A key, an anonymous browser and a disabled service must not reach a write."""
+    app = _app(presses)
+    app.state.services = presses.services
+    app.state.services.identity = Mock(authenticate=AsyncMock(return_value=None))
+    app.dependency_overrides[deps.get_session] = lambda: presses.store
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        assert (await client.post(path, json=body)).status_code == 401
+    key = await presses.press(OWNER, path, body, Authorization="Bearer se_live")
+    assert key.status_code == 403
+    presses.settings["refinement_service_url"] = ""
+    assert (await presses.press(OWNER, path, body)).status_code == 404
+    assert presses.store.log == []
+
+
+async def test_invalid_writes_stay_local(presses: Presses) -> None:
+    """Reject unsafe paths, coerced values, ambiguous revisions and extra fields."""
+    app = _app(presses)
+    app.state.services = presses.services
+    app.dependency_overrides[deps.get_session] = lambda: presses.store
+    app.dependency_overrides[deps.get_current_user] = lambda: OWNER
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for path, body in [
+            (PLAN.replace("plan_1", "bad.name"), DRAFT),
+            (PLAN.replace("plan_1", "a%23tag"), DRAFT),
+            (BUILD.replace(TASK, "bad"), REQUEST),
+            (DELETE.replace("pack.v1", "_bad"), REMOVE),
+            (DELETE.replace("state-packs", "other"), REMOVE),
+            (PLAN, REQUEST),
+            (PLAN, {**DRAFT, "expected_version": -1}),
+            (PLAN, {**DRAFT, "expected_version": True}),
+            (PLAN, {**DRAFT, "world": "unknown"}),
+            (PLAN, {**DRAFT, "include_scaffold": "false"}),
+            (PLAN, {**DRAFT, "state_pack": "one", "state_pack_id": "two"}),
+            (DELETE, {**REMOVE, "revision": REV}),
+            (DELETE, {**REMOVE, "expected_version": REV.upper()}),
+            (DELETE, {**REMOVE, "expected_version": "a"}),
+            *(
+                (DELETE, {**REMOVE, "confirm": value})
+                for value in (False, 1, 1.0, "true")
+            ),
+            *((route, {**sent, "owner": "someone"}) for route, sent in WRITES),
+            *((route, {**sent, "request_id": "bad"}) for route, sent in WRITES),
+        ]:
+            response = await client.post(path, json=body)
+            assert response.status_code == 422, (path, body)
+            assert isinstance(response.json()["detail"], list)
+    assert presses.store.log == []
+
+
+@pytest.mark.parametrize(("path", "body"), WRITES)
+@pytest.mark.parametrize("changed", [True, False])
+async def test_unreadable_success_refreshes_once(
+    presses: Presses, path: str, body: dict[str, Any], changed: bool
+) -> None:
+    """A stored change may have lost its receipt."""
+    headers = {"X-Refinement-Changed": "evals"} if changed else {}
+    presses.answer = lambda _: httpx.Response(200, content=b"{", headers=headers)
+    reply = await presses.press(OWNER, path, body)
+    assert (reply.status_code, reply.json()) == (503, {"detail": UNAVAILABLE})
+    assert presses.store.log == TOLD
+
+
+@pytest.mark.parametrize(("path", "body"), WRITES)
+async def test_write_refusals(
+    presses: Presses, path: str, body: dict[str, Any]
+) -> None:
+    """Distinguish missing resources, bad requests and storage outages."""
+    app = _app(presses)
+    app.state.services = presses.services
+    app.dependency_overrides[deps.get_session] = lambda: presses.store
+    app.dependency_overrides[deps.get_current_user] = lambda: STRANGER
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for status, error, detail in [
+            (404, "not_found", "Eval artifact not found"),
+            (409, "request_conflict", "request_conflict"),
+            (409, "artifact_in_use", "artifact_in_use"),
+            (409, "artifact_unavailable", "artifact_unavailable"),
+            (409, "revision_changed", "revision_changed"),
+            (409, "unknown", NOT_ACCEPTED),
+            (422, "bad_request", NOT_ACCEPTED),
+            (503, "unavailable", UNAVAILABLE),
+        ]:
+            response = httpx.Response(status, json={"error": error})
+            presses.answer = lambda _, reply=response: reply
+            answer = await client.post(path, json=body)
+            assert (answer.status_code, answer.json()) == (status, {"detail": detail})
+            assert _claim(presses.calls[-1])["owner"] == STRANGER.user_id
+    assert [event for event in presses.store.log if event != "call"] == [
+        f"notify refinement_evals:{STRANGER.user_id}",
+        "commit",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("summary", "shown"),
+    [
+        (None, NOT_ACCEPTED),
+        ("/private/value", NOT_ACCEPTED),
+        ("Reload the draft.", "Reload the draft."),
+    ],
+)
+async def test_stale_plan_keeps_version(
+    presses: Presses, summary: str | None, shown: str
+) -> None:
+    """The editor needs a revision number without private service details."""
+    conflict = {"error": "newer_version", "version": 7}
+    sent = {**conflict, "summary": summary} if summary else conflict
+    presses.answer = lambda _: httpx.Response(409, json=sent)
+    reply = await presses.press(OWNER, PLAN, DRAFT)
+    assert (reply.status_code, reply.json()) == (
+        409,
+        {"detail": {**conflict, "summary": shown}},
+    )
+    assert presses.store.log == ["call"]
+
+
+def test_write_clients_accept_conflicts_and_both_validation_forms() -> None:
+    """Document both sentence and structured conflicts."""
+    app = FastAPI()
+    app.include_router(refinement.router)
+    paths = app.openapi()["paths"]
+    for suffix in (
+        "eval-plans/{plan_id}/save",
+        "eval-builds/{task_id}/save",
+        "{section}/{id}/delete",
+    ):
+        assert f"{ROOT}/{suffix}" in paths
+        responses = paths[f"{ROOT}/{suffix}"]["post"]["responses"]
+        assert {"401", "403", "404", "409", "422", "503"} <= responses.keys()
+        assert "content" not in responses["422"]
+        schema = responses["409"]["content"]["application/json"]["schema"]
+        choices = schema["properties"]["detail"]["oneOf"]
+        assert {item["type"] for item in choices} == {"object", "string"}
+        structured = next(item for item in choices if item["type"] == "object")
+        assert structured["properties"]["version"]["type"] == "integer"

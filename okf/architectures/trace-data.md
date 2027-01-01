@@ -972,6 +972,26 @@ gets 401. Missing and foreign artifacts both give 404. A changed revision or
 unavailable artifact gives 409, invalid selectors give 422 and a service outage
 before streaming gives 503. Discard a download that breaks off.
 
+On every lane, the following POSTs under `/refinement/eval-artifacts` require
+a browser session (API keys get 403). The app signs for the caller as acting
+owner with no workflows. Send a UUID `request_id` and reuse it with the same
+body to retry a lost response. Extra fields and duplicate aliases give 422.
+
+- `/eval-plans/{plan_id}/save` takes the draft's nonnegative integer
+  `expected_version`. Plan IDs match `^[a-z0-9][a-z0-9_-]*$`. Optional fields
+  are `artifact_id`, `include_scaffold` (default true), `gym_id`, `world`
+  (`captured` or `invented`) and `state_pack_id` (alias `state_pack`).
+  Omit the pack to use the draft's link or send null to save without it.
+- `/eval-builds/{task_id}/save` takes a task UUID and just the request ID.
+- `/{section}/{id}/delete` takes `confirm` set to JSON true and the manifest's
+  64 lowercase hexadecimal digits as `expected_version` (alias `revision`).
+
+On 409, `detail` carries `error: newer_version`, an integer `version` and a safe
+`summary` for a stale draft with a version number. Other conflicts give a
+sentence or a code (`request_conflict`, `artifact_unavailable`, `artifact_in_use`,
+`revision_changed`). An unreadable success gives 503 and still sends the
+[owner's eval notice](live-events.md).
+
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
 UUID for owner-only isolation, and refreshes live on `refinement_evals:<user_id>`. Missing
