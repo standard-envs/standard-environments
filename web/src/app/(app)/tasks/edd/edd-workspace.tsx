@@ -57,7 +57,6 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const boardsQuery = useQuery({ queryKey: eddKeys.boards(userId), queryFn: ({ signal }) => fetchEddBoards(signal), retry: false });
   // Live updates invalidate only stored board queries, never preview queries.
   useLiveSubjects([liveSubject.refinementEvals(userId)], eddKeys.all(userId));
-  useMarkContent(queryView(boardsQuery, { keepsData: true }) === "content");
 
   const boards = boardsQuery.data?.boards ?? [];
   // The list is newest first, so a save elsewhere must not move the page to another board.
@@ -71,6 +70,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
     queryFn: ({ signal }) => fetchEddBoard(activeBoardId!, signal),
     enabled: Boolean(activeBoardId), retry: false,
   });
+  useMarkContent([boardsQuery, ...(activeBoardId ? [boardQuery] : [])].every((query) => queryView(query, { keepsData: true }) === "content"));
 
   /** Show a board and view by naming them in the URL, without adding a history entry. */
   const show = (boardId: string | null, nextView: EddView) => replaceUrl(eddUrl(window.location.search, boardId, nextView));

@@ -8,6 +8,8 @@ import { DatasetRequestError } from "@/data/dataset-client";
 import * as eddClient from "@/data/edd-client";
 import type { EddBoard } from "@/data/edd-client";
 import * as statusClient from "@/data/refinement-status-client";
+import { loads, loadsSent, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 
 import { eddKeys, eddPreviewKeys } from "./edd-types";
 import { EddWorkspace } from "./edd-workspace";
@@ -565,6 +567,16 @@ describe("EddWorkspace", () => {
     }
   });
 
+  it("says an id no board can have is not found, as the proxy answers, and offers no actions on it", async () => {
+    vi.mocked(eddClient.fetchEddBoard).mockRestore();
+    renderWorkspace({ board: "Foo_Bar" });
+
+    expect(await screen.findByText("Board not found.")).toBeVisible();
+    for (const name of ["Delete board", "Brief", "Validate & Compose"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
   it("follows a board and view that arrive in the URL after mount", async () => {
     renderWorkspace();
     await screen.findByDisplayValue("Primary checkout");
@@ -627,4 +639,48 @@ describe("EddWorkspace", () => {
     expect(await screen.findByText("ports are taken")).toBeVisible();
     expect(screen.queryByText("Port base: 18100")).not.toBeInTheDocument();
   });
+});
+
+/** How each row of the mark table is arranged: the two reads answer as the row names. */
+const MARK_STATES: Record<string, () => Promise<unknown>> = {
+  "boards pending": () => {
+    vi.mocked(eddClient.fetchEddBoards).mockReturnValue(new Promise(() => undefined));
+    renderWorkspace();
+    return screen.findByText("Loading EDD boards…");
+  },
+  "boards read failed": () => {
+    vi.mocked(eddClient.fetchEddBoards).mockRejectedValue(new DatasetRequestError("boards are down", 503));
+    renderWorkspace();
+    return screen.findByText("Refinement is unavailable. Try again later.");
+  },
+  "no boards": () => {
+    vi.mocked(eddClient.fetchEddBoards).mockResolvedValue({ boards: [] });
+    renderWorkspace();
+    return screen.findByText("No EDD boards yet.");
+  },
+  "boards read, the board pending": () => {
+    vi.mocked(eddClient.fetchEddBoard).mockReturnValue(new Promise(() => undefined));
+    renderWorkspace();
+    return screen.findByText("Loading board…");
+  },
+  "boards read, the board read failed": () => {
+    vi.mocked(eddClient.fetchEddBoard).mockRejectedValue(new DatasetRequestError("the board is down", 503));
+    renderWorkspace();
+    return screen.findByText("Refinement is unavailable. Try again later.");
+  },
+  "board read": () => {
+    renderWorkspace();
+    return screen.findByDisplayValue("Primary checkout");
+  },
+};
+
+it("has an arrangement for every tasks-edd row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("tasks-edd").map((row) => row.state).sort());
+});
+
+it.each(markCases("tasks-edd"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/tasks?section=edd");
+  await MARK_STATES[state]!();
+  if (marks) await loadsSent(marks);
+  expect(loads()).toHaveLength(marks);
 });
