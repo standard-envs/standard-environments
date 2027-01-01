@@ -4,6 +4,7 @@ import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-q
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
+import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import { Failure } from "@/components/workflow-refinement";
@@ -22,6 +23,7 @@ function scanSelection(repo: Record<string, unknown>): ScanEddRepoInput | undefi
   const match = /^(?:default|branch\/([^/]+))(?:\/(.+))?$/.exec(path.slice(source_id.length + 1));
   if (!match) return;
   try {
+    // The hosted generator keeps the stored role and notes when it matches the attachment.
     const parsed = scanEddRepoInputSchema.safeParse({
       repo_source_id: source_id,
       ...(match[1] && { ref: decodeURIComponent(match[1]) }),
@@ -170,7 +172,7 @@ export function EddReposPanel({ board, canWrite, guard, writes }: {
           {sources.isPending ? <p role="status" className="text-[12px] text-muted">Loading GitHub repositories…</p> : null}
           {sources.isError ? <Failure text={eddErrorMessage(sources.error, "Could not load GitHub repositories.")} onRetry={() => void sources.refetch()} /> : null}
           {sources.data?.length === 0 ? (
-            <p className="text-[12px] text-muted">Connect a GitHub repository in <Link className="text-accent underline" href="/settings?section=repositories">Settings → Repositories</Link> to scan it.</p>
+            <p className="text-[12px] text-muted">Connect a GitHub repository in <Link className="text-accent underline" href={settingsSectionHref("repositories")}>Settings → Repositories</Link> to scan it.</p>
           ) : null}
           {incompleteShelf && <p className="text-[12px] text-warn">Generation requires a GitHub scan selection for each attached repository.</p>}
           {guard && <p className="text-[12px] text-warn">{guard}</p>}

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as settingsSections from "@/app/(app)/settings/settings-sections";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as eddClient from "@/data/edd-client";
 import type { EddBoard } from "@/data/edd-client";
@@ -258,6 +259,14 @@ describe("EddWorkspace", () => {
     expect(panel.queryByRole("button")).not.toBeInTheDocument();
     expect(panel.queryByLabelText("GitHub repository")).not.toBeInTheDocument();
     expect(useRepoSources).toHaveBeenCalledWith(false);
+  });
+
+  it("links the empty GitHub picker to the repository settings route", async () => {
+    useRepoSources.mockReturnValue({ data: [] });
+    vi.spyOn(settingsSections, "settingsSectionHref").mockReturnValue("/settings/repositories");
+    renderWorkspace();
+
+    expect(await screen.findByRole("link", { name: "Settings → Repositories" })).toHaveAttribute("href", "/settings/repositories");
   });
 
   it("blocks repository writes until path, seed and iteration drafts are saved or discarded", async () => {
