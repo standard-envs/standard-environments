@@ -38,11 +38,9 @@ import { EvalLibrary } from "./eval-library";
 import { EvalsList } from "./evals-list";
 import { SelectionRun } from "./selection-run";
 import { type ExtraTasksSection } from "./tasks-extensions";
-import { TasksNavShell } from "./tasks-nav-shell";
 import { TasksPane } from "./tasks-pane";
 import {
   benchmarksTabFrom,
-  type CoreTasksSection,
   DEFAULT_TASKS_SECTION,
   TASKS_SECTIONS,
   tasksTabFrom,
@@ -273,15 +271,6 @@ function IdentityTasksSurface({
   useEffect(/** Register cleanup for this Hub identity. */ () =>
     /** Prevent a late redirect after unmount. */ () => benchmarkController.current?.abort(), []);
 
-  const sectionCounts: Record<CoreTasksSection, number | undefined> = {
-    benchmarks: needsBenchmarks ? benchmarks.data?.length : undefined,
-    tasks: needsTasks ? tasksQuery.data?.total : undefined,
-    evals: undefined,
-    "eval-library": undefined,
-    edd: undefined,
-    workflows: undefined,
-    refinements: undefined,
-  };
   const current = TASKS_SECTIONS.find(/** Match the active section metadata. */ (each) => each.id === section);
 
   /** Render the active Hub sidebar section body. */
@@ -451,31 +440,29 @@ function IdentityTasksSurface({
   }
 
   return (
-    <>
-      <h1 className="sr-only">Hub</h1>
-      <TasksNavShell section={section} counts={sectionCounts} capabilities={capabilities}>
-        <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
-          {picked.size > 0 ? (
-            <SelectionRun
-              key={shownPicks.map(/** Key the run by selected task IDs. */ (task) => task.id).join()}
-              devUserId={identity.userId}
-              tasks={shownPicks}
-              onClear={/** Clear the cross-table selection. */ () => setPicked(new Map())}
-              onBusyChange={setSelectionHeld}
-              canCreate={capabilities.canWrite}
-              locked={benchmarkBusy}
-            />
-          ) : null}
+    <div className="h-full min-h-0 min-w-0 overflow-y-auto">
+      <h1 className="sr-only">Workspace</h1>
+      <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
+        {picked.size > 0 ? (
+          <SelectionRun
+            key={shownPicks.map(/** Key the run by selected task IDs. */ (task) => task.id).join()}
+            devUserId={identity.userId}
+            tasks={shownPicks}
+            onClear={/** Clear the cross-table selection. */ () => setPicked(new Map())}
+            onBusyChange={setSelectionHeld}
+            canCreate={capabilities.canWrite}
+            locked={benchmarkBusy}
+          />
+        ) : null}
 
-          {renderSection()}
+        {renderSection()}
 
-          {!capabilities.canWrite ? (
-            <p className="px-3.5 py-3 font-mono text-[11px] text-faint">
-              Read-only identity — authoring is disabled.
-            </p>
-          ) : null}
-        </div>
-      </TasksNavShell>
-    </>
+        {!capabilities.canWrite ? (
+          <p className="px-3.5 py-3 font-mono text-[11px] text-faint">
+            Read-only identity — authoring is disabled.
+          </p>
+        ) : null}
+      </div>
+    </div>
   );
 }

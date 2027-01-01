@@ -5,11 +5,11 @@ import { authConfiguration, openSignUpEnabled, safeReturnPath, signInHref, signU
 afterEach(() => vi.unstubAllEnvs());
 
 it.each(["//attacker.test", "/\\attacker.test", "https://attacker.test", "/auth/sign-in", "/\nattacker"])("rejects unsafe return path %s", (path) => {
-  expect(safeReturnPath(path)).toBe("/benchmarks");
+  expect(safeReturnPath(path)).toBe("/tasks");
 });
 
-it.each([null, ""])("defaults a missing return path %s to benchmarks", (path) => {
-  expect(safeReturnPath(path)).toBe("/benchmarks");
+it.each([null, ""])("defaults a missing return path %s to /tasks", (path) => {
+  expect(safeReturnPath(path)).toBe("/tasks");
 });
 
 it.each(["/benchmarks?domain=finance", "/runs?group=7"])("retains a local return path %s", (path) => {
@@ -66,7 +66,7 @@ it("sends a signed-out caller to the sign-in screen with the page they wanted", 
 
 it("starts sign-up with a safe return path", () => {
   expect(signUpHref("/runs?group=7")).toBe("/auth/start?screen=sign-up&returnTo=%2Fruns%3Fgroup%3D7");
-  expect(signUpHref("//attacker.test")).toBe("/auth/start?screen=sign-up&returnTo=%2Fbenchmarks");
+  expect(signUpHref("//attacker.test")).toBe("/auth/start?screen=sign-up&returnTo=%2Ftasks");
 });
 
 it.each([

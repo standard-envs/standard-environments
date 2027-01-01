@@ -17,7 +17,7 @@ export default function BuildBenchmarkPage() {
     return <p role="alert" className="p-6 text-sm text-warn">The benchmark builder is not open to your account.</p>;
   }
   return (
-    <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <WorkspaceHeader title="Build with agent" description="Turn a goal into a private custom benchmark." />
       <div className="min-h-0 flex-1">
         <TaskQa inline plugin={BUILDER} />

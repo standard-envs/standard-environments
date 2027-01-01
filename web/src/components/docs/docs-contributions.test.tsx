@@ -421,7 +421,7 @@ describe("documentation contributions", /** Group documentation contributions ch
       path.startsWith("/comments") ? { items: [comment()], total: 1, offset: 0, limit: 30 } : { items: [], total: 0, offset: 0, limit: 30 }
     ));
     mount(<DocsFeedbackQueue pages={[summary()]} publishedPages={[summary()]} />);
-    expect(await screen.findByRole("link", { name: "Read published" })).toHaveAttribute("href", "/benchmarks?docs=guide&docsBlock=removed");
+    expect(await screen.findByRole("link", { name: "Read published" })).toHaveAttribute("href", "/tasks?docs=guide&docsBlock=removed");
   });
 });
 

@@ -1,13 +1,7 @@
 "use client";
 
-import Link from "next/link";
-
-import { AnalyticsChoicesButton } from "@/components/analytics-consent";
-import { buttonVariants } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
-import { DOCS_TARGETS } from "@/lib/docs-targets";
-import { roleLabel, useIdentity } from "@/lib/identity";
-import { cn } from "@/lib/utils";
+import { settingsDocsTarget } from "@/lib/docs-targets";
+import { useIdentity } from "@/lib/identity";
 
 import { Activity } from "./activity";
 import { ApiKeys } from "./api-keys";
@@ -18,18 +12,17 @@ import { FailedRuns } from "./failed-runs";
 import { GatewayCallRecords } from "./gateway-call-records";
 import { Plugins } from "./plugins";
 import { Profile } from "./profile";
-import { TaskOrgs } from "./task-orgs";
 import { Repositories } from "./repositories";
 import {
   SETTINGS_SECTIONS,
   sectionVisibleTo,
   settingsSectionFrom,
-  settingsSectionHref,
   type CoreSettingsSection,
   type SettingsSection,
   type SettingsSectionMeta,
 } from "./settings-sections";
 import { EXTRA_SECTION_BODY } from "./settings-surface-extensions";
+import { TaskOrgs } from "./task-orgs";
 
 export type { SettingsSection };
 
@@ -99,13 +92,7 @@ function verifySectionBodies(
 const SECTION_BODY: SettingsSectionBodies<SettingsSection> = composeSectionBodies(EXTRA_SECTION_BODY);
 verifySectionBodies(SETTINGS_SECTIONS, SECTION_BODY);
 
-/** Map a settings section to its registered documentation target key. */
-function settingsDocsTarget(section: string): string | undefined {
-  const key = `settings-${section}`;
-  return DOCS_TARGETS.some(/** Match a registered settings target key. */ (target) => target.key === key) ? key : undefined;
-}
-
-/** Render the Settings navigation strip and the selected section panel. */
+/** Render the active Settings section panel; section links live in the contextual Settings sidebar. */
 export function SettingsSurface({
   section,
   openSignUp = false,
@@ -113,7 +100,7 @@ export function SettingsSurface({
   section: string;
   openSignUp?: boolean;
 }) {
-  const { identity, capabilities } = useIdentity();
+  const { capabilities } = useIdentity();
   const resolvedSection = settingsSectionFrom(section);
   const current = SETTINGS_SECTIONS.find(/** Match the active section metadata. */ (each) => each.id === resolvedSection);
   const allowed = current ? sectionVisibleTo(current.audience, capabilities) : false;
@@ -132,42 +119,13 @@ export function SettingsSurface({
   }
 
   return (
-    <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr] min-h-0 min-w-0 overflow-clip">
+    <div className="grid h-full grid-cols-1 grid-rows-[1fr] min-h-0 min-w-0 overflow-clip">
       <h1 className="sr-only">Settings</h1>
-      <div className="flex min-w-0 items-center gap-3 border-b border-border bg-panel/75 pl-3 pr-4 backdrop-blur">
-        <nav
-          aria-label="Settings sections"
-          className="flex min-w-0 flex-1 gap-1 overflow-x-auto px-1 py-2"
-        >
-          {SETTINGS_SECTIONS.filter(/** Hide sections the viewer cannot access. */ (each) =>
-            sectionVisibleTo(each.audience, capabilities),
-          ).map((each) => (
-            <Link
-              key={each.id}
-              href={settingsSectionHref(each.id)}
-              data-docs-follow-target={settingsDocsTarget(each.id)}
-              aria-current={current?.id === each.id ? "page" : undefined}
-              className={cn(
-                buttonVariants({
-                  variant: current?.id === each.id ? "default" : "ghost",
-                  size: "sm",
-                }),
-              )}
-            >
-              {each.label}
-            </Link>
-          ))}
-        </nav>
-        <AnalyticsChoicesButton className="shrink-0 text-xs" />
-        {/* Show the active role beside the vault without exposing the account ID. */}
-        <Chip>{roleLabel(identity.role)}</Chip>
-      </div>
-
       <div
         key={current?.id ?? resolvedSection}
         data-docs-target={activeTarget}
         tabIndex={activeTarget ? -1 : undefined}
-        className="min-h-0 overflow-y-auto"
+        className="min-h-0 min-w-0 overflow-y-auto"
       >
         {panel}
       </div>

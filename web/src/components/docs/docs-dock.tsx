@@ -5,12 +5,12 @@ import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 import { DOCS_MODAL_QUERY, useDocs } from "@/lib/docs-context";
 import { docsRouteTarget } from "@/lib/docs-targets";
-import { trapTab } from "@/lib/modal-focus";
+import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 import { usePathname } from "next/navigation";
 import surface from "./docs-surface.module.css";
 
 const Reader = dynamic(/** Load the documentation reader on demand. */ () => import("./docs-reader").then(/** Select the loaded reader component. */ (module) => module.DocsReader), { ssr: false, loading: /** Show the reader loading state. */ () => <p className="p-4">Loading documentation…</p> });
-const FLOORS = { left: 360, right: 480 };
+const FLOORS = { left: 480, right: 360 };
 /** Watch the breakpoint that turns the reader into a modal on narrow screens. */
 function subscribeWidth(changed: () => void) {
   if (!window.matchMedia) return /** Return a no-op cleanup when media queries are unavailable. */ () => {};
@@ -29,7 +29,7 @@ export function useDocsNarrow() { return useSyncExternalStore(subscribeWidth, na
 /** Identify editor routes where the reader dock must stay hidden. */
 export function isDocsEditorRoute(pathname: string) { return pathname.startsWith("/docs/") && pathname.endsWith("/edit"); }
 
-/** A persistent app pane and a lazy reader with independent scroll ownership. */
+/** A persistent app pane and a lazy right-side reader with independent scroll ownership. */
 export function DocsDock({ children }: { children: ReactNode }) {
   const docs = useDocs();
   const pathname = usePathname();
@@ -40,23 +40,28 @@ export function DocsDock({ children }: { children: ReactNode }) {
   const panel = useRef<HTMLElement>(null);
   const narrow = useDocsNarrow();
   const restoreFocus = useRef(false);
-  const { share, setShare, style } = usePaneShare("ge.docs.width", FLOORS);
+  const { share, setShare, style } = usePaneShare("ge.docs.right.width", FLOORS);
   const editing = isDocsEditorRoute(pathname);
   const visible = docs.open && !editing;
   const modal = narrow;
   useEffect(/** Manage focus when the documentation dock opens or closes. */ () => {
     if (visible && modal) panel.current?.focus();
-    else if (!visible && restoreFocus.current) { restoreFocus.current = false; document.querySelector<HTMLButtonElement>("[data-docs-trigger]")?.focus(); }
+    else if (!visible && restoreFocus.current) { restoreFocus.current = false; restoreVisibleFocus(null, ["[data-docs-trigger]", "[data-user-menu-trigger]", "[data-mobile-nav-trigger]"]); }
   }, [visible, modal]);
-  /** Dismiss the reader and put keyboard focus back on its header control. */
+  /** Dismiss the reader and put keyboard focus back on a persistent shell trigger. */
   function close() {
     restoreFocus.current = true;
     docs.setOpen(false);
   }
   return (
-    <div ref={row} className={`h-full min-h-0 min-w-0 ${visible && !modal ? "lg:grid" : ""}`} style={{ ...style, gridTemplateColumns: visible && !modal ? "minmax(var(--pane-floor-left),var(--pane-left,40%)) 1px minmax(var(--pane-floor-right),1fr)" : undefined }}>
-      <aside ref={panel} data-theme="light" hidden={!visible} role={modal ? "dialog" : "complementary"} aria-modal={modal || undefined} aria-label="Documentation" tabIndex={-1}
-        className={`${!visible ? "hidden" : modal ? "fixed inset-0 z-50 flex flex-col bg-bg" : "flex h-full min-h-0 flex-col min-w-0 overflow-clip border-r border-border bg-bg"} ${surface.docsSurface}`}
+    <div ref={row} className={`h-full min-h-0 min-w-0 ${visible && !modal ? "xl:grid" : ""}`} style={{ ...style, gridTemplateColumns: visible && !modal ? "minmax(var(--pane-floor-left),var(--pane-left,60%)) 1px minmax(var(--pane-floor-right),1fr)" : undefined }}>
+      <div key="workspace" className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" data-docs-workspace data-docs-target={workspaceTarget} tabIndex={-1} inert={visible && modal ? true : undefined}>
+        {!visible && docs.appNotice && <p role="status" className="shrink-0 border-b border-border bg-panel p-3 text-sm text-muted">{docs.appNotice}</p>}
+        <div className="min-h-0 min-w-0 flex-1 overflow-clip">{children}</div>
+      </div>
+      {visible && !modal && <PaneResizer key="docs-divider" rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} />}
+      <aside ref={panel} hidden={!visible} role={modal ? "dialog" : "complementary"} aria-modal={modal || undefined} aria-label="Documentation" tabIndex={-1} data-theme="light"
+        className={`${!visible ? "hidden" : modal ? "fixed inset-0 z-50 flex flex-col bg-bg" : "flex h-full min-h-0 flex-col min-w-0 overflow-clip border-l border-border bg-bg"} ${surface.docsSurface}`}
         onKeyDown={/** Close on Escape or trap focus inside the modal. */ (event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } else if (modal) trapTab(event, panel.current); }}>
         {visible && <>
           <div className={`${surface.toolbar} flex shrink-0 flex-wrap items-center gap-2 border-b border-border p-2 text-xs`}>
@@ -68,11 +73,6 @@ export function DocsDock({ children }: { children: ReactNode }) {
           <div data-docs-scroll className="min-h-0 flex-1 overflow-y-auto"><Reader slug={docs.selectedSlug} /></div>
         </>}
       </aside>
-      {visible && !modal && <PaneResizer key="docs-divider" rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} />}
-      <div key="workspace" className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" data-docs-workspace data-docs-target={workspaceTarget} tabIndex={-1} inert={visible && modal ? true : undefined}>
-        {!visible && docs.appNotice && <p role="status" className="shrink-0 border-b border-border bg-panel p-3 text-sm text-muted">{docs.appNotice}</p>}
-        <div className="min-h-0 min-w-0 flex-1 overflow-clip">{children}</div>
-      </div>
     </div>
   );
 }

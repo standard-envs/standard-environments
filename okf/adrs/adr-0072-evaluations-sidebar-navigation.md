@@ -11,7 +11,6 @@ sources:
   - "web/src/app/(app)/tasks/tasks-sections.ts"
   - "web/src/app/(app)/tasks/tasks-extensions.ts"
   - "web/src/app/(app)/tasks/tasks-surface.tsx"
-  - "web/src/app/(app)/tasks/tasks-nav-shell.tsx"
   - "web/src/app/(app)/tasks/eval-library.tsx"
   - "web/src/app/(app)/tasks/eval-artifacts.tsx"
   - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.tsx"
@@ -19,8 +18,6 @@ sources:
   - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
   - "web/src/app/(app)/tasks/edd/edd-library.tsx"
   - "web/src/app/(app)/tasks/tasks-surface-extensions.tsx"
-  - "web/src/app/(app)/tasks/workflows/layout.tsx"
-  - "web/src/app/(app)/tasks/workflows/workflows-nav-shell.tsx"
   - "web/src/app/(app)/tasks/traces/[groupId]/page.tsx"
   - "web/src/app/(app)/tasks/benchmarks-pane.tsx"
   - "web/src/app/(app)/tasks/tasks-pane.tsx"
@@ -44,6 +41,8 @@ links:
 ---
 
 # ADR-0072: Hub sidebar navigation and category views on /tasks
+
+Superseded by [ADR-0132](adr-0132-persistent-left-navigation.md) (STA-2060, 2027-01-01).
 
 Agreed in [STA-1106](https://linear.app/standard-environments/issue/STA-1106) on 2026-12-21. Implemented across [STA-1108](https://linear.app/standard-environments/issue/STA-1108), [STA-1109](https://linear.app/standard-environments/issue/STA-1109), and [STA-1110](https://linear.app/standard-environments/issue/STA-1110).
 

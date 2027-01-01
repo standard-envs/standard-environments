@@ -66,7 +66,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
   it("ignores external editor return destinations", /** Prevent untrusted return links from leaving the app. */ async () => {
     window.history.replaceState(null, "", `/docs/guide/edit?${new URLSearchParams({ returnTo: "//evil.example/" })}`);
     await load();
-    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/benchmarks?docs=");
+    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/tasks?docs=");
   });
 
   it("autosaves a private draft without publishing it", /** Autosaves a private draft without publishing it. */ async () => {
@@ -417,7 +417,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
   it("keeps a stable page ID route after an unpublished slug rename and reload", /** Keeps a stable page ID route after an unpublished slug rename and reload. */ async () => {
     const mounted = await load();
     expect(window.location.pathname).toBe(`/docs/${page.id}/edit`);
-    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/benchmarks?docs=");
+    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/tasks?docs=");
     fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "renamed-draft" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(/** Wait for the expected draft save request. */ () => expect(api.saveDocsPage).toHaveBeenCalledWith(page.id, page.revision_id, expect.objectContaining({ slug: "renamed-draft" })));
@@ -428,7 +428,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     expect(api.fetchDocsPageById).toHaveBeenLastCalledWith(page.id, "draft", expect.any(AbortSignal));
     expect(api.fetchDocsPage).toHaveBeenCalledTimes(1);
     expect(window.location.pathname).toBe(`/docs/${page.id}/edit`);
-    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/benchmarks?docs=");
+    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/tasks?docs=");
   });
 
   it("keeps the workspace when creating a new page", /** Carry the app destination into the new editor. */ async () => {

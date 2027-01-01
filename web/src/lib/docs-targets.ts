@@ -21,23 +21,23 @@ const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
 const TARGETS = [
   { key: "benchmarks", label: "Benchmark library", href: "/benchmarks", slug: "benchmarks" },
   { key: "benchmarks-tasks", label: "Benchmark task search", href: BENCHMARK_TASK_SEARCH_PATH, hostExactPaths: [BENCHMARK_TASK_SEARCH_PATH], slug: "benchmarks" },
-  { key: "tasks", label: "Hub", href: "/tasks", slug: "tasks" },
-  { key: "tasks-create-benchmark", label: "Hub: Create custom benchmark", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write" },
-  { key: "tasks-build-agent", label: "Hub: Build with agent", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write", contextNotice: "Look in My benchmarks. The builder plugin must be installed and allow you to start a conversation or read a saved one." },
-  { key: "tasks-evals", label: "Hub: Evals", href: "/tasks?section=evals", hostExactPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-eval-library", label: "Hub: Eval library", href: "/tasks?section=eval-library", hostExactPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-edd", label: "Hub: EDD", href: "/tasks?section=edd", hostExactPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-agent-traces", label: "Hub: Workflows", href: "/tasks?section=workflows", hostExactPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-refinements", label: "Hub: Refinements", href: "/tasks?section=refinements", hostExactPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-custom-benchmarks", label: "Hub: My benchmarks", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-forks", label: "Hub: Forks", href: "/tasks?section=tasks&tab=forks", hostExactPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-table", label: "Hub: Evaluations", href: "/tasks?section=tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-instruction", label: "Hub: Instruction", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
-  { key: "tasks-criteria", label: "Hub: Criteria", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
-  { key: "tasks-environment", label: "Hub: Environment", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
-  { key: "tasks-files", label: "Hub: Files", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
-  { key: "tasks-gate", label: "Hub: Gate checks", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
-  { key: "tasks-runs", label: "Hub: Runs", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks", label: "Workspace", href: "/tasks", slug: "tasks" },
+  { key: "tasks-create-benchmark", label: "Create custom benchmark", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write" },
+  { key: "tasks-build-agent", label: "Build with agent", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write", contextNotice: "Look in My benchmarks. The builder plugin must be installed and allow you to start a conversation or read a saved one." },
+  { key: "tasks-evals", label: "Evals", href: "/tasks?section=evals", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-eval-library", label: "Eval library", href: "/tasks?section=eval-library", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-edd", label: "EDD", href: "/tasks?section=edd", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-agent-traces", label: "Workflows", href: "/tasks?section=workflows", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-refinements", label: "Refinements", href: "/tasks?section=refinements", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-custom-benchmarks", label: "My benchmarks", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-forks", label: "Forks", href: "/tasks?section=tasks&tab=forks", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-table", label: "Tasks", href: "/tasks?section=tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-instruction", label: "Task: Instruction", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-criteria", label: "Task: Criteria", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-environment", label: "Task: Environment", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-files", label: "Task: Files", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-gate", label: "Task: Gate checks", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-runs", label: "Task: Runs", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
   { key: "sandboxes-home", label: "Agent Control Plane: Sandboxes", href: "/tasks?section=sandboxes", hostExactPaths: ["/tasks"], slug: "sandboxes", audience: "owner" },
   { key: "sandboxes-mcp", label: "Agent Control Plane: MCP", href: "/tasks?section=sandboxes&tab=mcp", hostExactPaths: ["/tasks"], slug: "sandboxes", audience: "owner" },
   { key: "sandboxes-triggers", label: "Agent Control Plane: Triggers", href: "/tasks?section=sandboxes&tab=triggers", hostExactPaths: ["/tasks"], slug: "sandboxes", audience: "owner" },
@@ -149,7 +149,7 @@ const TARGETS = [
   { key: "analyze-behaviour", label: "Analyze: Behaviour", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Behaviour section." },
   { key: "analyze-judge", label: "Analyze: Grader agreement", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Grader agreement section." },
   { key: "analyze-tasks", label: "Analyze: Tasks", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Tasks section." },
-  { key: "custom-benchmark-tabs", label: "Custom benchmark: Tabs", href: "/tasks", benchmarkDetail: "custom", slug: "custom-benchmarks", contextNotice: "Open one of your benchmarks under Hub to see its tabs." },
+  { key: "custom-benchmark-tabs", label: "Custom benchmark: Tabs", href: "/tasks", benchmarkDetail: "custom", slug: "custom-benchmarks", contextNotice: "Open one of your benchmarks under My benchmarks to see its tabs." },
   { key: "benchmark-tabs", label: "Benchmark: Tabs", href: "/benchmarks", benchmarkDetail: "library", slug: "benchmarks", contextNotice: "Open a benchmark to see its tabs." },
   { key: "trial-transcript", label: "Trial: Transcript and files", href: "/tasks", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: TRIAL_NOTICE },
   { key: "trial-grades", label: "Trial: Grades", href: "/tasks", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: TRIAL_NOTICE },
@@ -258,4 +258,10 @@ export function docsTargetHostsPath(key: string, pathname: string): boolean {
 export function docsTargetFallbackPath(key: string, pathname: string): boolean {
   const target = DOCS_TARGETS.find(/** Match the registered target key. */ (item) => item.key === key);
   return target?.href.split(/[?#]/, 1)[0] === pathname;
+}
+
+/** Map a Settings section id to its registered documentation target key when present. */
+export function settingsDocsTarget(section: string): string | undefined {
+  const key = `settings-${section}`;
+  return DOCS_TARGETS.some(/** Match a registered settings target key. */ (target) => target.key === key) ? key : undefined;
 }

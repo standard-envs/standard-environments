@@ -5,12 +5,12 @@ import { DEFAULT_DOCS_RETURN, docsEditorHref, docsEditorReturn, safeDocsEditorRe
 
 describe("docs editor return helpers", /** Verify editor return links stay inside the authenticated app reader. */ () => {
   it("falls back to the in-app reader instead of the public /docs page", /** Check default fallback on missing or untrusted values. */ () => {
-    expect(DEFAULT_DOCS_RETURN).toBe("/benchmarks?docs=");
-    expect(safeDocsEditorReturn(null)).toBe("/benchmarks?docs=");
-    expect(safeDocsEditorReturn("")).toBe("/benchmarks?docs=");
-    expect(safeDocsEditorReturn("//evil.example/")).toBe("/benchmarks?docs=");
-    expect(safeDocsEditorReturn("https://evil.example/docs")).toBe("/benchmarks?docs=");
-    expect(safeDocsEditorReturn("/benchmarks\n")).toBe("/benchmarks?docs=");
+    expect(DEFAULT_DOCS_RETURN).toBe("/tasks?docs=");
+    expect(safeDocsEditorReturn(null)).toBe("/tasks?docs=");
+    expect(safeDocsEditorReturn("")).toBe("/tasks?docs=");
+    expect(safeDocsEditorReturn("//evil.example/")).toBe("/tasks?docs=");
+    expect(safeDocsEditorReturn("https://evil.example/docs")).toBe("/tasks?docs=");
+    expect(safeDocsEditorReturn("/benchmarks\n")).toBe("/tasks?docs=");
     expect(safeDocsEditorReturn("/settings?section=profile&docs=credentials#top")).toBe("/settings?section=profile&docs=credentials#top");
   });
 

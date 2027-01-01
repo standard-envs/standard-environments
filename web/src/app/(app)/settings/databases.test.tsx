@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AppSidebar } from "@/components/app-sidebar";
 import { WorkflowDatabase } from "@/components/workflow-database";
 import { refinementKeys } from "@/data/refinement-client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -182,6 +183,7 @@ describe("Settings → Databases", () => {
     const { Wrapper, client } = liveWrapper();
     render(
       <DocsProvider>
+        <AppSidebar />
         <SettingsSurface section="databases" />
         <WorkflowDatabase
           place={{ workflowId: WF_ONE, workflowName: "workflow-one", userId: USER, owned: true, lane: "mac" }}

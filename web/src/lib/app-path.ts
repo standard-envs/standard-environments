@@ -1,1 +1,1 @@
-export const DEFAULT_APP_PATH = "/benchmarks";
+export const DEFAULT_APP_PATH = "/tasks";

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { useAnalyticsConsent } from "@/components/analytics-consent";
 import { Button } from "@/components/ui/button";
@@ -64,10 +64,18 @@ function WelcomeForm({ userId, profile }: { userId: string; profile: Profile }) 
   );
 }
 
+const ProfileDisplayNameContext = createContext<string | undefined>(undefined);
+
+/** Read the saved profile name when `ProfileGate` is mounted above the shell. */
+export function useProfileDisplayName(): string | undefined {
+  return useContext(ProfileDisplayNameContext);
+}
+
 /** Keep the app visible while a new account answers or an incomplete account adds a name. */
 export function ProfileGate({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const profile = useProfile(identity.userId, identity);
+  const profileName = [profile.data?.firstName, profile.data?.lastName].filter(Boolean).join(" ").trim() || undefined;
   let prompt: ReactNode = null;
   if (profile.data?.onboardingPending) {
     prompt = <WelcomeForm key={identity.userId} userId={identity.userId} profile={profile.data} />;
@@ -80,5 +88,10 @@ export function ProfileGate({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  return <>{prompt}{children}</>;
+  return (
+    <ProfileDisplayNameContext.Provider value={profileName}>
+      {prompt}
+      {children}
+    </ProfileDisplayNameContext.Provider>
+  );
 }

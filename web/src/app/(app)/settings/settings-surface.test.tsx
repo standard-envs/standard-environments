@@ -1,12 +1,19 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AppSidebar } from "@/components/app-sidebar";
 import { AnalyticsConsentProvider } from "@/components/analytics-consent";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import * as identityStore from "@/lib/identity-store";
 
 import { CORE_SETTINGS_SECTIONS } from "./settings-sections";
 import { CORE_SECTION_BODY, SettingsSurface, composeSectionBodies } from "./settings-surface";
+
+const queryClient = vi.hoisted(() => ({ cancelQueries: vi.fn(async () => {}), removeQueries: vi.fn() }));
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+  useQueryClient: () => queryClient,
+}));
 
 const routerPush = vi.fn();
 vi.mock("next/navigation", /** Mock Next.js navigation hooks for SettingsSurface. */ () => ({
@@ -54,13 +61,18 @@ afterEach(() => {
 });
 
 describe("SettingsSurface", () => {
-  it("opens the analytics bar again from any section", () => {
+  it("opens the analytics bar again from the contextual Settings sidebar", () => {
     document.cookie = "se_consent=1.deny; Path=/";
-    render(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST", posthogKey: null }}><SettingsSurface section="profile" /></AnalyticsConsentProvider>);
+    render(
+      <AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST", posthogKey: null }}>
+        <DocsProvider>
+          <AppSidebar />
+          <SettingsSurface section="profile" />
+        </DocsProvider>
+      </AnalyticsConsentProvider>,
+    );
     expect(screen.queryByRole("button", { name: "Allow analytics" })).toBeNull();
     const choices = screen.getByRole("button", { name: "Analytics choices" });
-    const sections = screen.getByRole("navigation", { name: "Settings sections" });
-    expect(choices.parentElement).toBe(sections.parentElement);
     fireEvent.click(choices);
     expect(screen.getByRole("button", { name: "Allow analytics" })).toBeInTheDocument();
     document.cookie = "se_consent=; Max-Age=0; Path=/";
@@ -90,37 +102,39 @@ describe("SettingsSurface", () => {
     expect(screen.getByTestId("reader")).toHaveTextContent("settings-api-keys#settings-api-keys-call-models");
   });
 
-  it("links Profile for a contributor and mounts it", () => {
+  it("renders Profile without a horizontal tab strip inside SettingsSurface", () => {
     render(<SettingsSurface section="profile" />);
 
-    expect(screen.getByRole("link", { name: "Profile" })).toHaveAttribute(
-      "href",
-      "/settings?section=profile",
-    );
+    expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
     expect(screen.getByText("profile controls mounted")).toBeInTheDocument();
   });
 
-  it("shows the role beside the sections without a masthead, name or account id", () => {
-    render(<SettingsSurface section="profile" />);
+  it("shows the role in the Settings sidebar without a masthead or account id", () => {
+    render(
+      <DocsProvider>
+        <AppSidebar />
+        <SettingsSurface section="profile" />
+      </DocsProvider>,
+    );
 
     expect(document.querySelector(".workspace-header")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveClass("sr-only");
-    const sections = screen.getByRole("navigation", { name: "Settings sections" });
-    const role = screen.getByText("contributor");
-    expect(role.parentElement).toBe(sections.parentElement);
+    const sidebar = screen.getByRole("complementary", { name: "Sidebar" });
+    expect(sidebar.querySelector('nav[aria-label="Settings sections"]')).not.toBeNull();
+    expect(screen.getAllByText("contributor").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole("button", { name: "Analytics choices" })).toBeNull();
-    expect(document.body).not.toHaveTextContent("Dev Contributor");
-    expect(document.body).not.toHaveTextContent("Unnamed");
     expect(document.body).not.toHaveTextContent("dev-contributor");
   });
 
   it("keeps credentials as the default and hides imports from non-admins", () => {
-    render(<SettingsSurface section="credentials" />, { wrapper: DocsProvider });
-
-    expect(screen.getByRole("link", { name: "Credentials" })).toHaveAttribute(
-      "href",
-      "/settings",
+    render(
+      <DocsProvider>
+        <AppSidebar />
+        <SettingsSurface section="credentials" />
+      </DocsProvider>,
     );
+
+    expect(screen.getByRole("link", { name: "Credentials" })).toHaveAttribute("href", "/settings");
     expect(screen.queryByRole("link", { name: "Dataset imports" })).toBeNull();
     expect(mocks.useVault).toHaveBeenCalledWith("dev-contributor", {
       credentialOptions: true,
@@ -130,10 +144,20 @@ describe("SettingsSurface", () => {
   });
 
   it("shows a durable dataset-import link only to admins", () => {
-    const mounted = render(<SettingsSurface section="credentials" />, { wrapper: DocsProvider });
+    const mounted = render(
+      <DocsProvider>
+        <AppSidebar />
+        <SettingsSurface section="credentials" />
+      </DocsProvider>,
+    );
 
     act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
-    mounted.rerender(<SettingsSurface section="credentials" />);
+    mounted.rerender(
+      <DocsProvider>
+        <AppSidebar />
+        <SettingsSurface section="credentials" />
+      </DocsProvider>,
+    );
 
     expect(screen.getByRole("link", { name: "Dataset imports" })).toHaveAttribute(
       "href",
@@ -160,11 +184,21 @@ describe("SettingsSurface", () => {
   });
 
   it("links failed runs only for admins, from the sections registry", () => {
-    const mounted = render(<SettingsSurface section="credentials" />, { wrapper: DocsProvider });
+    const mounted = render(
+      <DocsProvider>
+        <AppSidebar />
+        <SettingsSurface section="credentials" />
+      </DocsProvider>,
+    );
     expect(screen.queryByRole("link", { name: "Failed runs" })).toBeNull();
 
     act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
-    mounted.rerender(<SettingsSurface section="credentials" />);
+    mounted.rerender(
+      <DocsProvider>
+        <AppSidebar />
+        <SettingsSurface section="credentials" />
+      </DocsProvider>,
+    );
 
     expect(screen.getByRole("link", { name: "Failed runs" })).toHaveAttribute(
       "href",
@@ -211,6 +245,7 @@ describe("SettingsSurface", () => {
     const mounted = render(
       <DocsProvider>
         <DocsTrigger />
+        <AppSidebar />
         <SettingsSurface section="profile" />
       </DocsProvider>,
     );
@@ -231,6 +266,7 @@ describe("SettingsSurface", () => {
     mounted.rerender(
       <DocsProvider>
         <DocsTrigger />
+        <AppSidebar />
         <SettingsSurface section="credentials" />
       </DocsProvider>,
     );
@@ -253,10 +289,17 @@ describe("SettingsSurface", () => {
     }));
     try {
       const mockedIdentityStore = await import("@/lib/identity-store");
+      const { AppSidebar: MockedSidebar } = await import("@/components/app-sidebar");
+      const { DocsProvider: MockedDocsProvider } = await import("@/lib/docs-context");
       const { SettingsSurface: MockedSettingsSurface } = await import("./settings-surface");
 
       mockedIdentityStore.setIdentity(mockedIdentityStore.PRESETS.dev);
-      render(<MockedSettingsSurface section="private-probe" />);
+      render(
+        <MockedDocsProvider>
+          <MockedSidebar />
+          <MockedSettingsSurface section="private-probe" />
+        </MockedDocsProvider>,
+      );
       expect(screen.getByText("Private probe: not available for this identity.")).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: "Private probe" })).toBeNull();
       expect(privatePanel).not.toHaveBeenCalled();
@@ -273,8 +316,15 @@ describe("SettingsSurface", () => {
   });
 
   it("falls back safely when section is unknown", /** Verify SettingsSurface falls back to credentials for an unrecognized section id. */ () => {
-    render(<SettingsSurface section="no-such-section" />, { wrapper: DocsProvider });
+    window.history.replaceState(null, "", "/settings?section=no-such-section");
+    render(
+      <DocsProvider>
+        <AppSidebar />
+        <SettingsSurface section="no-such-section" />
+      </DocsProvider>,
+    );
     expect(screen.getByRole("link", { name: "Credentials" })).toHaveAttribute("aria-current", "page");
+    expect(document.querySelector('[data-docs-target="settings-credentials"]')).toBeInTheDocument();
   });
 
   it("throws at module load when composed section bodies miss, add, or override a section id", /** Verify module-load parity check rejects missing, extra, and core-colliding renderers. */ async () => {

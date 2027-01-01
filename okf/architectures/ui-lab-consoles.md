@@ -67,7 +67,7 @@ covers:
 
 Workspace headers and diagnostic copy omit internal SPEC references; the benchmark index is titled “Benchmark Library”.
 
-Hub, Harnesses, MCP, the Library and Community benchmark lists, Campaigns and Settings use a visually hidden page heading. Their controls sit directly below the app navigation. In Settings the section links scroll horizontally while the role and, when analytics is configured, Analytics choices stay at the right.
+Workspace (`/tasks`), Harnesses, MCP, the Library and Community benchmark lists, Campaigns and Settings use a visually hidden page heading. Desktop (`md+`) renders a persistent `240px` left sidebar (`AppSidebar`, [ADR-0132](../adrs/adr-0132-persistent-left-navigation.md)) with zero global top navbar, and mobile (`< 768px`) renders a `48px` header with a HeroUI v3 navigation `Drawer`. On `/settings`, the left sidebar switches to contextual Settings mode with `Back`, grouped Account / Workspace / Administration links, `Analytics choices` (when analytics is configured) and the role chip above the bottom-left account menu (`UserProfileMenu`).
 
 Detail pages that use `WorkspaceHeader` keep the title, metadata and actions together. A back link and breadcrumb replace the tile when a return destination is provided. A page's fixed blurb is the title's tooltip, and a visually hidden span beside the title gives the same text to assistive tech through `aria-describedby` (2026-12-03, STA-291). Text read from the page's own data, a benchmark's description and an analysis's producer line, sits on a line under the masthead.
 
@@ -620,8 +620,8 @@ with none and nothing picked, and past the subset cap it only clears, a pick tha
 turned unrunnable included.
 
 My tasks and Forks render through the same table, with one selection across both
-lists and their pages (`selection-run.tsx`). Hub (`/tasks`) uses a left-sidebar layout (`tasks-sections.ts`, `tasks-nav-shell.tsx`, `tasks-surface.tsx`,
-[ADR-0072](../adrs/adr-0072-evaluations-sidebar-navigation.md)) with core sections
+lists and their pages (`selection-run.tsx`). Workspace (`/tasks`, the default landing route) renders inside the persistent `AppShell` left sidebar (`app-sidebar.tsx`, `tasks-sections.ts`, `tasks-surface.tsx`,
+[ADR-0132](../adrs/adr-0132-persistent-left-navigation.md), superseding [ADR-0072](../adrs/adr-0072-evaluations-sidebar-navigation.md)) with core sections
 (`CORE_TASKS_SECTIONS`): My benchmarks (default,
 `benchmarks-pane.tsx`, hosting My benchmarks with conditional Shared with me and My
 organization benchmark tabs mirrored in `?tab=`), Tasks (`?section=tasks`, `tasks-pane.tsx`,
@@ -632,10 +632,10 @@ Probes, Seed First, Agent Loop & Briefs, and read-only Board summary over the ho
 Workflows (`?section=workflows`, which shows
 `AgentTraces` for every signed-in user), and Refinements (`?section=refinements`, `refinements.tsx`,
 also for every signed-in user; `?section=refinement-sessions` redirects there, while the `admin` role's
-collected runs moved to Settings → Plugins → Workflow refinement), plus any build-time deployment sections appended
+collected runs moved to Settings → Plugins → Workflow refinement), plus any build-time deployment sections (with optional nested `children` links) appended
 from `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx`
 (`EXTRA_TASKS_SECTION_BODY`, verified at module load by `verifyTasksSectionBodies`,
-optionally gated by `audience`, and receiving raw `?tab=`). The Hub shell keeps the
+optionally gated by `audience`, and receiving raw `?tab=`). The global sidebar shows no count badges, and `TasksSurface` keeps the
 benchmark form state across section switches and renders `SelectionRun` while there are picks.
 Only runnable versions can be ticked, at
 most the run's subset cap in total; each pick is read from the live rows when they hold

@@ -1,7 +1,6 @@
-import { TasksNavShell } from "../../tasks-nav-shell";
 import { TraceGroupView } from "./trace-group";
 
-/** One uploaded trace group's lanes, each played in the trajectory viewer inside the Hub rail. */
+/** One uploaded trace group's lanes, each played in the trajectory viewer inside the persistent shell. */
 export default async function TraceGroupPage({
   params,
 }: {
@@ -9,8 +8,8 @@ export default async function TraceGroupPage({
 }) {
   const { groupId } = await params;
   return (
-    <TasksNavShell section="workflows" scroll={false}>
+    <div className="h-full min-h-0 min-w-0 overflow-clip">
       <TraceGroupView groupId={groupId} />
-    </TasksNavShell>
+    </div>
   );
 }
