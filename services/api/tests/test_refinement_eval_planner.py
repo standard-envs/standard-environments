@@ -8,6 +8,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI
+from jsonschema import validate
 from pydantic import SecretStr
 
 from ge_api import deps
@@ -376,6 +377,69 @@ async def test_upstream_read_422_remains_422(planner) -> None:
         answer = await client.get("/refinement/eval-planner/catalog/search")
     assert answer.status_code == 422
     assert len(planner.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "method,path,template",
+    [
+        ("GET", "/catalog", "/catalog"),
+        ("GET", "/catalog/search", "/catalog/search"),
+        ("GET", "/plans", "/plans"),
+        ("GET", "/plans/p", "/plans/{plan_id}"),
+        ("POST", "/plans", "/plans"),
+        ("POST", "/plans/p/update", "/plans/{plan_id}/update"),
+        ("POST", "/plans/p/delete", "/plans/{plan_id}/delete"),
+    ],
+)
+async def test_openapi_covers_upstream_422(planner, method, path, template) -> None:
+    """Every planner operation documents the service's refusal sentence."""
+    planner.response = httpx.Response(
+        422, json={"error": "bad_request", "summary": "Invalid draft."}
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.request(
+            method,
+            "/refinement/eval-planner" + path,
+            json={} if method == "POST" else None,
+        )
+    assert (answer.status_code, answer.json()) == (422, {"detail": "Invalid draft."})
+    responses = planner.app.openapi()["paths"]["/refinement/eval-planner" + template][
+        method.lower()
+    ]["responses"]
+    assert "422" in responses
+    schema = responses["422"]["content"]["application/json"]["schema"]
+    validate(answer.json(), schema)
+
+
+@pytest.mark.parametrize(
+    "method,path,template",
+    [
+        ("GET", "/catalog/search?limit=0", "/catalog/search"),
+        ("POST", "/plans", "/plans"),
+        ("POST", "/plans/p/update", "/plans/{plan_id}/update"),
+        ("POST", "/plans/p/delete", "/plans/{plan_id}/delete"),
+    ],
+)
+async def test_openapi_covers_request_validation_422(
+    planner, method, path, template
+) -> None:
+    """Request validation arrays remain valid under the documented schema."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+    ) as client:
+        answer = await client.request(
+            method,
+            "/refinement/eval-planner" + path,
+            json=[] if method == "POST" else None,
+        )
+    assert answer.status_code == 422
+    assert isinstance(answer.json()["detail"], list)
+    schema = planner.app.openapi()["paths"]["/refinement/eval-planner" + template][
+        method.lower()
+    ]["responses"]["422"]["content"]["application/json"]["schema"]
+    validate(answer.json(), schema)
 
 
 async def test_unreadable_success_still_notifies_owner(planner) -> None:

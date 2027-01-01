@@ -24,6 +24,44 @@ router = APIRouter(
     dependencies=[Depends(require_refinement)],
     responses={
         404: {"description": "Plan not found or refinement is not set up"},
+        422: {
+            "description": "Request validation errors or a service refusal",
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["detail"],
+                        "properties": {
+                            "detail": {
+                                "oneOf": [
+                                    {"type": "string"},
+                                    {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": ["loc", "msg", "type"],
+                                            "properties": {
+                                                "loc": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "oneOf": [
+                                                            {"type": "string"},
+                                                            {"type": "integer"},
+                                                        ]
+                                                    },
+                                                },
+                                                "msg": {"type": "string"},
+                                                "type": {"type": "string"},
+                                            },
+                                        },
+                                    },
+                                ]
+                            }
+                        },
+                    }
+                }
+            },
+        },
         503: {"description": "Refinement is unavailable"},
     },
 )
