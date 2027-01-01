@@ -9,7 +9,14 @@ import {
   fetchEvalPlan,
   fetchEvalPlannerCatalog,
   fetchEvalPlans,
+  previewEvalPlanBrief,
+  previewEvalPlanGym,
+  previewEvalPlanScaffold,
+  recordEvalPlanCheck,
+  scopeEvalPlan,
   searchEvalPlannerCatalog,
+  searchEvalPlannerTraces,
+  convertEvalPlan,
   updateEvalPlan,
 } from "./eval-planner-client";
 
@@ -179,13 +186,16 @@ describe("eval planner client", () => {
     expect(got.deleted).toBe("plan-1");
   });
 
-  it("forwards the AbortSignal on a read and a write", async () => {
+  it("forwards the AbortSignal on a read, a write and a preview", async () => {
     const signal = new AbortController().signal;
     answer(200, { format: 1, catalog: {} });
     await fetchEvalPlannerCatalog({ signal });
     expect(calls().map((call) => call.signal)).toEqual([signal]);
     answer(200, detail());
     await createEvalPlan({ request_id: "req-5", name: "Draft" }, { signal });
+    expect(calls().map((call) => call.signal)).toEqual([signal]);
+    answer(200, { format: 1, brief: {} });
+    await previewEvalPlanBrief("plan-1", undefined, { signal });
     expect(calls().map((call) => call.signal)).toEqual([signal]);
   });
 
@@ -251,6 +261,186 @@ describe("eval planner client", () => {
   it("refuses a detail whose version is not a nonnegative integer", async () => {
     answer(200, { format: 1, plan: PLAN, version: 1.5 });
     await expect(fetchEvalPlan("plan-1")).rejects.toThrow();
+  });
+
+  it("searches traces for one workflow", async () => {
+    answer(200, { format: 1, sessions: [{ id: "t1", title: "lane · run" }] });
+    const found = await searchEvalPlannerTraces({
+      workflow_id: "11111111-1111-4111-8111-111111111111",
+      lane: "main",
+      run: "r1",
+      q: "seat",
+      limit: 5,
+    });
+    expect(found.sessions).toEqual([{ id: "t1", title: "lane · run" }]);
+    const [call] = calls();
+    const url = new URL(call.url, "http://local");
+    expect(url.pathname).toBe("/api/ge/refinement/eval-planner/traces");
+    expect(url.searchParams.get("workflow_id")).toBe("11111111-1111-4111-8111-111111111111");
+    expect(url.searchParams.get("lane")).toBe("main");
+    expect(url.searchParams.get("run")).toBe("r1");
+    expect(url.searchParams.get("q")).toBe("seat");
+    expect(url.searchParams.get("limit")).toBe("5");
+  });
+
+  it("sends only the workflow when the other trace filters are omitted", async () => {
+    answer(200, { format: 1, sessions: [] });
+    await searchEvalPlannerTraces({ workflow_id: "11111111-1111-4111-8111-111111111111" });
+    const [call] = calls();
+    expect(new URL(call.url, "http://local").search).toBe(
+      "?workflow_id=11111111-1111-4111-8111-111111111111",
+    );
+  });
+
+  it("refuses a trace search whose workflow id is not a uuid", async () => {
+    answer(200, { format: 1, sessions: [] });
+    await expect(searchEvalPlannerTraces({ workflow_id: "workflow-1" })).rejects.toThrow();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(0);
+  });
+
+  it("scopes a plan with the fields it was given", async () => {
+    answer(200, detail());
+    await scopeEvalPlan("plan-1", {
+      request_id: "22222222-2222-4222-8222-222222222222",
+      expected_version: 4,
+      preset: "pr_and_review",
+      capabilities: ["core_code_and_board"],
+      node_overrides: { api: "in_scope" },
+      reset_locks: false,
+    });
+    const [call] = calls();
+    expect(call.method).toBe("POST");
+    expect(call.url).toContain("/refinement/eval-planner/plans/plan-1/scope");
+    expect(JSON.parse(call.body ?? "")).toEqual({
+      request_id: "22222222-2222-4222-8222-222222222222",
+      expected_version: 4,
+      preset: "pr_and_review",
+      capabilities: ["core_code_and_board"],
+      node_overrides: { api: "in_scope" },
+      reset_locks: false,
+    });
+  });
+
+  it("refuses a scope preset the service does not have", async () => {
+    answer(200, detail());
+    await expect(
+      scopeEvalPlan("plan-1", {
+        request_id: "22222222-2222-4222-8222-222222222222",
+        expected_version: 4,
+        preset: "made-up" as "everything",
+      }),
+    ).rejects.toThrow();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(0);
+  });
+
+  it("converts a plan", async () => {
+    answer(200, detail(5));
+    const saved = await convertEvalPlan("plan-1", {
+      request_id: "33333333-3333-4333-8333-333333333333",
+      expected_version: 4,
+    });
+    expect(saved.version).toBe(5);
+    const [call] = calls();
+    expect(call.url).toContain("/plans/plan-1/convert");
+    expect(JSON.parse(call.body ?? "")).toEqual({
+      request_id: "33333333-3333-4333-8333-333333333333",
+      expected_version: 4,
+    });
+  });
+
+  it("records a check", async () => {
+    answer(200, detail());
+    await recordEvalPlanCheck("plan-1", {
+      request_id: "44444444-4444-4444-8444-444444444444",
+      expected_version: 2,
+      id: "health-check",
+      status: "verified",
+      note: "Health endpoint responds",
+    });
+    const [call] = calls();
+    expect(call.url).toContain("/plans/plan-1/checks");
+    expect(JSON.parse(call.body ?? "").status).toBe("verified");
+  });
+
+  it("refuses a check status the service does not store", async () => {
+    answer(200, detail());
+    await expect(
+      recordEvalPlanCheck("plan-1", {
+        request_id: "44444444-4444-4444-8444-444444444444",
+        expected_version: 2,
+        id: "health-check",
+        status: "done" as "verified",
+      }),
+    ).rejects.toThrow();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(0);
+  });
+
+  it("previews a brief with no body when no stage is given", async () => {
+    answer(200, { format: 1, brief: { stage: "scaffold_gaps" } });
+    const rendered = await previewEvalPlanBrief("plan-1");
+    expect(rendered.brief).toEqual({ stage: "scaffold_gaps" });
+    const [call] = calls();
+    expect(call.method).toBe("POST");
+    expect(call.url).toContain("/plans/plan-1/brief");
+    expect(call.body).toBeUndefined();
+  });
+
+  it("previews a brief at the stage it was given", async () => {
+    answer(200, { format: 1, brief: { stage: "deep_scan" } });
+    await previewEvalPlanBrief("plan-1", { stage: "deep_scan" });
+    expect(JSON.parse(calls()[0].body ?? "")).toEqual({ stage: "deep_scan" });
+  });
+
+  it("refuses a brief stage the service cannot render", async () => {
+    answer(200, { format: 1, brief: {} });
+    await expect(previewEvalPlanBrief("plan-1", { stage: "final" as "deep_scan" })).rejects.toThrow();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(0);
+  });
+
+  it("previews the scaffold and the gym files", async () => {
+    answer(200, { format: 1, files: { "main.py": "print(1)" }, contract: { name: "gym" } });
+    const scaffold = await previewEvalPlanScaffold("plan-1", { world: "captured" });
+    expect(scaffold.files["main.py"]).toBe("print(1)");
+    expect(JSON.parse(calls()[0].body ?? "")).toEqual({ world: "captured" });
+    expect(calls()[0].url).toContain("/scaffold-preview");
+    answer(200, { format: 1, files: {}, contract: {} });
+    await previewEvalPlanGym("plan-1");
+    expect(calls()[0].url).toContain("/gym-preview");
+    expect(calls()[0].body).toBeUndefined();
+  });
+
+  it("raises a conflict from a scope and a 404 from a preview", async () => {
+    answer(409, { detail: { error: "stale", summary: "reread", version: 6 } });
+    await expect(
+      scopeEvalPlan("plan-1", {
+        request_id: "22222222-2222-4222-8222-222222222222",
+        expected_version: 4,
+      }),
+    ).rejects.toBeInstanceOf(EvalPlannerConflictError);
+    answer(404, { detail: "Plan not found" });
+    await expect(previewEvalPlanBrief("plan-1")).rejects.toMatchObject({ status: 404 });
+    answer(422, { detail: [{ msg: "bad" }] });
+    await expect(previewEvalPlanScaffold("plan-1", {})).rejects.toMatchObject({ status: 422 });
+    answer(503, { detail: "down" });
+    await expect(previewEvalPlanGym("plan-1", {})).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("rejects the plan id before a scope or a preview", async () => {
+    answer(200, detail());
+    await expect(
+      scopeEvalPlan("Bad Id", {
+        request_id: "22222222-2222-4222-8222-222222222222",
+        expected_version: 4,
+      }),
+    ).rejects.toThrow(/plan id/);
+    await expect(
+      convertEvalPlan("../x", {
+        request_id: "33333333-3333-4333-8333-333333333333",
+        expected_version: 0,
+      }),
+    ).rejects.toThrow(/plan id/);
+    await expect(previewEvalPlanBrief("")).rejects.toThrow(/plan id/);
+    expect(vi.mocked(fetch).mock.calls.length).toBe(0);
   });
 
   it("refuses a plan id before fetching", async () => {

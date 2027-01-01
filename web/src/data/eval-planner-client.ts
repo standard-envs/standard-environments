@@ -178,6 +178,125 @@ export const deleteEvalPlanInputSchema = z
   .strict();
 export type DeleteEvalPlanInput = z.infer<typeof deleteEvalPlanInputSchema>;
 
+/** A workflow id the proxy accepts. FastAPI parses the same text as a UUID. */
+const workflowIdSchema = z.guid();
+
+/** A trace search. `workflow_id` is required; the proxy defaults the rest. */
+export const evalPlannerTracesParamsSchema = z
+  .object({
+    workflow_id: workflowIdSchema,
+    lane: z.string().optional(),
+    run: z.string().optional(),
+    q: z.string().optional(),
+    limit: z.number().int().positive().optional(),
+  })
+  .strict();
+export type EvalPlannerTracesParams = z.infer<typeof evalPlannerTracesParamsSchema>;
+
+/** Imported sessions matching a trace search. The service returns `sessions`. */
+export const evalPlannerTracesSchema = z
+  .object({ format: z.literal(1), sessions: z.array(z.object({}).passthrough()) })
+  .passthrough();
+export type EvalPlannerTraces = z.infer<typeof evalPlannerTracesSchema>;
+
+/** The scope presets the service accepts. */
+const SCOPE_PRESETS = [
+  "pr_and_review",
+  "rex_delivery",
+  "bot_escalation",
+  "saas_workflow",
+  "smart_default",
+  "everything",
+] as const;
+
+/** How far a node runs. `in_scope` and `out_of_scope` are scope choices, not fidelity. */
+const NODE_OVERRIDES = ["in_scope", "out_of_scope", "off", "simplified", "extended"] as const;
+
+/** A fidelity level the service stores. */
+const FIDELITY_LEVELS = ["off", "simplified", "extended"] as const;
+
+/** A scope edit. The catalog names the capabilities, so they stay plain strings. */
+export const scopeEvalPlanInputSchema = z
+  .object({
+    request_id: z.guid(),
+    expected_version: z.number().int().nonnegative(),
+    workflow_id: workflowIdSchema.nullable().optional(),
+    lane: z.string().nullable().optional(),
+    run: z.string().nullable().optional(),
+    session_id: z.string().nullable().optional(),
+    preset: z.enum(SCOPE_PRESETS).nullable().optional(),
+    capabilities: z.array(z.string()).nullable().optional(),
+    goal_text: z.string().nullable().optional(),
+    separate_migration_db: z.boolean().nullable().optional(),
+    node_overrides: z.record(z.string(), z.enum(NODE_OVERRIDES)).nullable().optional(),
+    fidelity_overrides: z.record(z.string(), z.enum(FIDELITY_LEVELS)).nullable().optional(),
+    reset_locks: z.boolean().optional(),
+    auto_convert: z.boolean().optional(),
+  })
+  .strict();
+export type ScopeEvalPlanInput = z.infer<typeof scopeEvalPlanInputSchema>;
+
+/** A conversion recompute. The service reads only the request and the version. */
+export const convertEvalPlanInputSchema = z
+  .object({
+    request_id: z.guid(),
+    expected_version: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ConvertEvalPlanInput = z.infer<typeof convertEvalPlanInputSchema>;
+
+/** The states a recorded check can take. */
+const CHECK_STATUSES = ["pending", "verified", "failed", "skipped"] as const;
+
+/** A recorded check. `stage` defaults to `rehearse` on the service when omitted. */
+export const recordEvalPlanCheckInputSchema = z
+  .object({
+    request_id: z.guid(),
+    expected_version: z.number().int().nonnegative(),
+    id: z.string(),
+    status: z.enum(CHECK_STATUSES).nullable().optional(),
+    note: z.string().nullable().optional(),
+    title: z.string().nullable().optional(),
+    stage: z.string().optional(),
+    node_id: z.string().nullable().optional(),
+  })
+  .strict();
+export type RecordEvalPlanCheckInput = z.infer<typeof recordEvalPlanCheckInputSchema>;
+
+/** The handoff stages a brief can render. */
+const BRIEF_STAGES = ["deep_scan", "scaffold_gaps", "seed_capture", "rehearse_export"] as const;
+
+/** A brief preview. The service renders `scaffold_gaps` when `stage` is omitted. */
+export const previewEvalPlanBriefInputSchema = z
+  .object({ stage: z.enum(BRIEF_STAGES).optional() })
+  .strict();
+export type PreviewEvalPlanBriefInput = z.infer<typeof previewEvalPlanBriefInputSchema>;
+
+/** A scaffold or gym preview. Both take the same two fields. */
+export const previewEvalPlanFilesInputSchema = z
+  .object({
+    gym_id: z.string().nullable().optional(),
+    world: z.enum(["captured", "invented"]).nullable().optional(),
+  })
+  .strict();
+export type PreviewEvalPlanFilesInput = z.infer<typeof previewEvalPlanFilesInputSchema>;
+
+/** A rendered handoff brief. The service returns it under `brief`. */
+export const evalPlanBriefSchema = z
+  .object({ format: z.literal(1), brief: z.object({}).passthrough() })
+  .passthrough();
+export type EvalPlanBrief = z.infer<typeof evalPlanBriefSchema>;
+
+/** Rendered files and their contract. Scaffold and gym previews share this shape. */
+export const evalPlanPreviewSchema = z
+  .object({
+    format: z.literal(1),
+    files: z.record(z.string(), z.string()),
+    contract: z.object({}).passthrough(),
+  })
+  .passthrough();
+export type EvalPlanPreview = z.infer<typeof evalPlanPreviewSchema>;
+
 /** The service's record of a deletion. */
 export const deleteEvalPlanResponseSchema = z
   .object({ format: z.literal(1), deleted: z.string() })
@@ -240,6 +359,96 @@ export async function updateEvalPlan(
   const body = evalPlanUpdateInputSchema.parse(input);
   return evalPlanDetailSchema.parse(
     await plannerJson(planPath(planId, "/update"), "POST", body, options?.signal),
+  );
+}
+
+/** Imported sessions for one owned workflow. */
+export async function searchEvalPlannerTraces(
+  params: EvalPlannerTracesParams,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlannerTraces> {
+  const filters = evalPlannerTracesParamsSchema.parse(params);
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined) query.set(key, String(value));
+  }
+  return evalPlannerTracesSchema.parse(
+    await plannerJson(`/refinement/eval-planner/traces?${query}`, "GET", undefined, options?.signal),
+  );
+}
+
+/** The draft after the service applies this scope. */
+export async function scopeEvalPlan(
+  planId: string,
+  input: ScopeEvalPlanInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlanDetail> {
+  const body = scopeEvalPlanInputSchema.parse(input);
+  return evalPlanDetailSchema.parse(
+    await plannerJson(planPath(planId, "/scope"), "POST", body, options?.signal),
+  );
+}
+
+/** The draft after the service recomputes its conversion. */
+export async function convertEvalPlan(
+  planId: string,
+  input: ConvertEvalPlanInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlanDetail> {
+  const body = convertEvalPlanInputSchema.parse(input);
+  return evalPlanDetailSchema.parse(
+    await plannerJson(planPath(planId, "/convert"), "POST", body, options?.signal),
+  );
+}
+
+/** The draft after the service records this check. */
+export async function recordEvalPlanCheck(
+  planId: string,
+  input: RecordEvalPlanCheckInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlanDetail> {
+  const body = recordEvalPlanCheckInputSchema.parse(input);
+  return evalPlanDetailSchema.parse(
+    await plannerJson(planPath(planId, "/checks"), "POST", body, options?.signal),
+  );
+}
+
+/**
+ * A handoff brief rendered without saving.
+ * No body is sent when the caller passes none, so the service keeps its default stage.
+ */
+export async function previewEvalPlanBrief(
+  planId: string,
+  input?: PreviewEvalPlanBriefInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlanBrief> {
+  const body = input === undefined ? undefined : previewEvalPlanBriefInputSchema.parse(input);
+  return evalPlanBriefSchema.parse(
+    await plannerJson(planPath(planId, "/brief"), "POST", body, options?.signal),
+  );
+}
+
+/** The builder scaffold rendered without saving. */
+export async function previewEvalPlanScaffold(
+  planId: string,
+  input?: PreviewEvalPlanFilesInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlanPreview> {
+  const body = input === undefined ? undefined : previewEvalPlanFilesInputSchema.parse(input);
+  return evalPlanPreviewSchema.parse(
+    await plannerJson(planPath(planId, "/scaffold-preview"), "POST", body, options?.signal),
+  );
+}
+
+/** Gym files rendered without saving. */
+export async function previewEvalPlanGym(
+  planId: string,
+  input?: PreviewEvalPlanFilesInput,
+  options?: EvalPlannerOptions,
+): Promise<EvalPlanPreview> {
+  const body = input === undefined ? undefined : previewEvalPlanFilesInputSchema.parse(input);
+  return evalPlanPreviewSchema.parse(
+    await plannerJson(planPath(planId, "/gym-preview"), "POST", body, options?.signal),
   );
 }
 
