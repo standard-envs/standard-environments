@@ -42,6 +42,7 @@ const READY: ReadonlySet<string> = new Set(["ready_detected", "ready_builtin", "
 /** Schedule, collector counts and warnings from one seed record. */
 function SeedMatrix({ seed }: { seed: Record<string, unknown> }) {
   const counts = recordOf(seed, "counts");
+  const collectorCounts = countLine(counts);
   const warnings = stringsOf(seed, "warnings");
   return (
     <>
@@ -50,10 +51,12 @@ function SeedMatrix({ seed }: { seed: Record<string, unknown> }) {
           <p className="font-mono text-[11px] text-faint">Schedule</p>
           <p className="text-sm">{textOf(seed, "recommended_schedule")}</p>
         </Tile>
-        <Tile className="gap-1 p-4">
-          <p className="font-mono text-[11px] text-faint">Collectors</p>
-          <p className="text-sm tabular-nums">{countLine(counts)}</p>
-        </Tile>
+        {collectorCounts !== null ? (
+          <Tile className="gap-1 p-4">
+            <p className="font-mono text-[11px] text-faint">Collectors</p>
+            <p className="text-sm tabular-nums">{collectorCounts}</p>
+          </Tile>
+        ) : null}
         <Tile className="gap-2 p-4">
           <p className="font-mono text-[11px] text-faint">Warnings</p>
           {warnings.map((warning, index) => (
@@ -69,17 +72,18 @@ function SeedMatrix({ seed }: { seed: Record<string, unknown> }) {
   );
 }
 
-/** The six capture-policy counts, shown only when the record carries them. */
+/** Show the capture policies with finite counts. */
 function PolicyCounts({ counts }: { counts: Record<string, unknown> | null }) {
-  if (!counts) return null;
-  const present = [...POLICY_COUNTS].filter(([key]) => Object.hasOwn(counts, key));
+  const present = [...POLICY_COUNTS]
+    .map(([key, label]) => ({ key, label, count: finiteNumberOf(counts, key) }))
+    .filter(({ count }) => count !== null);
   if (present.length === 0) return null;
   return (
     <TileGrid aria-label="Capture policies">
-      {present.map(([key, label]) => (
+      {present.map(({ key, label, count }) => (
         <Tile key={key} className="gap-1 p-4">
           <p className="font-mono text-[11px] text-faint">{label}</p>
-          <p className="text-sm tabular-nums">{numberOf(counts, key)}</p>
+          <p className="text-sm tabular-nums">{count}</p>
         </Tile>
       ))}
     </TileGrid>
@@ -89,17 +93,20 @@ function PolicyCounts({ counts }: { counts: Record<string, unknown> | null }) {
 /** Collector rows, then checklist rows for a component no collector covers. */
 function GrabberRows({ seed }: { seed: Record<string, unknown> }) {
   const collectors = objectsOf(seed, "collectors");
+  const collectorIds = new Set(collectors.map((row) => textOf(row, "node_id")).filter(Boolean));
   const uncovered = objectsOf(seed, "extractor_checklist").filter(
-    (row) => !Object.hasOwn(row, "collector_id") || row.collector_id === null,
+    (row) => !collectorIds.has(textOf(row, "collector_id")),
   );
-  const rows = [...collectors.map(collectorRow), ...uncovered.map(checklistRow)];
-  if (rows.length === 0) {
+  if (collectors.length === 0 && uncovered.length === 0) {
     return <p className="font-mono text-[11px] text-faint">No grabbers on this seed plan.</p>;
   }
   return (
     <TileGrid as="ul" aria-label="Grabbers">
-      {rows.map((row) => (
-        <GrabberTile key={row.key} row={row} />
+      {collectors.map((row, index) => (
+        <GrabberTile key={`collector:${index}`} row={collectorRow(row)} />
+      ))}
+      {uncovered.map((row, index) => (
+        <GrabberTile key={`checklist:${index}`} row={checklistRow(row)} />
       ))}
     </TileGrid>
   );
@@ -143,7 +150,6 @@ function Fact({ label, values }: { label: string; values: string[] }) {
 
 /** The visible fields of one grabber row. */
 interface Grabber {
-  key: string;
   target: string;
   timing: string;
   status: string;
@@ -155,10 +161,9 @@ interface Grabber {
 }
 
 /** A collector dict from `build_seed_plan`. */
-function collectorRow(row: Record<string, unknown>, index: number): Grabber {
+function collectorRow(row: Record<string, unknown>): Grabber {
   const clues = recordOf(row, "fact_finding");
   return {
-    key: `collector:${textOf(row, "node_id") || index}`,
     target: textOf(row, "target_label") || textOf(row, "label"),
     timing: textOf(row, "timing"),
     status: textOf(row, "status"),
@@ -171,10 +176,9 @@ function collectorRow(row: Record<string, unknown>, index: number): Grabber {
 }
 
 /** A checklist row for a stateful component that has no collector. */
-function checklistRow(row: Record<string, unknown>, index: number): Grabber {
+function checklistRow(row: Record<string, unknown>): Grabber {
   const clues = recordOf(row, "fact_finding");
   return {
-    key: `checklist:${textOf(row, "target_node_id") || index}`,
     target: textOf(row, "target_label"),
     timing: textOf(row, "timing"),
     status: textOf(row, "status"),
@@ -186,9 +190,13 @@ function checklistRow(row: Record<string, unknown>, index: number): Grabber {
   };
 }
 
-/** `total / ready ready / missing missing`, from the counts the service stores. */
-function countLine(counts: Record<string, unknown> | null): string {
-  return `${numberOf(counts, "collectors_total")} / ${numberOf(counts, "collectors_ready")} ready / ${numberOf(counts, "collectors_missing")} missing`;
+/** Format the summary when the service supplied all three finite collector counts. */
+function countLine(counts: Record<string, unknown> | null): string | null {
+  const total = finiteNumberOf(counts, "collectors_total");
+  const ready = finiteNumberOf(counts, "collectors_ready");
+  const missing = finiteNumberOf(counts, "collectors_missing");
+  if (total === null || ready === null || missing === null) return null;
+  return `${total} / ${ready} ready / ${missing} missing`;
 }
 
 /** A named object on a record, or null when the key is absent or not an object. */
@@ -214,11 +222,11 @@ function stringsOf(source: object | null, key: string): string[] {
   return value.filter((item): item is string => typeof item === "string");
 }
 
-/** A named count, or 0 when the key is absent or not a finite number. */
-function numberOf(source: object | null, key: string): number {
-  if (!source || !Object.hasOwn(source, key)) return 0;
+/** Read a finite count or return null. */
+function finiteNumberOf(source: object | null, key: string): number | null {
+  if (!source || !Object.hasOwn(source, key)) return null;
   const value = (source as Record<string, unknown>)[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 /** The object entries of a named list, dropping entries that are not objects. */
