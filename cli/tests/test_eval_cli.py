@@ -114,15 +114,34 @@ class _Server:
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
+    def close(self) -> None:
+        """Stop the server and release its socket."""
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+@pytest.fixture(scope="module")
+def _server():
+    """One local server for the module, shut down when it ends."""
+    server = _Server({})
+    yield server
+    server.close()
+
 
 def _serve(
     monkeypatch: pytest.MonkeyPatch, routes: dict[str, tuple[int, bytes]]
-) -> _Server:
-    """Point the stored login at a local server for *routes*."""
-    server = _Server(routes)
+) -> None:
+    """Point the stored login at the shared server and load *routes*."""
+    server = _serve.server
+    server.routes = routes
     login = _push.Login(url=server.url, key=LOGIN_KEY)
     monkeypatch.setattr(_push, "load_login", lambda: login)
-    return server
+
+
+@pytest.fixture(autouse=True)
+def _bind(_server: _Server):
+    """Give `_serve` the module's server for this test."""
+    _serve.server = _server
 
 
 @pytest.fixture
@@ -276,6 +295,23 @@ def test_revision_mismatch(signed: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert not (signed / "edd-art-1").exists()
 
 
+def test_corrupt_top_level_hash_refuses(
+    signed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wrong declared hash for the archive's own JSON is refused."""
+    manifest, archive = _artifact("state-packs", {"scenario/run.sh": b"#!/bin/sh\n"})
+    manifest["files"]["state-pack.json"]["sha256"] = "0" * 64
+    base = "/refinement/eval-artifacts/state-packs/art-1"
+    _serve(
+        monkeypatch,
+        {base: (200, json.dumps(manifest).encode()), f"{base}/archive": (200, archive)},
+    )
+    result = CliRunner().invoke(app, ["eval", "pull", "state-packs", "art-1"])
+    assert result.exit_code == 2
+    assert "hash mismatch" in result.output
+    assert not (signed / "state-packs-art-1").exists()
+
+
 def test_path_in_both_tables_refuses(
     signed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -339,6 +375,41 @@ def test_ls_lists_items(signed: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = CliRunner().invoke(app, ["eval", "ls"])
     assert result.exit_code == 0, result.output
     assert "edd  art-1  Alpha  rev-9  2 files  40 bytes" in result.output
+
+
+def test_ls_refuses_a_malformed_list(
+    signed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list payload that is not objects exits 2."""
+    _serve(monkeypatch, {"/refinement/eval-artifacts": (200, b'{"items": ["x"]}')})
+    result = CliRunner().invoke(app, ["eval", "ls"])
+    assert result.exit_code == 2
+    assert "unreadable" in result.output
+
+
+def test_ls_strips_control_characters(
+    signed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control characters in a server-supplied name are not printed."""
+    page = {
+        "items": [
+            {
+                "section": "edd",
+                "id": "art-1",
+                "name": "Alpha\x1b[31m",
+                "revision": "rev-9",
+                "file_count": 1,
+                "total_bytes": 4,
+                "updated_at": "2026-12-31T00:00:00Z",
+            }
+        ]
+    }
+    body = json.dumps(page).encode()
+    _serve(monkeypatch, {"/refinement/eval-artifacts": (200, body)})
+    result = CliRunner().invoke(app, ["eval", "ls"])
+    assert result.exit_code == 0, result.output
+    assert "Alpha" in result.output
+    assert "\x1b" not in result.output
 
 
 def test_task_pull_unchanged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

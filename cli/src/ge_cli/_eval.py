@@ -253,6 +253,20 @@ def pull_eval(
                     parent.rmdir()
 
 
+def _plain(value: object) -> str:
+    """*value* as text with ASCII control characters removed."""
+    kept = (ch for ch in str(value) if ch == " " or 31 < ord(ch) != 127)
+    return "".join(kept)
+
+
+def _items(page: object) -> list[dict]:
+    """The manifest list, refused unless it is a list of objects."""
+    items = page.get("items") if isinstance(page, dict) else None
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        raise _push.PushRefused("eval artifact list is unreadable")
+    return items
+
+
 def _fail(exc: Exception) -> NoReturn:
     """Print *exc* and exit 2."""
     typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
@@ -273,18 +287,18 @@ def eval_ls(
         with _push.client() as http:
             query = f"?section={section}" if section else ""
             page = _get(http, login, f"/refinement/eval-artifacts{query}").json()
+            items = _items(page)
     except (_push.PushRefused, httpx.HTTPError, ValueError) as exc:
         _fail(exc)
-    items = page.get("items") if isinstance(page, dict) else None
     if not items:
         typer.echo("No saved artifacts.")
         return
     for item in items:
         typer.echo(
-            f"{item.get('section', '')}  {item.get('id', '')}  "
-            f"{item.get('name', '')}  {item.get('revision', '')}  "
+            f"{_plain(item.get('section', ''))}  {_plain(item.get('id', ''))}  "
+            f"{_plain(item.get('name', ''))}  {_plain(item.get('revision', ''))}  "
             f"{item.get('file_count', 0)} files  "
-            f"{item.get('total_bytes', 0)} bytes  {item.get('updated_at', '')}"
+            f"{item.get('total_bytes', 0)} bytes  {_plain(item.get('updated_at', ''))}"
         )
 
 
