@@ -509,16 +509,9 @@ def test_settling_waits_for_a_background_job_as_the_original_run_did(image, shar
 # -- isolation ------------------------------------------------------------------
 
 
-def test_recordings_never_enter_the_environment(image, shared_dir):
-    """The agent cannot find its transcript, the MCP recording or an earlier
-    attempt's archive."""
-    (shared_dir / "episode").mkdir()
-    (
-        shared_dir / "episode" / "diverged-0"
-    ).mkdir()  # as if an earlier attempt had diverged
-    (shared_dir / "episode" / "diverged-0" / "model.jsonl").write_text("{}\n")
-    up = Upstream(script=[["incr", "snoop"], ["incr", "snoop"]])
-    env = docker_env(image, f"resumable-test-iso-{shared_dir.name}")
+def isolation_episode(image, shared_dir, name, **kw):
+    """An episode whose harness searches its container for recordings (snoop)."""
+    env = docker_env(image, f"resumable-test-{name}-{shared_dir.name}")
     ep = Episode(
         dir=shared_dir / "episode",
         harness=["python", "/opt/eval/fake_harness.py", "{mcp_config}"],
@@ -526,11 +519,32 @@ def test_recordings_never_enter_the_environment(image, shared_dir):
         mcp_servers={
             "fake": ["python", "/opt/eval/fake_mcp_server.py", "{workdir}/app_data"]
         },
-        upstream=up.url,
+        upstream=kw.pop("upstream").url,
         faketime_lib=FAKETIME,
         timeout=120,
-        fault_after_steps=2,
-        fault="environment",
+        **kw,
+    )
+    return ep, env
+
+
+def snooped(shared_dir):
+    """What each step's snoop found, from the model recording."""
+    return [
+        r["content"]
+        for e in Recording(shared_dir / "episode" / "model.jsonl").events
+        for m in e.request["body"]["messages"][-1:]
+        if isinstance(m["content"], list)
+        for r in m["content"]
+        if r["tool_use_id"].endswith("_1")
+    ]
+
+
+def test_recordings_never_enter_the_environment(image, shared_dir):
+    """Neither the original container nor the rebuilt one holds the agent's
+    transcript or the MCP recording, and neither has a bind mount."""
+    up = Upstream(script=[["incr", "snoop"], ["incr", "snoop"]])
+    ep, env = isolation_episode(
+        image, shared_dir, "iso", upstream=up, fault_after_steps=2, fault="environment"
     )
     try:
         meta = ep.run()
@@ -547,21 +561,30 @@ def test_recordings_never_enter_the_environment(image, shared_dir):
         up.httpd.shutdown()
     assert [a["outcome"] for a in meta["attempts"]] == ["failed", "completed"], meta
     assert [m for m in mounts if m["Type"] == "bind"] == []
-    snooped = [
-        r["content"]
-        for e in Recording(shared_dir / "episode" / "model.jsonl").events
-        for m in e.request["body"]["messages"][-1:]
-        if isinstance(m["content"], list)
-        for r in m["content"]
-        if r["tool_use_id"].endswith("_1")
-    ]
-    assert snooped == [
-        "nothing",
-        "nothing",
-    ]  # step 0 in the original run, step 1 after the rebuild
+    # step 0 in the original run, step 1 after the rebuild
+    assert snooped(shared_dir) == ["nothing", "nothing"]
     assert (
         len(Recording(shared_dir / "episode" / "mcp-fake.jsonl").events) == 2
     )  # recorded on the host, through the relay
+
+
+def test_an_earlier_attempts_archive_never_enters_the_environment(image, shared_dir):
+    """After a divergence, the rerun's container cannot find the diverged attempt's
+    archived recordings."""
+    (shared_dir / "episode" / "diverged-0").mkdir(parents=True)
+    (shared_dir / "episode" / "diverged-0" / "model.jsonl").write_text("{}\n")
+    earlier = {"attempt": 0, "outcome": "diverged", "resumed_from_step": None}
+    saved = {"status": "running", "started": 1.0, "seed": 0, "attempts": [earlier]}
+    (shared_dir / "episode" / "episode.json").write_text(json.dumps(saved))
+    up = Upstream(script=[["incr", "snoop"]])
+    ep, env = isolation_episode(image, shared_dir, "arch", upstream=up)
+    try:
+        meta = ep.run()
+    finally:
+        env.stop()
+        up.httpd.shutdown()
+    assert [a["outcome"] for a in meta["attempts"]] == ["diverged", "completed"], meta
+    assert snooped(shared_dir) == ["nothing"]
 
 
 # -- queued background work -------------------------------------------------------

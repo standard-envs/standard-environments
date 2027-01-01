@@ -69,6 +69,14 @@ from .recording import Recording
 WAITER = "evals-waiter.py"  # its file name inside the environment
 PORT = r"((?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:]*)\(\d+\)"
 LIST_FAILED = "<process list failed>"
+# The shim's error log, read only as a regular file: anyone in the environment can
+# replace it with a link (to /dev/zero, say) or a FIFO.
+READ_ERRORS = """import os, stat, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit(1)
+sys.stdout.write(os.fdopen(fd, errors="replace").read())
+"""
 # Observers (listings, waits, idle checks, probes) run more often in a replay, so they
 # take no pinned random counter: an empty seed makes the shim pass through.
 UNPINNED = {"RESUMABLE_EVALS_SEED": ""}
@@ -178,6 +186,22 @@ class Episode:
                 f"episode was recorded with seed {meta['seed']}, not {self.seed}"
             )
         self._save(meta)  # seed and start time are settled before anything is recorded
+        if meta["status"] != "running":  # a final result stands; its environment too
+            return meta
+        n = len(meta["attempts"])
+        if (self.dir / f"diverged-{n}").is_dir():  # a crash cut this archive short
+            self._archive(n)
+            meta["attempts"].append(
+                {
+                    "attempt": n,
+                    "outcome": "diverged",
+                    "resumed_from_step": None,
+                    "detail": "archive interrupted by a crash; finished on restart",
+                }
+            )
+            meta["started"] = time.time()
+            self._tag(meta)
+            self._save(meta)
         for _ in range(self.max_attempts - len(meta["attempts"])):
             attempt = self._attempt(len(meta["attempts"]), meta["started"])
             meta["attempts"].append(attempt)
@@ -218,7 +242,7 @@ class Episode:
         boot_env = clock.env(
             [self.faketime_lib, self.random_lib], self.environment.platform
         ) | {
-            "PYTHONHASHSEED": str(self.seed),
+            "PYTHONHASHSEED": str(self.seed % 2**32),  # Python takes 0 to 2**32 - 1
             "RESUMABLE_EVALS_SEED": str(self.seed),
         }
         if self.random_lib:
@@ -551,17 +575,23 @@ class Episode:
 
         Read from inside the environment, so lost with it if it died.
         """
-        cmd, host_env, cwd = rt.command(
-            ["cat", f"{self.environment.random_dir}/errors"], {}
-        )
-        p = subprocess.run(
-            cmd,
-            env=host_env,
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-        )
+        # No byte limit: Code rule 12 needs a dated incident for one; a regular file the
+        # agent made large is left to the principal's decision (PR 5311).
+        path = f"{self.environment.random_dir}/errors"
+        cmd, host_env, cwd = rt.command([*rt.python, "-c", READ_ERRORS, path], UNPINNED)
+        try:
+            p = subprocess.run(
+                cmd,
+                env=host_env,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=60,  # one-shot deadline, as for the idle check
+            )
+        except subprocess.TimeoutExpired:
+            return ["<random diagnostics unreadable: timed out>"]
         return p.stdout.splitlines() if p.returncode == 0 else []
 
     def _start_mcp(
@@ -618,7 +648,7 @@ class Episode:
     def _archive(self, n: int) -> None:
         """Move a diverged run's recordings to ``diverged-<n>/``."""
         dest = self.dir / f"diverged-{n}"
-        dest.mkdir()
+        dest.mkdir(exist_ok=True)  # exists when a crash interrupted this archive
         for p in [*self.dir.glob("*.jsonl"), *self.dir.glob("*.diverged.json")]:
             p.rename(dest / p.name)
 

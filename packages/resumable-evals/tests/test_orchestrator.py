@@ -588,3 +588,63 @@ def test_only_an_address_port_is_masked_in_process_titles(monkeypatch, capsys):
         "postgres: app db ::1(N) idle",
         "python -c sleep(2)",
     ]
+
+
+def test_a_completed_episode_run_again_with_attempts_left_starts_none(
+    tmp_path, base, upstream
+):
+    """A final result stands even with attempts to spare: no new attempt replaces the
+    environment it left for grading."""
+    ep = episode(tmp_path, base, upstream)  # max_attempts 4
+    assert ep.run()["status"] == "completed"
+    again = ep.run()
+    assert again["status"] == "completed" and len(again["attempts"]) == 1
+
+
+def test_an_archive_a_crash_cut_short_is_finished_on_restart(tmp_path, base, upstream):
+    """A crash between the archive's renames leaves diverged-<n> and a stray report;
+    the restart finishes the archive, counts the attempt and runs afresh."""
+    ep = episode(tmp_path, base, upstream)
+    ep.dir.mkdir(parents=True)
+    saved = {"status": "running", "started": 1.0, "attempts": [], "seed": 0}
+    ep.meta_path.write_text(json.dumps(saved))
+    (ep.dir / "diverged-0").mkdir()
+    (ep.dir / "diverged-0" / "model.jsonl").write_text("")
+    (ep.dir / "model.diverged.json").write_text("{}")  # not yet moved
+    meta = ep.run()
+    assert [a["outcome"] for a in meta["attempts"]] == ["diverged", "completed"]
+    assert (ep.dir / "diverged-0" / "model.diverged.json").exists()
+    assert meta["reran_after_divergence"] is True
+
+
+def test_a_seed_beyond_pythons_hash_seed_range_still_runs(tmp_path, base, upstream):
+    """PYTHONHASHSEED takes 0 to 2**32 - 1; a larger or negative episode seed maps
+    into it rather than stopping every Python process at startup."""
+    for seed in (2**32, -1):
+        ep = episode(tmp_path / str(seed), base, upstream, seed=seed)
+        assert ep.run()["status"] == "completed", seed
+
+
+def test_the_random_diagnostics_are_read_only_from_a_regular_file(
+    tmp_path, base, upstream
+):
+    """The error log is in a directory anyone can write: a link put in its place (to
+    /dev/zero, or another file) is not read, while the log itself is."""
+    from resumable_evals.environments import Runtime
+
+    rt = Runtime(
+        str(tmp_path),
+        "host",
+        [sys.executable],
+        lambda argv, env: (argv, dict(os.environ), None),
+        lambda n, c: n,
+    )
+    ep = episode(tmp_path, base, upstream)
+    ep.environment.random_dir = str(tmp_path / "random")
+    (tmp_path / "random").mkdir()
+    (tmp_path / "other").write_text("someone else's file\n")
+    (tmp_path / "random" / "errors").symlink_to(tmp_path / "other")
+    assert ep._random_fallbacks(rt) == []
+    (tmp_path / "random" / "errors").unlink()
+    (tmp_path / "random" / "errors").write_text("pid 7 (x): open counter: EACCES\n")
+    assert ep._random_fallbacks(rt) == ["pid 7 (x): open counter: EACCES"]
