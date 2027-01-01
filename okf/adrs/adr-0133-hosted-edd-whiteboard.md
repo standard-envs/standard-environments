@@ -67,10 +67,11 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    Invalid characters give 404. The service checks length.
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
-   refinement write. They return 429 if the owner or process is busy. After each
-   scan the app counts filtered files and characters in their paths and text.
-   If the request exceeds 5,000 files or 8,000,000 characters, it stops with
-   422 before sending any trees. The service also checks each tree separately.
+   refinement write. They return 429 if the owner or process is busy and 503
+   if GitHub is unconfigured. The scanner counts each eligible file as it reads
+   the archive. If adding that file would take the request over 5,000 files or
+   8,000,000 characters in paths and text, the app returns 422 before sending
+   any trees. The service also checks each tree separately.
 8. **Saved copies.** Use the [Eval library write routes](adr-0132-eval-library-artifacts.md)
    to save a board with or without its scaffold. The save uses the same board ID
    format and port range as the scaffold preview and requires the owner's browser session.

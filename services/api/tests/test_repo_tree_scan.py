@@ -255,6 +255,38 @@ def test_omits_nontext_and_detected_credentials() -> None:
     assert not tree.truncated
 
 
+def test_streams_selected_text_across_utf8_and_credential_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read in blocks and charge only eligible paths and decoded characters."""
+    text = "x" * 65535 + "é\r\n"
+    token = "ghp_" + "AbC123" * 6
+    data = _archive(
+        {
+            "app/x.py": text.encode(),
+            "app/binary.py": b"x" * 65536 + b"\x00",
+            "app/invalid.py": b"x" * 65536 + b"\xc3",
+            "app/config.py": ((" " * 65534) + token).encode(),
+        }
+    )
+    read = tarfile.ExFileObject.read
+
+    def bounded(handle: tarfile.ExFileObject, size: int = -1) -> bytes:
+        """Reject a whole-member allocation before it reaches the decoder."""
+        assert 0 < size < len(text.encode())
+        return read(handle, size)
+
+    monkeypatch.setattr(tarfile.ExFileObject, "read", bounded)
+    tree = scan.extract_repo_tree(
+        data, folder="app", max_files=1, max_chars=len("x.py") + len(text)
+    )
+    assert tree.files == {"x.py": text}
+    assert tree.warnings == (
+        "Skipped matching files that are not UTF-8 text (2).",
+        "Skipped matching files with detected credentials (1).",
+    )
+
+
 def test_keeps_a_large_matching_file() -> None:
     """Pass complete eligible text to detectors within the archive budget."""
     text = "# generated code\n" * 16_000

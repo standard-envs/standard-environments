@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tarfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,7 @@ from test_repo_tree_scan import _ACCESS, _ARCHIVE, _SHA, _archive, _GitHub
 from ge_api import deps
 from ge_api.db.tables import RepoSource
 from ge_api.routers import refinement_edd
-from ge_api.services import refinement_service, repo_tree_scan
+from ge_api.services import refinement_service
 from ge_api.services.refinement_service import RefinementService
 from ge_api.settings import ApiSettings
 from ge_core import github_app
@@ -347,6 +348,19 @@ def test_the_document_lists_the_edd_routes() -> None:
         f"POST {one}/validate",
         f"POST {one}/scaffold-preview",
     }
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ACTIONS[:2])
+async def test_unconfigured_github_response_is_documented(
+    boards: Boards, method: str, path: str, body: dict[str, Any]
+) -> None:
+    """Both GitHub actions declare the refusal returned without a GitHub App."""
+    answer = await boards.ask(method, path, body)
+    assert answer.status_code == 503
+    assert not boards.calls
+    document = json.loads((REPO_ROOT / "services/api/openapi.json").read_text())
+    operation = document["paths"][path.replace(BOARD, "{board_id}")]["post"]
+    assert str(answer.status_code) in operation["responses"]
 
 
 @pytest.fixture
@@ -761,22 +775,46 @@ async def test_generation_rejects_too_many_selections_before_github(
 async def test_stops_at_the_first_tree_over_budget(
     boards: Boards,
     connected: _GitHub,
-    monkeypatch: pytest.MonkeyPatch,
     path: str,
     count: int,
     size: int,
     scans: int,
 ) -> None:
     """Count paths as well as contents before sending a scan or a whole board."""
-    files = dict.fromkeys((f"src/module_{i}.py" for i in range(count)), "x" * size)
-
-    def extracted(*args: Any, **kwargs: Any) -> repo_tree_scan.ExtractedRepoTree:
-        """Return a full file map without building a large tarball."""
-        return repo_tree_scan.ExtractedRepoTree(files, (), False)
-
-    monkeypatch.setattr(repo_tree_scan, "extract_repo_tree", extracted)
+    files = dict.fromkeys((f"app/src/module_{i}.py" for i in range(count)), b"x" * size)
+    connected.routes[_ARCHIVE] = (200, _archive(files))
     generation = {"repos": [SELECTOR] * 4}
     sent = SELECTOR if path == SCAN else generation
     answer = await boards.ask("POST", path, sent)
     assert (answer.status_code, connected.archives, boards.calls) == (422, scans, [])
     assert connected.revoked == scans
+
+
+@pytest.mark.parametrize(("files", "chars"), [(1, 100), (2, 15)])
+async def test_generation_stops_inside_the_second_archive(
+    boards: Boards,
+    connected: _GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    files: int,
+    chars: int,
+) -> None:
+    """After tool.py, x.py exceeds the remaining file or character budget."""
+    monkeypatch.setattr(refinement_edd, "_MAX_FILES", files)
+    monkeypatch.setattr(refinement_edd, "_MAX_CHARS", chars)
+    connected.routes[_ARCHIVE] = (
+        200,
+        _archive({"app/x.py": "é".encode(), "app/later.py": b"next"}),
+    )
+    opened: list[str] = []
+    extract = tarfile.TarFile.extractfile
+
+    def track(tar: tarfile.TarFile, member: tarfile.TarInfo) -> Any:
+        """Record which archive members the scanner actually opens."""
+        opened.append(member.name.rsplit("/", 1)[-1])
+        return extract(tar, member)
+
+    monkeypatch.setattr(tarfile.TarFile, "extractfile", track)
+    sent = {"repos": [{"repo_source_id": SECOND}, SELECTOR]}
+    answer = await boards.ask("POST", GENERATE, sent)
+    assert (answer.status_code, boards.calls, connected.revoked) == (422, [], 2)
+    assert opened == ["tool.py", "x.py"]

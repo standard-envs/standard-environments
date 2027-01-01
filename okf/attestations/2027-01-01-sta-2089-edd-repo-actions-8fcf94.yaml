@@ -34,3 +34,15 @@
   kind: reread
   status: pass
   method: "Reread ADR-0131 and the repository scan section of repo-sources against the archive scope filter, detector paths and GitHub Actions detector for root and nested projects."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T07:54:11.181091Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs and the repository scan section of repo-sources. Compared streaming, exclusions and remaining budgets with repo_tree_scan and refinement_edd, the 503 response with get_github_app, and file and character counts with companion EDD validators at c95aa2ad."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T07:54:11.181091Z"
+  kind: reread
+  status: pass
+  method: "Reread both ADRs and the repository scan section of repo-sources. Compared streaming, exclusions and remaining budgets with repo_tree_scan and refinement_edd, the 503 response with get_github_app, and file and character counts with companion EDD validators at c95aa2ad."

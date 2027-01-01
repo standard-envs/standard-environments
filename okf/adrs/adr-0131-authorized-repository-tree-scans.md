@@ -37,6 +37,11 @@ pinned commit. The scanner runs without a checkout and leaves no files on disk.
 The scanner uses the shared archive expansion and tree-entry limits. If either limit
 is exceeded, the scan fails. Each successful scan returns `truncated: false`.
 
+Callers can also supply a remaining file or character budget. The scanner
+decodes selected files in chunks and discards text that would exceed the budget.
+It still checks whether to omit the file. The first eligible file that would
+exceed the budget stops the scan before the scanner adds it to the tree.
+
 An archive limit applies to one reader. To bound simultaneous readers and retained
 trees, each API process admits one scan request per owner and two in total. Both
 `scan_repo_tree` and the multi-repository `repo_scans` context reserve capacity

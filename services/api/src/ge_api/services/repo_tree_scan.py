@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 import tarfile
 import threading
@@ -219,36 +220,61 @@ def _detector_input(path: PurePosixPath) -> bool:
     )
 
 
-def _detected_secret(path: str, data: bytes) -> bool:
-    """Inspect file bytes and the returned path for recognized credentials."""
-    scan = LeakScan(path.lower(), _PLATFORM_KEY)
-    scan.feed(data)
-    if scan.close():
-        return True
-    scan = LeakScan("", _PLATFORM_KEY)
-    scan.feed(path.encode())
-    return scan.close()
+class RepoTreeTooLarge(ValueError):
+    """An eligible file exceeds the caller's remaining file or character budget."""
 
 
 def _read_text(
-    tar: tarfile.TarFile, member: tarfile.TarInfo
-) -> tuple[bytes, str] | None:
-    """Read a selected regular member as UTF-8, skipping binary data."""
+    tar: tarfile.TarFile,
+    member: tarfile.TarInfo,
+    path: str,
+    remaining: int | None,
+    omitted: Counter[str],
+) -> str | None:
+    """Keep text within budget while checking the whole member for omissions."""
     handle = tar.extractfile(member)
     if handle is None:
         raise ValueError("Repository archive member has no contents")
+    scan = LeakScan(path.lower(), _PLATFORM_KEY)
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    pieces: list[str] = []
     with handle:
-        data = handle.read()
-    if b"\x00" in data:
+        while True:
+            chunk = handle.read(1 << 16)
+            try:
+                text = decoder.decode(chunk, final=not chunk)
+            except UnicodeDecodeError:
+                omitted["encoding"] += 1
+                return None
+            if not chunk:
+                break
+            if "\x00" in text:
+                omitted["encoding"] += 1
+                return None
+            scan.feed(chunk)
+            if remaining is not None:
+                remaining -= len(text)
+                if remaining < 0:
+                    # A later credential or binary byte can still exclude this file.
+                    pieces.clear()
+                    continue
+            pieces.append(text)
+    name = LeakScan("", _PLATFORM_KEY)
+    name.feed(path.encode())
+    if scan.close() or name.close():
+        omitted["credentials"] += 1
         return None
-    try:
-        return data, data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    if remaining is not None and remaining < 0:
+        raise RepoTreeTooLarge
+    return "".join(pieces)
 
 
 def extract_repo_tree(
-    data: bytes | IO[bytes], *, folder: str | None = None
+    data: bytes | IO[bytes],
+    *,
+    folder: str | None = None,
+    max_files: int | None = None,
+    max_chars: int | None = None,
 ) -> ExtractedRepoTree:
     """Validate a GitHub tarball and keep eligible text below the optional folder."""
     scope = _path_parts(folder) if folder else []
@@ -280,14 +306,16 @@ def extract_repo_tree(
             if member.type not in _REGULAR_TYPES:
                 omitted["nonregular"] += 1
                 continue
-            if (text := _read_text(tar, member)) is None:
-                omitted["encoding"] += 1
+            key = path.as_posix()
+            remaining = None if max_chars is None else max_chars - len(key)
+            if max_files is not None and len(files) >= max_files:
+                remaining = -1
+            text = _read_text(tar, member, "/".join(parts), remaining, omitted)
+            if text is None:
                 continue
-            content, decoded = text
-            if _detected_secret("/".join(parts), content):
-                omitted["credentials"] += 1
-                continue
-            files[path.as_posix()] = decoded
+            files[key] = text
+            if max_chars is not None:
+                max_chars -= len(key) + len(text)
     if root is None:
         raise ValueError("Repository archive must have one directory root")
     descriptions = {
@@ -341,6 +369,8 @@ class RepoScanner(Protocol):
         folder: str | None = None,
         ref: str | None = None,
         expected_commit: str | None = None,
+        max_files: int | None = None,
+        max_chars: int | None = None,
     ) -> ScannedRepoTree:
         """Authorize the owner and scan the selected branch tip."""
         ...
@@ -372,6 +402,8 @@ async def _scan_repo_tree(
     folder: str | None = None,
     ref: str | None = None,
     expected_commit: str | None = None,
+    max_files: int | None = None,
+    max_chars: int | None = None,
 ) -> ScannedRepoTree:
     """Resolve and read one branch tip while the caller holds a scan slot."""
     if folder:
@@ -392,7 +424,12 @@ async def _scan_repo_tree(
         if expected_commit is not None and revision != expected_commit:
             raise RepoTreeCommitMismatch(f"Repository branch moved to {revision}")
         tree = await source_stream(
-            partial(extract_repo_tree, folder=folder),
+            partial(
+                extract_repo_tree,
+                folder=folder,
+                max_files=max_files,
+                max_chars=max_chars,
+            ),
             app.archive(token, repo.full_name, revision),
         )
     except httpx.HTTPStatusError as exc:

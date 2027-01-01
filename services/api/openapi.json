@@ -58734,6 +58734,9 @@
           },
           "502": {
             "description": "Could not read the repository from GitHub"
+          },
+          "503": {
+            "description": "GitHub is not configured or refinement is unavailable"
           }
         },
         "summary": "Generate an EDD board from connected GitHub repositories",
@@ -58845,6 +58848,9 @@
           },
           "502": {
             "description": "Could not read the repository from GitHub"
+          },
+          "503": {
+            "description": "GitHub is not configured or refinement is unavailable"
           }
         },
         "summary": "Attach or refresh one GitHub repository on an EDD board",

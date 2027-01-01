@@ -26,6 +26,7 @@ from ge_api.services.repo_sources import RepoSourceNotFound, SourceUnavailable
 from ge_api.services.repo_tree_scan import (
     RepoScanBusy,
     RepoScanner,
+    RepoTreeTooLarge,
     ScannedRepoTree,
     repo_scans,
 )
@@ -109,6 +110,7 @@ _SCAN_RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {"description": "Invalid or oversized scan request, or service refusal"},
     429: {"description": "The owner or API process is busy scanning repositories"},
     502: {"description": "Could not read the repository from GitHub"},
+    503: {"description": "GitHub is not configured or refinement is unavailable"},
 }
 
 
@@ -269,10 +271,18 @@ async def delete_board(
     )
 
 
-async def _scan(scanner: RepoScanner, sent: ScanRepoRequest) -> ScannedRepoTree:
+async def _scan(
+    scanner: RepoScanner, sent: ScanRepoRequest, max_files: int, max_chars: int
+) -> ScannedRepoTree:
     """Read a branch tip under the caller's GitHub access."""
     try:
-        return await scanner(sent.repo_source_id, folder=sent.folder, ref=sent.ref)
+        return await scanner(
+            sent.repo_source_id,
+            folder=sent.folder,
+            ref=sent.ref,
+            max_files=max_files,
+            max_chars=max_chars,
+        )
     except RepoSourceNotFound:
         raise HTTPException(404, "Repository source not found") from None
     except (SourceUnavailable, GithubFileMissing):
@@ -281,6 +291,10 @@ async def _scan(scanner: RepoScanner, sent: ScanRepoRequest) -> ScannedRepoTree:
         ) from None
     except httpx.HTTPError:
         raise HTTPException(502, "Could not read the repository from GitHub.") from None
+    except RepoTreeTooLarge:
+        raise HTTPException(
+            422, "Repository scans exceed the board's file or text limit."
+        ) from None
     except ValueError:
         raise HTTPException(
             422, "Invalid repository path, branch or archive."
@@ -305,18 +319,14 @@ def _tree_payload(sent: ScanRepoRequest, tree: ScannedRepoTree) -> dict[str, Any
 async def _tree_body(
     scanner: RepoScanner, sent: ScanRepoRequest | GenerateBoard
 ) -> dict[str, Any]:
-    """Stop at the first tree that would exceed the service's generation budget."""
+    """Give each repository the file and character budget left by earlier scans."""
     selections = sent.repos if isinstance(sent, GenerateBoard) else [sent]
     repos = []
-    file_count = chars = 0
+    files_left, chars_left = _MAX_FILES, _MAX_CHARS
     for selection in selections:
-        tree = await _scan(scanner, selection)
-        file_count += len(tree.files)
-        chars += sum(len(path) + len(text) for path, text in tree.files.items())
-        if file_count > _MAX_FILES or chars > _MAX_CHARS:
-            raise HTTPException(
-                422, "Repository scans exceed the board's file or text limit."
-            )
+        tree = await _scan(scanner, selection, files_left, chars_left)
+        files_left -= len(tree.files)
+        chars_left -= sum(len(path) + len(text) for path, text in tree.files.items())
         repos.append(_tree_payload(selection, tree))
     if isinstance(sent, GenerateBoard):
         return {
