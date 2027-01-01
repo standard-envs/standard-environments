@@ -34,3 +34,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched these notes for eval.planner and STA-2072; no matches. Did not reread their bodies; impact follows changed OpenAPI or live-events dependencies."
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "codex/sta-2072"
+  at: "2027-01-01T03:33:42.705960Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0134 in full against planner router, claim, service, auth and notice code; checked request/version contract against trace-to-skill f27036e5 planner_records and eval_planner. Local HTTP proof and focused tests used mocked upstream and session; no deployed-service verification."
