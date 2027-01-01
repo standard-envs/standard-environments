@@ -25,7 +25,9 @@ finish_activation() {
 restore_signer() {
   [[ -f "${snapshot}" ]] || return 0
   local record entry path now= current=
-  mapfile -t record <"${snapshot}"
+  record=()
+  # Not mapfile: bash 3.2, the macOS bash the provision tests run it with, lacks it.
+  while IFS= read -r entry || [[ -n "${entry}" ]]; do record+=("${entry}"); done <"${snapshot}"
   local link=${record[0]} file=${record[1]} activity=${record[2]} invocation=${record[3]}
   # What the install changed: where the release link points and which process runs now.
   current=$(readlink -f /srv/ge-runner-release) || current=
