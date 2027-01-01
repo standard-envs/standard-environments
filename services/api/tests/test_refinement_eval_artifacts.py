@@ -5,19 +5,31 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from starlette.requests import ClientDisconnect
 from starlette.types import Message
 from test_refinement_presses import Presses
 from test_refinement_presses import world as presses
-from test_refinement_routes import OWNER, SERVICE_URL, STRANGER, World, _claim, world
+from test_refinement_routes import (
+    NOW,
+    OWNER,
+    SERVICE_URL,
+    STRANGER,
+    WORKFLOW,
+    World,
+    _claim,
+    world,
+)
 from test_workflow_archive import Body
 
 from ge_api import deps
+from ge_api.db.tables.identity import ApiKey
 from ge_api.routers import refinement
 from ge_api.services.refinement_service import (
     NOT_ACCEPTED,
@@ -25,6 +37,7 @@ from ge_api.services.refinement_service import (
     RefinementService,
 )
 from ge_api.settings import ApiSettings
+from ge_core.ports.identity import Role
 
 __all__ = ["presses", "world"]
 
@@ -491,3 +504,168 @@ def test_write_clients_accept_conflicts_and_both_validation_forms() -> None:
         assert {item["type"] for item in choices} == {"object", "string"}
         structured = next(item for item in choices if item["type"] == "object")
         assert structured["properties"]["version"]["type"] == "integer"
+
+
+SAVE_PACK = f"{PACK}/save?request_id={REQUEST['request_id']}"
+RECEIPT = {"section": "state-packs", "id": "pack.v1", "revision": REV}
+
+
+def _upload_client(presses: Presses) -> httpx.AsyncClient:
+    """Run binary POSTs through the role checks with a simulated identity."""
+    app = _app(presses)
+    app.state.services = presses.services
+    presses.services.settings.identity.backend = "oidc"
+    presses.services.identity = Mock(authenticate=AsyncMock(return_value=OWNER))
+    app.dependency_overrides[deps.get_session] = lambda: presses.store
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Content-Type": "application/gzip"},
+    )
+
+
+async def test_save_pack_streams_as_owner(presses: Presses) -> None:
+    """Forward bytes and UUID under an acting owner claim, then refresh once."""
+    data = gzip.compress(b"\x00\xffstate")
+    presses.answer = lambda _: httpx.Response(
+        200, json=RECEIPT, headers={"X-Refinement-Changed": "evals"}
+    )
+    async with _upload_client(presses) as client:
+        reply = await client.post(SAVE_PACK + "&owner=other", content=data)
+    assert reply.status_code == 200
+    assert reply.json() == RECEIPT
+    (call,) = presses.calls
+    assert (call.method, str(call.url)) == (
+        "POST",
+        SERVICE_URL + SAVE_PACK.replace("/refinement/", "/v1/"),
+    )
+    assert call.headers["content-type"] == "application/gzip"
+    assert call.headers["transfer-encoding"] == "chunked"
+    assert call.content == data
+    claim = _claim(call)
+    assert (claim["sub"], claim["owner"], claim["may_act"], claim["workflows"]) == (
+        OWNER.user_id,
+        OWNER.user_id,
+        True,
+        [],
+    )
+    assert presses.store.log == TOLD
+
+
+async def test_pack_upload_requires_personal_write_key_or_session(
+    presses: Presses,
+) -> None:
+    """A key must be active, personal and authorized to push."""
+    presses.answer = lambda _: httpx.Response(200, json=RECEIPT)
+    personal = ApiKey(
+        prefix="0123456789ab",
+        user_id=OWNER.user_id,
+        salt="salt",
+        key_hash="hash",
+        created_at=NOW,
+    )
+    scoped = ApiKey(
+        prefix="0123456789ac",
+        user_id=OWNER.user_id,
+        salt="salt",
+        key_hash="hash",
+        created_at=NOW,
+        workflow_id=WORKFLOW,
+    )
+    presses.store.rows.extend([personal, scoped])
+    async with _upload_client(presses) as client:
+        auth = presses.services.identity.authenticate
+        key = {"Authorization": "Bearer se_0123456789ab.test"}
+        mapped = {"Authorization": "Bearer se_0123456789ac.test"}
+        auth.return_value = None
+        assert (await client.post(SAVE_PACK)).status_code == 401
+        auth.return_value = OWNER.model_copy(update={"role": Role.LAB})
+        assert (await client.post(SAVE_PACK, headers=key)).status_code == 403
+        auth.return_value = OWNER
+        assert (await client.post(SAVE_PACK, headers=mapped)).status_code == 403
+        assert (await client.post(f"{PACK}/save", headers=mapped)).status_code == 403
+        assert (await client.post(f"{PACK}/save", headers=key)).status_code == 422
+        reply = await client.post(
+            SAVE_PACK, headers=key, content=gzip.compress(b"pack")
+        )
+        assert reply.status_code == 200
+        # A revoked key stays unusable after its workflow mapping is cleared.
+        scoped.workflow_id, scoped.revoked_at = None, NOW
+        assert (await client.post(SAVE_PACK, headers=mapped)).status_code == 403
+    (call,) = presses.calls
+    assert _claim(call)["owner"] == OWNER.user_id
+    assert "authorization" not in call.headers
+    assert presses.store.log.count(TOLD[1]) == 1
+
+
+async def test_pack_upload_checks_headers_and_counts_the_stream(
+    presses: Presses,
+) -> None:
+    """Reject bad selectors and headers, then stop on the first excess byte."""
+    limit = 16 * 1024**2
+    block = bytes(1024**2)
+
+    async def chunks() -> AsyncIterator[bytes]:
+        """Omit the content length and exceed the limit across chunks."""
+        for _ in range(16):
+            yield block
+        yield b"x"
+        pytest.fail("read past the excess byte")
+
+    async def interrupted() -> AsyncIterator[bytes]:
+        """Simulate a client disconnect during the upload."""
+        yield block
+        raise ClientDisconnect
+
+    async with _upload_client(presses) as client:
+        for path in [
+            f"{PACK}/save",
+            f"{PACK}/save?request_id=no",
+            SAVE_PACK.replace("pack.v1", "BAD"),
+        ]:
+            assert (await client.post(path)).status_code == 422
+        assert (
+            await client.post(SAVE_PACK, headers={"content-type": "application/json"})
+        ).status_code == 422
+        assert (
+            await client.post(SAVE_PACK, headers={"content-length": str(limit + 1)})
+        ).status_code == 413
+        assert (await client.post(SAVE_PACK, content=chunks())).status_code == 413
+        assert (await client.post(SAVE_PACK, content=interrupted())).status_code == 422
+        assert presses.calls == []
+        presses.answer = lambda _: httpx.Response(200, json=RECEIPT)
+        assert (await client.post(SAVE_PACK, content=bytes(limit))).status_code == 200
+
+
+async def test_pack_upload_refusals_and_unreadable_receipt(presses: Presses) -> None:
+    """Keep error codes, hide private text and refresh uncertain writes."""
+    async with _upload_client(presses) as client:
+        for code, error in [
+            (401, "claim_refused"),
+            (403, "owner_only"),
+            (404, "not_found"),
+            (409, "request_conflict"),
+            (409, "artifact_unavailable"),
+            (409, "artifact_in_use"),
+            (409, "revision_changed"),
+            (413, "archive_too_large"),
+            (422, "bad_request"),
+            (503, "unavailable"),
+        ]:
+            response = httpx.Response(
+                code, json={"error": error, "summary": "/private/value"}
+            )
+            presses.answer = lambda _, reply=response: reply
+            refusal = await client.post(SAVE_PACK, content=b"body")
+            assert refusal.status_code == code
+            assert "/private" not in refusal.text
+            if code == 409:
+                assert refusal.json() == {"detail": error}
+            if code == 404:
+                assert refusal.json() == {"detail": "Eval artifact not found"}
+        assert presses.store.log.count(TOLD[1]) == 1
+        presses.store.log.clear()
+        presses.answer = lambda _: httpx.Response(200, content=b"{")
+        reply = await client.post(SAVE_PACK, content=b"body")
+        assert reply.status_code == 503
+        assert presses.store.log == TOLD

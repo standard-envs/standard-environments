@@ -84,8 +84,9 @@ and trace-to-skill without slowing the single-process API.
    - The mapping is set at creation and does not change afterwards. Deleting the
      workflow revokes the key (2026-12-24, STA-1417). Before that the key went on working
      as an ordinary SE key.
-   - A workflow key remains a normal SE key so the same key covers gateway model calls
-     and STA-1147 can match gateway cost (`gateway_key_runs`) by session id.
+   - A workflow key can also have gateway access. STA-1147 matches gateway cost
+     (`gateway_key_runs`) by key prefix and session id. A workflow key cannot upload
+     a [State Pack](adr-0132-eval-library-artifacts.md) to the owner's Eval library (STA-2092).
    - `ApiKeyRead` (REST `GET /settings/api-keys` and `POST /settings/api-keys`) and
      Zero's `api_keys` publication expose `workflow_id`; workflow views filter the
      owner's live keys by `workflow_id` instead of adding a per-folder key route.
@@ -358,8 +359,7 @@ and trace-to-skill without slowing the single-process API.
   `/tasks?section=workflows`.
 - **Workflow-scoped restricted API keys.** Rejected: a workflow key that could not call
   the gateway would prevent correlating gateway model cost (`gateway_key_runs`) with the
-  traced session. The tradeoff is accepted: a leaked workflow key has the same account
-  scope as any SE key.
+  traced session. A leaked workflow key with gateway access can still make model calls.
 - **Parsing transcripts on the API server or storing batches in the gateway-calls
   bucket.** Rejected: parsing on the single uvicorn process risks blocking interactive
   requests, and the gateway-calls bucket expires objects after 30 days.
@@ -373,7 +373,7 @@ and trace-to-skill without slowing the single-process API.
   `apiKeys.own` query (`services/zero/src/queries.ts:809-812`, `schema.ts:90-95`)
   replicates the owner's `api_keys` rows with `workflow_id`, including revoked and expired
   rows. `GET /settings/api-keys` returns the live subset selected by `_live_key_at`
-  (`services/api/src/ge_api/services/api_keys.py:93-98, 253-270`): `revoked_at IS NULL`
+  (`services/api/src/ge_api/services/api_keys.py:93-98, 255-272`): `revoked_at IS NULL`
   and (`expires_at IS NULL` or `expires_at > now`).
 
 ## Consequences
@@ -383,8 +383,8 @@ and trace-to-skill without slowing the single-process API.
   batch ingest); since then the delete revokes them (STA-1417).
 - Subsequent tickets in STA-1104 must keep `plans/contract.md` and this ADR synchronized
   as each piece lands.
-- A compromised workflow key has ordinary SE key privileges until it is revoked in Settings or
-  with its workflow.
+- A compromised workflow key retains its account access until revoked in Settings or
+  with its workflow. State Pack uploads require a session or a personal key with push access.
 - The write routes share the API's one event loop, and the first version ships without
   meeting LOAD-1139's target of no measurable change in read p95 at 50 batches a second.
   Measured on 2026-12-22 with the server held to two cores, p95 for a user's own `/tasks`,

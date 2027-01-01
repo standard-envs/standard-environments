@@ -1,24 +1,31 @@
-"""List and pull saved eval artifacts with verified extraction."""
+"""List and pull saved eval artifacts and upload sanitized State Packs."""
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
+import tarfile
 import tempfile
 from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 import typer
 
 from ge_cli import _push, _task_archive
+from ge_cli_core.harbor.safe_read import read_confined_bytes
 
-app = typer.Typer(help="List and pull saved eval artifacts.", no_args_is_help=True)
+app = typer.Typer(
+    help="List, pull and push saved eval artifacts.", no_args_is_help=True
+)
 
 #: The four hosted artifact sections, in display order.
 SECTIONS = ("eval-plans", "edd", "state-packs", "eval-builds")
@@ -330,3 +337,201 @@ def eval_pull(
     except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
         _fail(exc)
     typer.echo(f"Pulled {section}/{artifact} to {dest}")
+
+
+push = typer.Typer(help="Upload a saved eval artifact.", no_args_is_help=True)
+app.add_typer(push, name="push")
+
+# STA-2092 (2027-01-01): local service checks returned 413 for a
+# 16,783,290-byte gzip and a 33,566,720-byte tar including padding.
+_PACK_COMPRESSED = 16 * 1024**2
+_PACK_EXPANDED = 32 * 1024**2
+_PACK_TABLES = {"files": "initial_state", "scenario_files": "scenario"}
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    """Reject duplicate JSON fields before the parser discards an earlier value."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _push.PushRefused(f"duplicate manifest field: {key!r}")
+        result[key] = value
+    return result
+
+
+def _pack_manifest(raw: bytes, pack_id: str) -> dict[str, dict]:
+    """Return the sanitized pack's two tables as one index of safe paths."""
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+    if not isinstance(doc, dict) or doc.get("id") != pack_id:
+        raise _push.PushRefused("State Pack id must match the directory name or --id")
+    privacy = doc.get("privacy")
+    if not isinstance(privacy, dict) or privacy.get("sanitized") is not True:
+        raise _push.PushRefused("State Pack requires privacy.sanitized set to true")
+    index = _task_archive._ArchivePathIndex()
+    for key, folder in _PACK_TABLES.items():
+        if not isinstance(doc.get(key), dict):
+            raise _push.PushRefused(f"missing or unreadable State Pack table: {key}")
+        for name in doc[key]:
+            path = _task_archive.canonical_member_path(name, is_dir=False)
+            if path.parent.as_posix() != folder or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9._-]*", path.name
+            ):
+                raise _push.PushRefused(f"unsafe {key} path: {name!r}")
+            index.record(path, is_dir=False)
+    return _declared(doc, "state-packs")
+
+
+def _pack_files(root: Path) -> dict[str, Path]:
+    """Inventory regular files without descending through links or extra folders."""
+    if root.is_symlink() or root.is_junction() or not root.is_dir():
+        raise _push.PushRefused("State Pack source must be a directory without links")
+    files = {}
+    for entry in root.iterdir():
+        if entry.is_symlink() or entry.is_junction():
+            raise _push.PushRefused(f"unexpected link: {entry.name}")
+        if entry.name in _PACK_TABLES.values() and entry.is_dir():
+            for child in entry.iterdir():
+                if child.is_symlink() or not child.is_file():
+                    raise _push.PushRefused(f"link or special entry: {child.name}")
+                files[child.relative_to(root).as_posix()] = child
+        elif entry.name == _TOP_LEVEL["state-packs"] and entry.is_file():
+            files[entry.name] = entry
+        else:
+            raise _push.PushRefused(f"undeclared entry: {entry.name}")
+    return files
+
+
+def _pack_read(root: Path, path: Path) -> bytes:
+    """Open without following links, rechecking the inventory on Windows."""
+    if not _task_archive._is_windows():
+        return read_confined_bytes(path, root=root, max_bytes=_PACK_EXPANDED)
+    # Windows lacks openat. Recheck links and junctions just before reading.
+    if (
+        any(p.is_symlink() or p.is_junction() for p in (root, path.parent, path))
+        or not path.is_file()
+    ):
+        raise _push.PushRefused(f"link or special entry: {path.name}")
+    return path.read_bytes()
+
+
+def _add_pack_file(
+    archive: tarfile.TarFile, name: str, data: bytes, executable: bool = False
+) -> None:
+    """Use a regular file with fixed ownership, mode and modification time."""
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    info.mode = 0o755 if executable else 0o644
+    archive.addfile(info, io.BytesIO(data))
+
+
+def _pack_archive(root: Path, pack_id: str) -> bytes:
+    """Hash the same bytes that enter the deterministic gzip tar."""
+    files = _pack_files(root)
+    top = _TOP_LEVEL["state-packs"]
+    if top not in files:
+        raise _push.PushRefused(f"missing {top}")
+    if sum(path.stat().st_size for path in files.values()) > _PACK_EXPANDED:
+        raise _push.PushRefused("State Pack exceeds 32 MiB expanded")
+    raw = _pack_read(root, files.pop(top))
+    declared = _pack_manifest(raw, pack_id)
+    if extra := files.keys() - declared.keys():
+        raise _push.PushRefused(f"undeclared file: {min(extra)}")
+    if missing := declared.keys() - files.keys():
+        raise _push.PushRefused(f"missing file: {min(missing)}")
+    sink = io.BytesIO()
+    with gzip.GzipFile(fileobj=sink, mode="wb", mtime=0, compresslevel=6) as zipped:
+        with tarfile.open(
+            fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT
+        ) as archive:
+            _add_pack_file(archive, top, raw)
+            for name, path in sorted(files.items()):
+                entry = declared[name]
+                data = _pack_read(root, path)
+                if (
+                    not isinstance(entry, dict)
+                    or type(entry.get("bytes")) is not int
+                    or entry["bytes"] != len(data)
+                ):
+                    raise _push.PushRefused(f"size mismatch for {name}")
+                if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+                    raise _push.PushRefused(f"hash mismatch for {name}")
+                executable = name.startswith("scenario/") and (
+                    name.endswith(".sh")
+                    or bool(path.stat().st_mode & 0o111)
+                    or entry.get("executable") is True
+                )
+                _add_pack_file(archive, name, data, executable)
+        if zipped.tell() > _PACK_EXPANDED:
+            raise _push.PushRefused("State Pack exceeds 32 MiB expanded")
+    if sink.tell() > _PACK_COMPRESSED:
+        raise _push.PushRefused("Compressed State Pack exceeds 16 MiB")
+    return sink.getvalue()
+
+
+def _upload_pack(
+    login: _push.Login, client: httpx.Client, pack_id: str, data: bytes
+) -> str:
+    """Retry transport failure with the same UUID and return the saved revision."""
+    path = f"/refinement/eval-artifacts/state-packs/{pack_id}/save"
+    url = f"{login.url}{path}?request_id={uuid4()}"
+    headers = {**login.headers, "Content-Type": "application/gzip"}
+    try:
+        response = client.post(url, headers=headers, content=data)
+    except httpx.TransportError:
+        response = client.post(url, headers=headers, content=data)
+    if response.status_code != 200:
+        raise _refused(response)
+    receipt = response.json()
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("section") != "state-packs"
+        or receipt.get("id") != pack_id
+        or not isinstance(revision := receipt.get("revision"), str)
+        or not re.fullmatch("[0-9a-f]{64}", revision)
+    ):
+        raise _push.PushRefused("invalid State Pack receipt")
+    return revision
+
+
+@push.command("state-packs")
+def push_state_pack(
+    source_dir: Path = typer.Argument(
+        ..., help="Directory containing state-pack.json."
+    ),
+    pack_id: str | None = typer.Option(
+        None, "--id", help="Expected pack ID instead of the directory name."
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Print the receipt and pull command as JSON."
+    ),
+) -> None:
+    """Upload a sanitized State Pack to your Eval library."""
+    try:
+        name = _artifact_id(source_dir.absolute().name if pack_id is None else pack_id)
+        data = _pack_archive(source_dir, name)
+        login = _push.load_login()
+        with _push.client() as client:
+            revision = _upload_pack(login, client, name, data)
+    except (
+        _push.PushRefused,
+        httpx.HTTPError,
+        OSError,
+        ValueError,
+        RecursionError,
+    ) as exc:
+        _fail(exc)
+    pull = f"se eval pull state-packs {name} --revision {revision}"
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "section": "state-packs",
+                    "id": name,
+                    "revision": revision,
+                    "pull": pull,
+                }
+            )
+        )
+    else:
+        typer.echo(f"state-packs  {name}  {revision}")
+        typer.echo(pull)

@@ -59060,6 +59060,122 @@
         ]
       }
     },
+    "/refinement/eval-artifacts/state-packs/{pack_id}/save": {
+      "post": {
+        "description": "Stream a gzip tar to the caller's State Pack library.",
+        "operationId": "saveStatePackArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Pack Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Savestatepackartifact",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "Requires a session or personal key with push access"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "newer_version"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "summary",
+                            "version"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A newer draft, a refusal sentence or request_conflict, artifact_unavailable, artifact_in_use, revision_changed"
+          },
+          "413": {
+            "description": "Compressed State Packs cannot exceed 16 MiB"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Save State Pack Artifact",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/eval-artifacts/{section}/{id}": {
       "get": {
         "description": "Read the current manifest for one saved artifact.",

@@ -977,6 +977,19 @@ gets 401. Missing and foreign artifacts both give 404. A changed revision or
 unavailable artifact gives 409, invalid selectors give 422 and a service outage
 before streaming gives 503. Discard a download that breaks off.
 
+With refinement configured, `POST /refinement/eval-artifacts/state-packs/{pack_id}/save`
+accepts a session or a personal API key for a contributor, dev or admin.
+Workflow keys get 403. The app signs the caller as acting owner with no
+workflows. Send a query UUID `request_id` and a raw `application/gzip` tar.
+The bridge and API stop uploads over 16 MiB with 413. Invalid IDs, UUIDs or
+media types give 422. Retry with the same UUID and bytes after a lost response.
+
+`se eval push state-packs <source_dir> [--id ID] [--json]` checks the manifest ID
+against the folder name or supplied ID and requires `privacy.sanitized` to be
+true. It verifies the files and SHA-256 digests in both tables, preserves
+scenario executability in the tar and prints a pull command pinned to the
+returned revision.
+
 On every lane, the following POSTs under `/refinement/eval-artifacts` require
 a browser session (API keys get 403). The app signs for the caller as acting
 owner with no workflows. Send a UUID `request_id` and reuse it with the same

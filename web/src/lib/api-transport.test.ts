@@ -729,6 +729,12 @@ describe("API-key bridge (TM-01)", () => {
       }),
       path, configuration, "ge-sk-0123456789ab.secret", fetcher,
     );
+    const pack = ["refinement", "eval-artifacts", "state-packs", "demo.v1", "save"];
+    expect((await send(pack, 16 * 1024 ** 2)).status).toBe(200);
+    expect((await send(pack, 16 * 1024 ** 2 + 1)).status).toBe(413);
+    expect((await send(pack, 16 * 1024 ** 2 + 1, false)).status).toBe(413);
+    expect((await send(pack, 2 * 1024 ** 2, true, "PUT")).status).toBe(413);
+    expect((await send([...pack.slice(0, -1), "delete"], 2 * 1024 ** 2)).status).toBe(413);
     const trust = ["tasks", "00000000-0000-0000-0000-000000000001", "trust"];
     expect((await send(trust, 2 * 1024 * 1024)).status).toBe(413);
     expect((await send(trust, 2 * 1024 * 1024, false)).status).toBe(413);

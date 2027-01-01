@@ -236,18 +236,20 @@ async def _require_owned_workflow(
 
 
 async def key_opens_workflow(
-    session: AsyncSession, presented: str, key_prefix: str, workflow_id: UUID
+    session: AsyncSession, presented: str, key_prefix: str, workflow_id: UUID | None
 ) -> str | None:
-    """The public prefix of an authenticated key made for *workflow_id*, else None."""
+    """Match an authenticated key to its workflow, or to personal use for None."""
     parsed = _parse(presented, key_prefix)
     if parsed is None:
         return None
     prefix, _secret = parsed
-    return await session.scalar(
-        sa.select(ApiKey.prefix).where(
-            ApiKey.prefix == prefix, ApiKey.workflow_id == workflow_id
-        )
+    query = sa.select(ApiKey.prefix).where(
+        ApiKey.prefix == prefix, ApiKey.workflow_id == workflow_id
     )
+    if workflow_id is None:
+        # Closing a workflow revokes its keys. Deleting its row clears the mapping.
+        query = query.where(_live_key_at(sa.func.now()))
+    return await session.scalar(query)
 
 
 async def list_own_keys_with_gateway_access(
