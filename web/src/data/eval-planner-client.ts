@@ -35,7 +35,7 @@ export const evalPlannerConflictSchema = z
   .object({
     error: z.string(),
     summary: z.string(),
-    version: z.number().int().optional(),
+    version: z.number().int().nonnegative().optional(),
   })
   .passthrough();
 export type EvalPlannerConflict = z.infer<typeof evalPlannerConflictSchema>;

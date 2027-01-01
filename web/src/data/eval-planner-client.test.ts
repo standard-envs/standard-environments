@@ -215,6 +215,16 @@ describe("eval planner client", () => {
     });
   });
 
+  it("keeps a negative conflict version as a plain refusal", async () => {
+    answer(409, { detail: { error: "newer_version", summary: "stale", version: -1 } });
+    const error = await updateEvalPlan("plan-1", {
+      request_id: "req-9",
+      expected_version: 4,
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(DatasetRequestError);
+    expect(error).not.toBeInstanceOf(EvalPlannerConflictError);
+  });
+
   it("keeps a string 409 as a plain DatasetRequestError", async () => {
     answer(409, { detail: "repeated request" });
     const error = await createEvalPlan({ request_id: "req-7", name: "Draft" }).catch(
