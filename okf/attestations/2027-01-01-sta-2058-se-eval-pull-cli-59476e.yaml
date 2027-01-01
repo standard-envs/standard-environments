@@ -26,3 +26,17 @@
   status: unknown
   method: "Dependency-only: Grep for 'se eval' and 'eval-artifacts' across adr-0030, adr-0031 and docs-authoring.md returned no matches. The notes were named because main.py and docs_seed/cli.json are in their sources or covers. Their text was not re-read."
   details: "se eval ls and se eval pull are a new command group; these notes cover packaging, forking and authoring, which the change does not touch."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "grok/sta-2058-se-eval-pull-cli"
+  at: "2027-01-01T01:39:03.945334Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grep for pyproject, B008 and ruff in both notes. The hits are the pyproject.toml entry in each note's sources list and text about dependency pinning and the pants pilot. Neither mentions the ruff per-file ignore. Their full text was not re-read."
+  details: "The pyproject.toml change adds a B008 ignore for cli/src/ge_cli/_eval.py, the same ignore main.py already has. Nothing about pinning or the pants pilot changed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "grok/sta-2058-se-eval-pull-cli"
+  at: "2027-01-01T01:39:03.945334Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grep for pyproject, B008 and ruff in both notes. The hits are the pyproject.toml entry in each note's sources list and text about dependency pinning and the pants pilot. Neither mentions the ruff per-file ignore. Their full text was not re-read."
+  details: "The pyproject.toml change adds a B008 ignore for cli/src/ge_cli/_eval.py, the same ignore main.py already has. Nothing about pinning or the pants pilot changed."
