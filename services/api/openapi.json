@@ -40721,6 +40721,27 @@
         "title": "UserCredentialUpdate",
         "type": "object"
       },
+      "ValidateBoard": {
+        "additionalProperties": true,
+        "description": "A candidate board, forwarded as sent. The service uses it if it has a graph.",
+        "properties": {
+          "port_base": {
+            "anyOf": [
+              {
+                "maximum": 64500.0,
+                "minimum": 1024.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port Base"
+          }
+        },
+        "title": "ValidateBoard",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -58303,7 +58324,7 @@
         ]
       },
       "put": {
-        "description": "The board after the service stores the sent document.",
+        "description": "The board after the service stores the sent fields over its own.",
         "operationId": "updateBoard",
         "parameters": [
           {
@@ -58348,7 +58369,7 @@
             "description": "The service refused this"
           }
         },
-        "summary": "Replace one of the caller's EDD boards",
+        "summary": "Update one of the caller's EDD boards",
         "tags": [
           "refinement"
         ]
@@ -58523,7 +58544,7 @@
     },
     "/refinement/edd/boards/{board_id}/validate": {
       "post": {
-        "description": "The service's validation of the stored board, or of the sent document.",
+        "description": "The service's validation of the stored board, or of the candidate sent.",
         "operationId": "validateBoard",
         "parameters": [
           {
@@ -58542,8 +58563,7 @@
               "schema": {
                 "anyOf": [
                   {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/ValidateBoard"
                   },
                   {
                     "type": "null"

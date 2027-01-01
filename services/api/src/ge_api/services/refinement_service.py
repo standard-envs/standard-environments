@@ -126,23 +126,46 @@ class RefinementService:
         missing: str | None = None,
         refusable: bool = False,
         body: dict[str, Any] | None = None,
+        may_act: bool | None = None,
     ) -> dict[str, Any]:
         """Read signed records, using POST when the read takes a body.
         Missing records get 404; *refusable* passes a 409's sentence on."""
         try:
-            headers = await self._headers(viewer_id, workflows)
+            headers = await self._headers(viewer_id, workflows, may_act=may_act)
             if body is None:
                 reply = await self._call("GET", path, headers, params=params)
             else:
                 reply = await self._call(
                     "POST", path, headers, params=params, json=body
                 )
-            _refuse_missing(reply, missing)
-            if refusable and reply.status_code == httpx.codes.CONFLICT:
-                raise HTTPException(reply.status_code, _sentence(reply))
+            _refuse(reply, missing, *([httpx.codes.CONFLICT] if refusable else []))
             return _records(reply)
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc) from None
+
+    async def preview(
+        self,
+        owner_id: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        missing: str,
+    ) -> dict[str, Any]:
+        """What the service works out for an owner and does not store. Always a POST
+        that may not act; *missing* as a 404, a 409/422 sentence, or 503."""
+        owned = OwnedWorkflows(owner_id, ())
+        try:
+            headers = await self._headers(owner_id, owned, may_act=False)
+            reply = await self._call("POST", path, headers, json=body or {})
+            _refuse(
+                reply,
+                missing,
+                httpx.codes.CONFLICT,
+                httpx.codes.UNPROCESSABLE_ENTITY,
+            )
+            return _records(reply)
+        except _NoAnswer as exc:
+            raise _unavailable(owned, exc) from None
 
     async def read_logs(
         self, owner_id: str, workflow_id: UUID, params: dict[str, str]
@@ -284,7 +307,7 @@ class RefinementService:
         raise _unavailable(workflows, _NoAnswer(f"status {reply.status_code}"))
 
     async def _headers(
-        self, viewer_id: str, workflows: OwnedWorkflows
+        self, viewer_id: str, workflows: OwnedWorkflows, *, may_act: bool | None = None
     ) -> dict[str, str]:
         """The new claim, and Google's token where the service sits behind it."""
         if self._private_key is None:
@@ -296,7 +319,9 @@ class RefinementService:
                 "GE_API_REFINEMENT_CLAIM_PRIVATE_KEY is not an Ed25519 PEM key"
             ) from None
         headers = {
-            refinement_claim.HEADER: refinement_claim.sign(viewer_id, workflows, key)
+            refinement_claim.HEADER: refinement_claim.sign(
+                viewer_id, workflows, key, may_act=may_act
+            )
         }
         if self._google_token is not None:
             try:
@@ -355,6 +380,13 @@ def _refuse_missing(reply: httpx.Response, missing: str | None) -> None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, _FILE_GONE)
         if "not_found" in reply.text:
             raise HTTPException(status.HTTP_404_NOT_FOUND, missing)
+
+
+def _refuse(reply: httpx.Response, missing: str | None, *codes: int) -> None:
+    """Pass on a refusal: 404 with *missing*, or one of *codes* with its sentence."""
+    _refuse_missing(reply, missing)
+    if reply.status_code in codes:
+        raise HTTPException(reply.status_code, _sentence(reply))
 
 
 def _records(reply: httpx.Response) -> dict[str, Any]:

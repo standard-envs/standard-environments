@@ -24,8 +24,8 @@ router = APIRouter(
     dependencies=[Depends(require_refinement)],
 )
 
-#: The same shape the refinement service accepts for a board id.
-BOARD_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,95}$")
+#: What is safe in the service's address. How long an id may be is the service's rule.
+BOARD_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 NO_SUCH_BOARD = "Board not found"
 _NO_BOARD: dict[int | str, dict[str, Any]] = {
     404: {"description": "Board not found, or refinement is not set up"}
@@ -36,7 +36,7 @@ _REFUSED: dict[int | str, dict[str, Any]] = {
 
 
 def _board_id(board_id: str) -> str:
-    """A board id the service can store, or 404 before anything is forwarded."""
+    """A board id that is safe to forward, or 404 before the call."""
     if not BOARD_ID_RE.fullmatch(board_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_BOARD)
     return board_id
@@ -45,9 +45,13 @@ def _board_id(board_id: str) -> str:
 BoardId = Annotated[str, Depends(_board_id)]
 
 
-def _own(user_id: str, *, may_act: bool) -> OwnedWorkflows:
-    """The caller's own boards, with action narrowed to what this route does."""
-    return OwnedWorkflows(user_id, (), may_act=may_act)
+#: A port base the service's scaffold can use.
+PortBase = Annotated[int, Field(ge=1024, le=64500)]
+
+
+def _own(user_id: str) -> OwnedWorkflows:
+    """The caller as owner of no workflow: a board belongs to a person alone."""
+    return OwnedWorkflows(user_id, ())
 
 
 class _Sent(BaseModel):
@@ -95,7 +99,15 @@ class BriefRequest(_Sent):
 class ScaffoldPreview(_Sent):
     """An optional port base for a scaffold preview."""
 
-    port_base: Annotated[int, Field(ge=1024, le=64500)] | None = None
+    port_base: PortBase | None = None
+
+
+class ValidateBoard(BaseModel):
+    """A candidate board, forwarded as sent. The service uses it if it has a graph."""
+
+    model_config = ConfigDict(extra="allow")
+
+    port_base: PortBase | None = None
 
 
 @router.get("/templates", response_model=dict[str, Any], summary="The EDD templates")
@@ -104,7 +116,10 @@ async def list_templates(
 ) -> dict[str, Any]:
     """The service's template list for the caller."""
     return await refinement.read(
-        principal.user_id, _own(principal.user_id, may_act=False), "/v1/edd/templates"
+        principal.user_id,
+        _own(principal.user_id),
+        "/v1/edd/templates",
+        may_act=False,
     )
 
 
@@ -112,7 +127,10 @@ async def list_templates(
 async def list_boards(principal: CurrentUser, refinement: Refinement) -> dict[str, Any]:
     """The service's boards for the caller."""
     return await refinement.read(
-        principal.user_id, _own(principal.user_id, may_act=False), "/v1/edd/boards"
+        principal.user_id,
+        _own(principal.user_id),
+        "/v1/edd/boards",
+        may_act=False,
     )
 
 
@@ -146,16 +164,17 @@ async def get_board(
     """The service's document for one board."""
     return await refinement.read(
         principal.user_id,
-        _own(principal.user_id, may_act=False),
+        _own(principal.user_id),
         f"/v1/edd/boards/{board_id}",
         missing=NO_SUCH_BOARD,
+        may_act=False,
     )
 
 
 @router.put(
     "/boards/{board_id}",
     response_model=dict[str, Any],
-    summary="Replace one of the caller's EDD boards",
+    summary="Update one of the caller's EDD boards",
     responses={**_NO_BOARD, **_REFUSED},
 )
 async def update_board(
@@ -165,9 +184,15 @@ async def update_board(
     session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
-    """The board after the service stores the sent document."""
+    """The board after the service stores the sent fields over its own."""
     return await _change(
-        principal, session, refinement, "PUT", f"/v1/edd/boards/{board_id}", sent
+        principal,
+        session,
+        refinement,
+        "PUT",
+        f"/v1/edd/boards/{board_id}",
+        sent,
+        missing=NO_SUCH_BOARD,
     )
 
 
@@ -185,7 +210,13 @@ async def delete_board(
 ) -> dict[str, Any]:
     """The service's record of the deletion."""
     return await _change(
-        principal, session, refinement, "DELETE", f"/v1/edd/boards/{board_id}", None
+        principal,
+        session,
+        refinement,
+        "DELETE",
+        f"/v1/edd/boards/{board_id}",
+        None,
+        missing=NO_SUCH_BOARD,
     )
 
 
@@ -210,6 +241,7 @@ async def log_iteration(
         "POST",
         f"/v1/edd/boards/{board_id}/iterations",
         sent.model_dump(),
+        missing=NO_SUCH_BOARD,
     )
 
 
@@ -226,11 +258,10 @@ async def brief(
     sent: BriefRequest | None = None,
 ) -> dict[str, Any]:
     """The service's brief. Nothing is stored, so no page is told."""
-    return await refinement.read(
+    return await refinement.preview(
         principal.user_id,
-        _own(principal.user_id, may_act=False),
         f"/v1/edd/boards/{board_id}/brief",
-        body=(sent or BriefRequest()).model_dump(),
+        sent.model_dump() if sent else None,
         missing=NO_SUCH_BOARD,
     )
 
@@ -245,15 +276,13 @@ async def validate_board(
     board_id: BoardId,
     principal: CurrentUser,
     refinement: Refinement,
-    sent: dict[str, Any] | None = None,
+    sent: ValidateBoard | None = None,
 ) -> dict[str, Any]:
-    """The service's validation of the stored board, or of the sent document."""
-    _check_preview(sent)
-    return await refinement.read(
+    """The service's validation of the stored board, or of the candidate sent."""
+    return await refinement.preview(
         principal.user_id,
-        _own(principal.user_id, may_act=False),
         f"/v1/edd/boards/{board_id}/validate",
-        body=sent,
+        sent.model_dump(exclude_unset=True) if sent else None,
         missing=NO_SUCH_BOARD,
     )
 
@@ -271,22 +300,12 @@ async def scaffold_preview(
     sent: ScaffoldPreview | None = None,
 ) -> dict[str, Any]:
     """The service's scaffold. Nothing is stored, so no page is told."""
-    return await refinement.read(
+    return await refinement.preview(
         principal.user_id,
-        _own(principal.user_id, may_act=False),
         f"/v1/edd/boards/{board_id}/scaffold-preview",
-        body=(sent or ScaffoldPreview()).model_dump(),
+        sent.model_dump() if sent else None,
         missing=NO_SUCH_BOARD,
     )
-
-
-def _check_preview(sent: dict[str, Any] | None) -> None:
-    """Refuse a port base the service would refuse, before the call."""
-    if sent is None or "port_base" not in sent or sent["port_base"] is None:
-        return
-    port = sent["port_base"]
-    if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 64500:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid port base")
 
 
 async def _change(
@@ -296,6 +315,8 @@ async def _change(
     method: Literal["POST", "PUT", "DELETE"],
     path: str,
     body: dict[str, Any] | None,
+    *,
+    missing: str | None = None,
 ) -> dict[str, Any]:
     """One stored change, then a notice for the caller's open eval pages."""
 
@@ -306,10 +327,10 @@ async def _change(
 
     return await refinement.write(
         principal.user_id,
-        _own(principal.user_id, may_act=True),
+        _own(principal.user_id),
         path,
         body,
         tell,
         method=method,
-        missing=NO_SUCH_BOARD if "/boards/" in path else None,
+        missing=missing,
     )

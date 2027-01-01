@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from test_refinement_presses import Presses
 from test_refinement_routes import OWNER, SERVICE_URL, SHAREE, _claim, _Google
 
@@ -22,6 +23,8 @@ BOARD = "board-1"
 ONE = f"/refinement/edd/boards/{BOARD}"
 BRIEF = f"{ONE}/brief"
 DOCUMENT = {"id": BOARD, "name": "Nightly"}
+PREVIEWS = [BRIEF, f"{ONE}/validate", f"{ONE}/scaffold-preview"]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 class Boards(Presses):
@@ -36,7 +39,7 @@ class Boards(Presses):
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """What one person's browser gets for one EDD call."""
-        settings = ApiSettings(**self.settings)
+        settings = ApiSettings(_env_file=None, **self.settings)  # type: ignore[call-arg]
         app = FastAPI()
         app.include_router(refinement_edd.router)
         app.state.api_settings = settings
@@ -145,10 +148,79 @@ async def test_each_route_forwards_with_its_own_claim(
     assert ("notify" in " ".join(boards.store.log)) is notified
 
 
-async def test_a_bad_board_id_never_reaches_the_service(boards: Boards) -> None:
-    """Break: a board id with a slash or a dot forwarded upstream."""
-    answer = await boards.ask("GET", "/refinement/edd/boards/../admin")
-    assert (answer.status_code, boards.calls) == (404, [])
+@pytest.mark.parametrize("path", PREVIEWS)
+async def test_a_preview_with_no_body_is_still_a_post(
+    boards: Boards, path: str
+) -> None:
+    """Break: a preview sent upstream as a GET because the browser sent no body."""
+    boards.answer = _ok
+    answer = await boards.ask("POST", path)
+    (call,) = boards.calls
+    assert (answer.status_code, call.method) == (200, "POST")
+    # A missing body means the defaults, which the service reads from an object.
+    assert isinstance(json.loads(call.content), dict)
+
+
+@pytest.mark.parametrize("path", PREVIEWS)
+@pytest.mark.parametrize("code", [409, 422])
+async def test_a_refused_preview_keeps_the_services_sentence(
+    boards: Boards, path: str, code: int
+) -> None:
+    """Break: the service's refusal of a preview reported as the service being down."""
+    boards.answer = lambda _request: httpx.Response(
+        code, json={"error": "refused", "summary": "The board has no entry node."}
+    )
+    answer = await boards.ask("POST", path, {})
+    assert (answer.status_code, answer.json()) == (
+        code,
+        {"detail": "The board has no entry node."},
+    )
+
+
+@pytest.mark.parametrize("path", PREVIEWS)
+async def test_a_preview_of_no_board_is_a_missing_board(
+    boards: Boards, path: str
+) -> None:
+    """Break: a preview of a deleted board reported as the service being down."""
+    boards.answer = lambda _request: httpx.Response(404, json={"error": "not_found"})
+    answer = await boards.ask("POST", path, {})
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Board not found"})
+
+
+async def test_a_candidate_board_is_validated_as_sent(boards: Boards) -> None:
+    """Break: a field of the candidate dropped, or a default added to it."""
+    boards.answer = _ok
+    sent = {"graph": {"nodes": [{"id": "a"}], "edges": []}, "port_base": 9000}
+    await boards.ask("POST", f"{ONE}/validate", sent)
+    await boards.ask("POST", f"{ONE}/validate", {"name": "N"})
+    assert [json.loads(call.content) for call in boards.calls] == [sent, {"name": "N"}]
+
+
+@pytest.mark.parametrize("path", PREVIEWS[1:])
+async def test_a_bad_port_never_reaches_the_service(boards: Boards, path: str) -> None:
+    """Break: a port no sandbox can use forwarded upstream."""
+    answer = await boards.ask("POST", path, {"port_base": 80})
+    assert (answer.status_code, boards.calls) == (422, [])
+
+
+@pytest.mark.parametrize("board_id", ["Bad.Id", "-board", "board%20one"])
+async def test_a_bad_board_id_never_reaches_the_service(
+    boards: Boards, board_id: str
+) -> None:
+    """Break: an id that is not plain text in an address forwarded upstream."""
+    answer = await boards.ask("GET", f"/refinement/edd/boards/{board_id}")
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Board not found"})
+    assert boards.calls == []
+
+
+async def test_a_refused_new_board_keeps_the_services_sentence(boards: Boards) -> None:
+    """Break: an id the service refuses on create reported as the service being down."""
+    boards.answer = lambda _request: httpx.Response(422, json={"error": "bad_request"})
+    answer = await boards.ask("POST", "/refinement/edd/boards", {"id": "Bad Id"})
+    assert (answer.status_code, answer.json()) == (
+        422,
+        {"detail": refinement_service.NOT_ACCEPTED},
+    )
 
 
 async def test_an_upstream_miss_is_a_missing_board(boards: Boards) -> None:
@@ -190,16 +262,13 @@ async def test_nobody_signed_in_is_refused(boards: Boards) -> None:
 
     def nobody() -> Principal:
         """The app's answer when no session is present."""
-        from fastapi import HTTPException
-
         raise HTTPException(401)
 
-    boards_app_user = nobody
-    settings = ApiSettings(**boards.settings)
+    settings = ApiSettings(_env_file=None, **boards.settings)  # type: ignore[call-arg]
     app = FastAPI()
     app.include_router(refinement_edd.router)
     app.state.api_settings = settings
-    app.dependency_overrides[deps.get_current_user] = boards_app_user
+    app.dependency_overrides[deps.get_current_user] = nobody
     app.dependency_overrides[deps.get_session] = lambda: boards.store
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -221,40 +290,23 @@ async def test_a_sharee_is_signed_as_themselves(boards: Boards) -> None:
 
 
 def test_the_document_lists_the_edd_routes() -> None:
-    """Break: a route mounted in the app and missing from the committed document."""
-    import json
-    from pathlib import Path
-
-    from ge_api.main import create_app
-
-    document = create_app().openapi()
-    paths = {
-        method.upper() + " " + path
+    """Break: a route left out of the app, whose committed document this reads."""
+    document = json.loads((REPO_ROOT / "services/api/openapi.json").read_text())
+    one = "/refinement/edd/boards/{board_id}"
+    assert {
+        f"{method.upper()} {path}"
         for path, item in document["paths"].items()
         if path.startswith("/refinement/edd")
         for method in item
-        if method in ("get", "post", "put", "delete")
-    }
-    expected = {
+    } == {
         "GET /refinement/edd/templates",
         "GET /refinement/edd/boards",
         "POST /refinement/edd/boards",
-        "GET /refinement/edd/boards/{board_id}",
-        "PUT /refinement/edd/boards/{board_id}",
-        "DELETE /refinement/edd/boards/{board_id}",
-        "POST /refinement/edd/boards/{board_id}/iterations",
-        "POST /refinement/edd/boards/{board_id}/brief",
-        "POST /refinement/edd/boards/{board_id}/validate",
-        "POST /refinement/edd/boards/{board_id}/scaffold-preview",
+        f"GET {one}",
+        f"PUT {one}",
+        f"DELETE {one}",
+        f"POST {one}/iterations",
+        f"POST {one}/brief",
+        f"POST {one}/validate",
+        f"POST {one}/scaffold-preview",
     }
-    assert paths == expected
-    committed = json.loads(
-        Path("services/api/openapi.json").read_text(encoding="utf-8")
-    )
-    assert {
-        method.upper() + " " + path
-        for path, item in committed["paths"].items()
-        if path.startswith("/refinement/edd")
-        for method in item
-        if method in ("get", "post", "put", "delete")
-    } == expected

@@ -25,24 +25,36 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
 `/v1/edd` and adds nothing of its own store.
 
 1. **Owner only.** Each call carries the claim of [ADR-0086](adr-0086-refinement-service.md)
-   decision 3 for the caller as owner of no workflow. A read or a preview passes
-   `may_act` false, so the service treats it as read-only. A stored change passes
-   it true. The signer still refuses action to anyone who is not the owner.
-2. **What is stored.** Creating, replacing or deleting a board, and appending an
+   decision 3 for the caller as owner of no workflow. A read or a preview signs
+   `may_act` false. A stored change signs it true, as any owner's claim does.
+   `sign` takes `may_act` only to narrow an owner's claim: it stays false for
+   anyone who is not the owner.
+2. **What is stored.** Creating, updating or deleting a board, and appending an
    iteration, are stored changes. They take a browser session, and on the
    service's answer they queue `refinement_evals:<user id>` through
    `notify_refinement`, which [live events](../architectures/live-events.md)
-   delivers on commit. A brief, a validation and a scaffold preview are not
-   stored, so they queue nothing.
-3. **A missing board.** A board id the service would not store is answered 404
-   before the call. The service's own `not_found` for a board is answered 404.
+   delivers on commit.
+3. **Previews have their own call.** A brief, a validation and a scaffold preview
+   store nothing and queue nothing. They go through `RefinementService.preview`,
+   which always sends a POST (an empty object when the browser sent no body),
+   always signs a claim that may not act, and passes on the service's 409 or 422
+   with its sentence. `read` picks GET or POST by the body and answers 503 for a
+   422, so a preview sent through it could go out as a GET or hide a refusal.
+4. **Who checks what.** The app checks that a board id in the address is lowercase
+   letters, digits, `-` and `_`, starting with a letter or digit, and answers
+   404 before the call when it is not. How long an id may be, and the id sent when
+   creating a board, are the service's to check; the app passes on its 404 or 422.
+   A `port_base` outside 1024-64500 is answered 422 before the call, for a
+   validation and a scaffold preview. A validation forwards its other fields as sent.
+5. **A missing board.** The service's own `not_found` for a board is answered 404.
    A 404 that does not say `not_found` stays 503, the app's answer when the
    service has no such address.
-4. **Not here yet.** Saving a board into the eval library waits for the artifact
+6. **Not here yet.** Saving a board into the eval library waits for the artifact
    store. The live sandbox monitor is not part of this proxy.
 
 ## Consequences
 
-- An owner signed in with an API key can read a board and cannot change one.
+- An owner signed in with an API key can read and preview a board and cannot
+  change one.
 - A page showing boards re-reads on `refinement_evals` for that owner. Nothing
   in this proxy polls.

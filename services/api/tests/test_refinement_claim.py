@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
+from jwt.types import Options
 
 from ge_api.services import refinement_claim
 from ge_api.services.refinement_claim import OwnedWorkflows
@@ -60,7 +61,7 @@ def test_a_claim_has_the_fields_and_types_the_service_accepts(
         "typ": "JWT",
         "kid": refinement_claim.key_id(key.public_key()),
     }
-    unchecked = {"verify_aud": False, "verify_exp": False, "verify_iat": False}
+    unchecked: Options = {"verify_aud": False, "verify_exp": False, "verify_iat": False}
     first, second = (
         jwt.decode(token, key.public_key(), algorithms=["EdDSA"], options=unchecked)
         for token in tokens
@@ -69,3 +70,31 @@ def test_a_claim_has_the_fields_and_types_the_service_accepts(
     expected.pop("jti")
     # As text, because 1 == 1.0 == True in Python and the service tells them apart.
     assert json.dumps(first, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
+@pytest.mark.parametrize(
+    ("viewer", "asked", "signed"),
+    [
+        ("owner", None, True),
+        ("owner", True, True),
+        ("owner", False, False),
+        ("sharee", None, False),
+        ("sharee", True, False),
+    ],
+)
+def test_a_caller_can_only_narrow_who_may_act(
+    viewer: str, asked: bool | None, signed: bool
+) -> None:
+    """Break: a caller granting action on someone else's work, or a preview that may
+    act."""
+    key = Ed25519PrivateKey.generate()
+    token = refinement_claim.sign(
+        viewer, OwnedWorkflows("owner", ()), key, may_act=asked
+    )
+    claim = jwt.decode(
+        token,
+        key.public_key(),
+        algorithms=["EdDSA"],
+        audience=refinement_claim.AUDIENCE,
+    )
+    assert claim["may_act"] is signed
