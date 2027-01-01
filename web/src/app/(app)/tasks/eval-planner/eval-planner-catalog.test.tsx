@@ -322,6 +322,7 @@ it("paginates with Show more and retries a failed next page via fetchNextPage wh
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Show more" }));
   expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   expect(within(screen.getByRole("list", { name: "Catalog entries" })).getByText("fullsend")).toBeVisible();
   expect(api.searchCalls.at(-1)?.params).toMatchObject({ offset: "1", limit: "60" });
 
@@ -346,26 +347,63 @@ it("shows 503 unavailable on initial failure, recovers on retry, and preserves i
   });
 
   const { client } = renderCatalog();
-  expect(await screen.findAllByText(UNAVAILABLE)).toHaveLength(2);
+  expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
+  expect(screen.getAllByText(UNAVAILABLE)).toHaveLength(1);
   expect(screen.queryByText("No catalog entries match.")).not.toBeInTheDocument();
 
   searchAnswer = searchEnvelope([rawItem({ id: "fullsend" })]);
   catalogAnswer = catalogEnvelope();
   const user = userEvent.setup();
-  const retries = screen.getAllByRole("button", { name: "Retry" });
-  await user.click(retries[1] ?? retries[0]!);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() =>
     expect(within(screen.getByRole("list", { name: "Catalog entries" })).getByText("fullsend")).toBeVisible(),
   );
+  expect(screen.queryByText(UNAVAILABLE)).not.toBeInTheDocument();
+  expect(within(screen.getByRole("group", { name: "Tier" })).getByRole("button", { name: /Full Emulators/ })).toHaveTextContent("2");
 
   searchAnswer = { status: 503, body: { detail: UNAVAILABLE } };
   await client.refetchQueries({ queryKey: ["eval-planner-catalog-search", USER] });
-  await waitFor(() => expect(screen.getAllByText(UNAVAILABLE)).toHaveLength(2));
+  expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
   expect(within(screen.getByRole("list", { name: "Catalog entries" })).getByText("fullsend")).toBeVisible();
+});
 
-  await user.click(screen.getAllByRole("button", { name: "Retry" })[0]!);
-  await waitFor(() => expect(screen.getAllByText(UNAVAILABLE)).toHaveLength(1));
-  expect(within(screen.getByRole("group", { name: "Tier" })).getByRole("button", { name: /Full Emulators/ })).toHaveTextContent("2");
+it("renders valid entries when unrendered counts are omitted or optional metadata is null", async () => {
+  stubPlannerApi({
+    catalog: () => ({
+      body: {
+        format: 1,
+        catalog: { counts: { total_indexed: 1, emulators: 1 } },
+      },
+    }),
+    search: () => ({
+      body: {
+        format: 1,
+        search: {
+          offset: 0,
+          limit: 60,
+          has_more: false,
+          total_matches: 1,
+          items: [
+            {
+              id: "fullsend",
+              tier: "emulator",
+              path: "examples/mcp-servers/fullsend",
+              description: null,
+              storage: null,
+              interfaces: null,
+            },
+            { tier: "emulator" },
+          ],
+        },
+      },
+    }),
+  });
+
+  renderCatalog();
+  const list = await screen.findByRole("list", { name: "Catalog entries" });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+  expect(within(list).getByText("fullsend")).toBeVisible();
+  expect(within(screen.getByRole("group", { name: "Tier" })).getByRole("button", { name: /Full Emulators/ })).toHaveTextContent("1");
 });
 
 it("does not read catalog routes while refinement is switched off", async () => {

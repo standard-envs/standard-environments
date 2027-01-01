@@ -19,45 +19,40 @@ const PAGE_LIMIT = 60;
 
 const catalogCountsSchema = z
   .object({
-    total_indexed: z.number().int().nonnegative(),
-    emulators: z.number().int().nonnegative(),
-    fake_apps: z.number().int().nonnegative(),
-    app_libraries: z.number().int().nonnegative(),
-    sim_tools: z.number().int().nonnegative(),
-    sim_tool_providers: z.number().int().nonnegative(),
-    local_utilities: z.number().int().nonnegative(),
-    local_connectors: z.number().int().nonnegative(),
-    collections: z.number().int().nonnegative(),
-    external_connectors: z.number().int().nonnegative(),
-    provenance_only: z.number().int().nonnegative(),
-    gyms: z.number().int().nonnegative(),
-    conflict_providers: z.number().int().nonnegative(),
+    total_indexed: z.number().int().nonnegative().optional(),
+    emulators: z.number().int().nonnegative().optional(),
+    fake_apps: z.number().int().nonnegative().optional(),
+    app_libraries: z.number().int().nonnegative().optional(),
+    sim_tools: z.number().int().nonnegative().optional(),
+    local_utilities: z.number().int().nonnegative().optional(),
+    local_connectors: z.number().int().nonnegative().optional(),
+    collections: z.number().int().nonnegative().optional(),
+    external_connectors: z.number().int().nonnegative().optional(),
+    provenance_only: z.number().int().nonnegative().optional(),
+    gyms: z.number().int().nonnegative().optional(),
   })
   .passthrough();
 
 type CatalogCounts = z.infer<typeof catalogCountsSchema>;
 
-const catalogSummarySchema = z.object({ counts: catalogCountsSchema }).passthrough();
+const catalogSummarySchema = z
+  .object({ counts: catalogCountsSchema.nullish().transform((value) => value ?? undefined) })
+  .passthrough();
 
 const catalogItemSchema = z
   .object({
     id: z.string(),
-    name: z.string().optional(),
-    source: z.string(),
-    kind: z.string(),
+    name: z.string().nullish().transform((value) => value ?? undefined),
+    source: z.string().nullish().transform((value) => value ?? ""),
     tier: z.string(),
-    suite: z.string(),
-    backend: z.string(),
-    runnable: z.string(),
-    local_simulation: z.boolean(),
-    borrow_schema_only: z.boolean(),
-    description: z.string().default(""),
-    interfaces: z.array(z.string()).default([]),
-    storage: z.string().default(""),
-    requires: z.string().nullable().optional(),
-    action_count: z.number().int().nonnegative().nullable().optional(),
-    tool_count: z.number().int().nonnegative().nullable().optional(),
-    path: z.string(),
+    suite: z.string().nullish().transform((value) => value ?? ""),
+    description: z.string().nullish().transform((value) => value ?? ""),
+    interfaces: z.array(z.string()).nullish().transform((value) => value ?? []),
+    storage: z.string().nullish().transform((value) => value ?? ""),
+    requires: z.string().nullish(),
+    action_count: z.number().int().nonnegative().nullish(),
+    tool_count: z.number().int().nonnegative().nullish(),
+    path: z.string().nullish().transform((value) => value ?? ""),
   })
   .passthrough();
 
@@ -65,16 +60,18 @@ type CatalogItem = z.infer<typeof catalogItemSchema>;
 
 const catalogSearchSchema = z
   .object({
-    query: z.string(),
-    tier: z.string(),
-    backend: z.string(),
     offset: z.number().int().nonnegative(),
     limit: z.number().int().positive(),
     has_more: z.boolean(),
     total_matches: z.number().int().nonnegative(),
-    returned: z.number().int().nonnegative(),
-    counts: catalogCountsSchema.optional(),
-    items: z.array(catalogItemSchema),
+    returned: z.number().int().nonnegative().nullish().transform((value) => value ?? undefined),
+    counts: catalogCountsSchema.nullish().transform((value) => value ?? undefined),
+    items: z.array(z.unknown()).transform((rows) =>
+      rows.flatMap((row) => {
+        const parsed = catalogItemSchema.safeParse(row);
+        return parsed.success ? [parsed.data] : [];
+      }),
+    ),
   })
   .passthrough();
 
@@ -84,14 +81,12 @@ type CountKey =
   | "fake_apps"
   | "app_libraries"
   | "sim_tools"
-  | "sim_tool_providers"
   | "local_utilities"
   | "local_connectors"
   | "collections"
   | "external_connectors"
   | "provenance_only"
-  | "gyms"
-  | "conflict_providers";
+  | "gyms";
 
 interface TierOption {
   readonly id: string;
@@ -193,14 +188,30 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
       );
       return catalogSearchSchema.parse(response.search);
     },
-    getNextPageParam: (page) =>
-      page.has_more && page.items.length > 0 ? page.offset + page.items.length : undefined,
+    getNextPageParam: (page) => {
+      const advance = page.items.length > 0 ? (page.returned ?? page.items.length) : 0;
+      return page.has_more && advance > 0 ? page.offset + advance : undefined;
+    },
     placeholderData: (previous) => previous,
   });
 
+  /** Retry the catalog summary counts query. */
   const retryCatalog = () => void catalog.refetch();
+  /** Retry the active catalog search query. */
   const retrySearch = () => void results.refetch();
+  /** Retry loading the next page of catalog results. */
   const retryNextPage = () => void results.fetchNextPage({ cancelRefetch: false });
+  /** Retry both queries when the service returns 503 for both. */
+  const retryBoth = () => {
+    void catalog.refetch();
+    void results.refetch();
+  };
+  const bothUnavailable =
+    catalog.isError &&
+    results.isError &&
+    !results.isFetchNextPageError &&
+    statusOf(catalog.error) === 503 &&
+    statusOf(results.error) === 503;
   const pages = results.data?.pages ?? [];
   const items = pages.flatMap((page) => page.items);
   const counts = catalog.data?.counts ?? pages[0]?.counts;
@@ -208,7 +219,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
 
   let body: ReactNode = null;
   if (!results.data && results.isError) {
-    body = (
+    body = bothUnavailable ? null : (
       <Failure
         text={errorText(results.error, "Could not load catalog entries.")}
         onRetry={retrySearch}
@@ -222,7 +233,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
         {results.isPlaceholderData ? (
           <p role="status" className="font-mono text-[11px] text-faint">Updating catalog…</p>
         ) : null}
-        {results.isError && !results.isFetchNextPageError ? (
+        {results.isError && !results.isFetchNextPageError && !bothUnavailable ? (
           <Failure
             text={errorText(results.error, "Could not refresh catalog entries.")}
             onRetry={retrySearch}
@@ -231,7 +242,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
         {items.length > 0 ? (
           <TileGrid as="ul" aria-label="Catalog entries">
             {items.map((item) => (
-              <CatalogTile key={`${item.source}:${item.id}`} item={item} />
+              <CatalogTile key={`${item.source || item.tier}:${item.id}`} item={item} />
             ))}
           </TileGrid>
         ) : (
@@ -243,7 +254,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
             onRetry={retryNextPage}
           />
         ) : null}
-        {results.hasNextPage ? (
+        {results.hasNextPage && !results.isFetchNextPageError ? (
           <button
             type="button"
             className="button-secondary justify-self-start"
@@ -259,7 +270,9 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
 
   return (
     <>
-      {catalog.isError ? (
+      {bothUnavailable ? (
+        <Failure text={UNAVAILABLE} onRetry={retryBoth} />
+      ) : catalog.isError ? (
         <Failure
           text={errorText(catalog.error, "Could not load catalog counts.")}
           onRetry={retryCatalog}
