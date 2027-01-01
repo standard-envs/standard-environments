@@ -33,8 +33,8 @@ type Drag = { readonly nonce: string; readonly item: ScopeItem; readonly plan: s
 export type EvalPlannerScope = NonNullable<ReturnType<typeof useEvalPlannerScope>>;
 
 /** Keep each draft's unapplied scope changes across views and send them on Apply. */
-export function useEvalPlannerScope({ detail, writes, refetch }: {
-  detail?: EvalPlanDetail | null; writes: DraftWrites; refetch: () => Promise<EvalPlanDetail | null | undefined>;
+export function useEvalPlannerScope({ detail, writes, reread }: {
+  detail?: EvalPlanDetail | null; writes: DraftWrites; reread: (plan: string) => Promise<EvalPlanDetail | undefined>;
 }) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, DraftScope>>(new Map());
   const [notice, setNotice] = useState<{ plan: string; text: string } | null>(null);
@@ -138,10 +138,10 @@ export function useEvalPlannerScope({ detail, writes, refetch }: {
     }
   }
 
-  /** Carry the changes onto the latest version; the read answers with whichever draft is open when it ends. */
+  /** Carry the changes onto the latest version so the owner can review them there. */
   async function reload() {
-    const latest = await refetch();
-    if (latest?.plan.id === plan.id) change({ type: "rebase", plan: latest.plan, version: latest.version });
+    const latest = await reread(plan.id);
+    if (latest) change({ type: "rebase", plan: latest.plan, version: latest.version });
   }
 
   /** The drag this page started, while the draft it was started on is still the one shown. */

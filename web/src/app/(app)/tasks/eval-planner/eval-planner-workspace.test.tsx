@@ -1211,3 +1211,47 @@ it("opens the seed brief for its own draft only and carries a chosen stage acros
   fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "shop" } });
   await waitFor(() => expect(briefs().at(-1)).toEqual(["shop", "deep_scan"]));
 });
+
+it("keeps the conflict and the edits when Reload latest cannot read the draft", async () => {
+  const { routes, reads } = openScoped("plan", { ["POST " + SCOPE]: () => {
+    routes.set("GET " + PLANS + "/shop", () => Response.json({}, { status: 503 }));
+    return Response.json({ detail: { error: "newer_version", summary: "", version: 4 } }, { status: 409 });
+  } });
+  const conflict = "This draft has a newer version. Reload it to review your changes.";
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  press("Apply scope");
+  expect(await screen.findByText(conflict)).toBeVisible();
+  await screen.findByText("Refinement is unavailable. Try again later.");
+  const before = reads.length;
+  await act(async () => press("Reload latest"));
+  await waitFor(() => expect(reads.length).toBeGreaterThan(before));
+  await screen.findByText("Refinement is unavailable. Try again later.");
+  expect(within(tray()).getByText(conflict)).toBeVisible();
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(4)));
+  press("Reload latest");
+  await waitFor(() => expect(within(tray()).queryByText(conflict)).toBeNull());
+  expect(screen.getByLabelText("Goal")).toHaveValue("Refund twice");
+});
+
+it.each([
+  ["save", "Save to library", "Reload draft", SAVE],
+  ["recompute", "Recompute conversion", "Reload latest", CONVERT],
+])("keeps a refused %s when another draft is opened while its reload is reading", async (_case, action, reload, path) => {
+  const { routes } = openScoped(path === SAVE ? "plan" : "convert", {
+    ["POST " + path]: () => Response.json({ detail: { error: "newer_version", summary: "", version: 3 } }, { status: 409 }),
+  });
+  const draft = await screen.findByLabelText("Draft");
+  fireEvent.change(draft, { target: { value: "bank" } });
+  await screen.findByRole("heading", { name: "Refunds" });
+  fireEvent.change(draft, { target: { value: "shop" } });
+  fireEvent.click(await screen.findByRole("button", { name: action }));
+  await screen.findByRole("button", { name: reload });
+  routes.set("GET " + PLANS + "/shop", () => new Promise(() => undefined));
+  press(reload);
+  fireEvent.change(draft, { target: { value: "bank" } });
+  await screen.findByRole("heading", { name: "Refunds" });
+  await act(async () => undefined);
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(3)));
+  fireEvent.change(draft, { target: { value: "shop" } });
+  expect(await screen.findByRole("button", { name: reload })).toBeVisible();
+});

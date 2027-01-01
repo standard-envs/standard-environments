@@ -105,7 +105,12 @@ function Workspace({ userId }: { userId: string }) {
   useMarkContent(planView && listReady && (id === null || !!detail));
 
   const writes = useDraftWrites(userId);
-  const scope = useEvalPlannerScope({ detail, writes, refetch: async () => (await draft.refetch()).data });
+  /** Read one draft again; a failed read still holds the old copy, and a switch answers with another draft. */
+  async function reread(plan: string) {
+    const { isSuccess, data } = await draft.refetch();
+    return isSuccess && data?.plan.id === plan ? data : undefined;
+  }
+  const scope = useEvalPlannerScope({ detail, writes, reread });
   const held = detail !== undefined && detail !== null && writes.pending.has(detail.plan.id);
   const unapplied = !!scope && (scope.changes > 0 || !!scope.edits.scopeDue);
   const [seedBrief, setSeedBrief] = useState<string | null>(null);
@@ -291,9 +296,9 @@ function Workspace({ userId }: { userId: string }) {
         <Failure text={message(draft.error)} onRetry={() => void draft.refetch()} />
       )}
       {view === "convert" && detail && recomputed && (
-        <WriteFailure error={recomputed.error} onReload={() => void draft.refetch().then(({ isSuccess, data }) => {
-          if (isSuccess && data?.plan.id === detail.plan.id) setRecompute(detail.plan.id);
-        })} />
+        <WriteFailure error={recomputed.error} onReload={async () => {
+          if (await reread(detail.plan.id)) setRecompute(detail.plan.id);
+        }} />
       )}
       {view === "convert" && detail && (
         <EvalPlannerConversion key={detail.plan.id} plan={detail.plan} busy={writes.pending.get(detail.plan.id) === "convert"}
@@ -315,8 +320,7 @@ function Workspace({ userId }: { userId: string }) {
             save.mutate({ plan: detail.plan.id, body: state?.retry ?? { ...newPress(detail.version), include_scaffold: scaffold } });
           }}
           onReload={async () => {
-            const result = await draft.refetch();
-            if (!result.isSuccess) return false;
+            if (!await reread(detail.plan.id)) return false;
             deletion?.reset();
             clearSave(detail.plan.id);
             return true;
