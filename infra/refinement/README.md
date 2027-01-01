@@ -26,7 +26,7 @@ What ends a login, a session and its locks, and what doesn't, is in one table in
 documents.
 
 A hijacked job can still read and change all of its owner's ordinary rows, in all of that owner's workflows, as
-long as it can sign in or has a session. The [service-only evidence tables](#service-only-evidence-tables)
+long as it can sign in or has a session. The [service-only tables](#service-only-evidence-tables)
 are excluded from `<owner>_rows`. Postgres shares its advisory locks across the database, so it
 can also hold up another person's work by taking a lock under their name. Nothing limits what one job's
 login uses of the server, which the app's own database shares: its connections, its table of locks and
@@ -134,7 +134,8 @@ Postgres gives it to each new one, and asks for the schema's right first.
 
 ### Service-only evidence tables
 
-The exceptions to `<owner>_rows` access are `owner_setting_evidence` and `owner_request_evidence`.
+The exceptions to `<owner>_rows` access are `owner_setting_evidence`, `owner_request_evidence`,
+and `owner_artifact_intents`.
 Each must be in the owner's own schema (`relnamespace = to_regnamespace(<owner>)`), with
 `relkind = 'r'`, `NOT relispartition`, and no `pg_inherits` row as child (`inhrelid`) or parent
 (`inhparent`). `check_roles.sql` omits the expected `<owner>_rows` grants for each matching table. All
@@ -144,19 +145,16 @@ any child partition, any inherited parent or child table, and any relation with 
 another schema.
 
 `check_roles.sql` keeps all actual ownership, table ACL, single-column ACL, `pg_shdepend`, schema,
-and default-ACL checks unchanged. Any table or column grant on either evidence table to
+and default-ACL checks unchanged. Any table or column grant on a matching table to
 `<owner>_rows`, `PUBLIC`, or any non-owner role stops the script. When `t2s_shared.make_owner`
 creates `<owner>_rows`, it grants on every pre-existing `r`, `p`, `v`, `m`, and `f` relation in
-`<owner>` except the matching evidence tables. It keeps `ALTER DEFAULT PRIVILEGES` for future tables.
+`<owner>` except the matching service-only tables. It keeps `ALTER DEFAULT PRIVILEGES` for future tables.
 When both `<owner>` and `<owner>_rows` already exist, `make_owner` returns without changing grants.
-The scripts accept either table on its own or both together when owned by `<owner>` and free of
-grants to other roles and `PUBLIC`. They also accept an owner with neither table.
 
-The private service creates these tables. Default privileges give `<owner>_rows` access when a
-table is created, so the writer must run `CREATE TABLE` and revoke all table grants from
-`<owner>_rows` and `PUBLIC` as `<owner>` in one transaction before recording evidence. The writer
-must verify the relation's shape and owner and check for table or column grants to other roles or
-`PUBLIC` before recording trusted evidence.
+Default privileges give `<owner>_rows` access when the service creates a table. The writer must
+run `CREATE TABLE` and revoke all table grants from `<owner>_rows` and `PUBLIC` as `<owner>` in
+one transaction. Before writing to the table, the writer must verify its shape and owner and
+check for table or column grants to other roles or `PUBLIC`.
 
 `owner_setting_evidence` holds the latest direct owner save or clear. A future writer will use
 `owner_request_evidence` to keep the first settled Linear planning request separately from later
@@ -168,8 +166,8 @@ Operators apply `infra/refinement/grant_refinement.sql` to `refinement` by hand 
 for real database grants. Separately, the private release pipeline checks out `grant_refinement.sql`
 and `check_roles.sql` at its pinned app commit only for its CI scratch table-update check. Apply the
 script with the matching exception to `refinement` and advance the private pin before releasing
-a private version that creates an evidence table. The checker that supports only
-`owner_setting_evidence` still expects ordinary job grants on `owner_request_evidence` once it exists.
+a private version that creates a service-only table. Earlier checkers expect ordinary job grants on
+any of these tables they do not yet exclude.
 A settings record from before every serving and rollback revision recorded saves and clears cannot
 establish authority. Recording a planning request grants no Linear access.
 

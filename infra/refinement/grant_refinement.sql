@@ -80,10 +80,11 @@ BEGIN
     -- Only the person may grant what is theirs, so t2s_maker has the person's rights for these three.
     EXECUTE format('GRANT %I TO CURRENT_USER WITH INHERIT TRUE', owner);
     EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', owner, rows_role);
-    -- The service's tables have no sequence. Skip standalone evidence tables on legacy upgrades.
+    -- The service's tables have no sequence. Skip standalone service-only tables on legacy upgrades.
     FOR rel IN SELECT c.relname FROM pg_catalog.pg_class c
       WHERE c.relnamespace = to_regnamespace(owner) AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-        AND NOT (c.relname IN ('owner_setting_evidence', 'owner_request_evidence') AND c.relkind = 'r' AND NOT c.relispartition
+        AND NOT (c.relname IN ('owner_setting_evidence', 'owner_request_evidence', 'owner_artifact_intents')
+                 AND c.relkind = 'r' AND NOT c.relispartition
                  AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits WHERE inhrelid = c.oid OR inhparent = c.oid)) LOOP
       EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE, MAINTAIN ON TABLE %I.%I TO %I', owner, rel, rows_role);
     END LOOP;

@@ -344,8 +344,8 @@ The service closes the login, and ends its sessions, when it hears that the job 
 it, the login can sign in for as long as the job could have run, and a session that is open goes on
 ([README](../../infra/refinement/README.md)).
 
-The database role scripts exclude standalone `owner_setting_evidence` and `owner_request_evidence`
-tables in each owner's schema from job grants. The
+The database role scripts exclude standalone `owner_setting_evidence`, `owner_request_evidence`,
+and `owner_artifact_intents` tables in each owner's schema from job grants. The
 [role runbook](../../infra/refinement/README.md#service-only-evidence-tables) defines the writer's
 responsibility for revoking default grants and the role scripts' ACL checks.
 `check_roles.sql` compares every role, membership and grant with a fixed list before and after the
