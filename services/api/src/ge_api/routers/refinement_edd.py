@@ -104,6 +104,8 @@ _MAX_REPOS = 100
 # STA-2089, 2027-01-01: 100 branch aliases for one commit made 700 simulated
 # GitHub requests. Bound branch lookups even when the archives are small.
 _MAX_SCAN_GROUPS = 20
+# STA-2089, 2027-01-01: a local generation request sent 5,001 files across
+# three trees before the refinement validator rejected it.
 _MAX_FILES = 5_000
 # STA-2089, 2027-01-01: a local request forwarded 8,000,001 note characters
 # before the service validator refused it. Share the tree allowance with notes.
