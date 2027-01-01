@@ -43,6 +43,7 @@ export type EvalPlannerConflict = z.infer<typeof evalPlannerConflictSchema>;
  * Still a `DatasetRequestError`, so a catch of that class sees it too.
  */
 export class EvalPlannerConflictError extends DatasetRequestError {
+  /** Keep the conflict beside the status, so a page can reload from it. */
   constructor(readonly conflict: EvalPlannerConflict) {
     super(conflict.summary, 409);
     this.name = "EvalPlannerConflictError";
@@ -54,9 +55,8 @@ export interface EvalPlannerOptions {
 }
 
 /**
- * The proxy's answer.
- * Same refusal as `datasetJson`, except a 409 whose detail names the conflict,
- * which `datasetJson` would flatten to its sentence.
+ * The proxy's answer, with a named 409 conflict kept whole.
+ * Every other refusal is the plain `DatasetRequestError`.
  */
 async function plannerJson(
   path: string,
@@ -121,7 +121,7 @@ export type EvalPlan = z.infer<typeof evalPlanSchema>;
 
 /** A draft and the version an edit must send back. */
 export const evalPlanDetailSchema = z
-  .object({ format: z.string(), plan: evalPlanSchema, version: z.number() })
+  .object({ format: z.string(), plan: evalPlanSchema, version: z.number().int().nonnegative() })
   .passthrough();
 export type EvalPlanDetail = z.infer<typeof evalPlanDetailSchema>;
 

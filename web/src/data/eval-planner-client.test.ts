@@ -213,6 +213,11 @@ describe("eval planner client", () => {
     await expect(fetchEvalPlan("plan-1")).rejects.toBeInstanceOf(DatasetRequestError);
   });
 
+  it("refuses a detail whose version is not a nonnegative integer", async () => {
+    answer(200, { format: "page-v1", plan: PLAN, version: 1.5 });
+    await expect(fetchEvalPlan("plan-1")).rejects.toThrow();
+  });
+
   it("refuses a plan id before fetching", async () => {
     answer(200, detail());
     await expect(fetchEvalPlan("../etc")).rejects.toThrow(/plan id/);
