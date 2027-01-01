@@ -1,0 +1,14 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-2056"
+  at: "2027-01-01T01:49:40.628076Z"
+  kind: reread
+  status: pass
+  method: "Read the new scan section and ADR against the extractor, owner loader, GitHub App and streaming helpers. This attestation covers the scanner change."
+  details: "Documented owner-only branch pinning, one streamed archive, safe file selection, warnings and token revocation."
+- note: "okf/adrs/adr-0131-authorized-repository-tree-scans.md"
+  by: "codex/sta-2056"
+  at: "2027-01-01T01:49:40.628076Z"
+  kind: reread
+  status: pass
+  method: "Read the new scan section and ADR against the extractor, owner loader, GitHub App and streaming helpers. This attestation covers the scanner change."
+  details: "Documented owner-only branch pinning, one streamed archive, safe file selection, warnings and token revocation."

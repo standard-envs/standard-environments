@@ -1,0 +1,34 @@
+---
+type: adr
+title: "ADR-0131: Scan a connected GitHub repository at its branch tip"
+description: "Share one owner-authorized GitHub archive reader for hosted EDD and Eval Planner."
+resource: "services/api/src/ge_api/services/repo_tree_scan.py"
+tags: [adr, github, repo-sources, evals]
+timestamp: "2027-01-01"
+status: stable
+sources:
+  - "services/api/src/ge_api/services/repo_tree_scan.py"
+  - "services/api/tests/test_repo_tree_scan.py"
+related:
+  - "okf/architectures/repo-sources.md"
+  - "okf/adrs/adr-0121-committed-eval-reads.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-2056"
+---
+
+# ADR-0131: Scan a connected GitHub repository at its branch tip
+
+Hosted EDD and Eval Planner need a file map for their detectors. The app owns each
+GitHub connection and checks whether its owner still has access.
+
+## Decision
+
+Use one [repository scanner](../architectures/repo-sources.md#repository-scans-for-edd-and-eval-planner) for both products.
+It resolves a branch in the connected repository and downloads one archive of the
+resolved commit. Resolving a branch by name keeps arbitrary commit IDs from reaching
+GitHub's archive endpoint. GitHub can serve commits from elsewhere in a repository's
+fork network, as described in [ADR-0121](adr-0121-committed-eval-reads.md).
+
+The scanner validates and filters the tar stream before returning file text to the
+caller. Files with detected credentials are left out so returned text comes from the
+pinned commit. The scanner runs without a checkout and leaves no files on disk.
