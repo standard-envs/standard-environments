@@ -19,6 +19,7 @@ import time
 # inotify(7) event bits: the file was created, written, renamed in or its writer closed
 # it.
 IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE = 0x2, 0x8, 0x80, 0x100
+IN_MOVE_SELF = 0x800  # the watched directory itself was moved
 IN_IGNORED = 0x8000  # the kernel dropped a watch (its directory was removed)
 
 
@@ -60,7 +61,7 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
     fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
     if fd < 0:
         sys.exit(f"waiter: inotify: {os.strerror(ctypes.get_errno())}")
-    mask = IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE
+    mask = IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_MOVE_SELF
     target, watched = os.path.dirname(os.path.abspath(path)), ""
     regex = re.compile(pattern)
     while True:  # each pass watches, reads the file once, then waits for the next event
@@ -93,9 +94,12 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
                 break
             at = 0
             while at + header <= len(batch):
-                _, event, _, name_len = struct.unpack_from("iIII", batch, at)
-                if event & IN_IGNORED:  # re-add it, even if a new one has the same path
+                wd, event, _, name_len = struct.unpack_from("iIII", batch, at)
+                # watch the path again: the old directory is gone or moved elsewhere
+                if event & (IN_IGNORED | IN_MOVE_SELF):
                     watched = ""
+                if event & IN_MOVE_SELF:  # its files' events no longer concern us
+                    libc.inotify_rm_watch(fd, wd)
                 at += header + name_len
 
 

@@ -806,3 +806,13 @@ def test_the_random_device_opened_by_a_relative_path_is_pinned(image):
         check=True,
     ).stdout.split()
     assert len(out) == 2 and out[0] == out[1], out
+
+
+def test_a_watched_directory_moved_away_and_made_again_is_watched_again(waiter_box):
+    """A moved directory keeps its watch (no IN_IGNORED), so the waiter must re-add one
+    on the new directory at the path when the old one moves."""
+    script = (
+        "mkdir -p /tmp/m && (sleep 0.3; mv /tmp/m /tmp/m-old && mkdir /tmp/m; "
+        "sleep 0.3; echo ready > /tmp/m/f) & exec python /w.py file 3 /tmp/m/f ready"
+    )
+    assert in_box(waiter_box, script) == 0
