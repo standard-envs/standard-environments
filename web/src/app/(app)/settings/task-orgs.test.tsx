@@ -152,7 +152,9 @@ describe("TaskOrgs", () => {
 
     expect(within(card).getByText("Unnamed")).toBeInTheDocument();
     expect(within(card).queryByText(/user_01HXYZOPAQUE/)).toBeNull();
-    expect(within(card).getByRole("button", { name: "Remove Unnamed from general-environments" })).toBeInTheDocument();
+    const remove = within(card).getByRole("button", { name: "Remove Unnamed from general-environments" });
+    expect(remove).toBeInTheDocument();
+    expect(remove).toHaveClass("bg-danger");
   });
 
   it("creates and links an org from a connected GitHub organization", async () => {

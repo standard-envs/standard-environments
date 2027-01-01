@@ -250,8 +250,8 @@ Use `Button` with `variant="secondary"` for blue text. The older `.button-second
 - **Secondary:** Fill 2 with Signal Blue Text. A step that moves the work on, such as Setup or Choose files.
 - **Default:** Fill 2 with Ink. Everything else, such as Change or Retry.
 - **Ghost:** no fill, Muted text, a fill on hover. Cancel, Keep and icon buttons.
-- **Danger soft:** pale red fill with dark red text. The first click of a removal.
-- **Danger:** Danger Red fill, near-white label. The click that confirms it.
+- **Danger soft:** pale red fill with dark red text. Use it for the first click that opens a confirmation and for the reversible Unlink action on a workflow repository.
+- **Danger:** Danger Red fill, near-white label. Use it to confirm a destructive action or perform one immediately, such as removing a member from a task org.
 - **Focus:** a 2px Signal Blue outline, offset 1px.
 
 ### Chips
