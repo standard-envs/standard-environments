@@ -3,7 +3,7 @@
 import { Drawer } from "@heroui/react";
 import {
   Activity, AlertTriangle, ArrowLeft, BarChart3, Boxes, Building2, Cpu, Database, Download, Flag,
-  FlaskConical, FolderKanban, GitBranch, GitFork, Key, KeyRound, Layers, Library, ListChecks, Menu,
+  FlaskConical, FolderKanban, GitBranch, GitFork, Key, KeyRound, Layers, LayoutGrid, Library, ListChecks, Menu,
   Plug, Puzzle, Search, Shield, Sparkles, Terminal, User, Users, X, type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -32,7 +32,7 @@ const GROUP_LABEL_CLASS = "px-2.5 pb-1 text-[11px] font-semibold uppercase track
 
 const WORKSPACE_ICONS: Readonly<Record<string, LucideIcon>> = {
   benchmarks: FolderKanban, tasks: ListChecks, evals: FlaskConical,
-  "eval-library": Library, workflows: GitBranch, refinements: Sparkles,
+  "eval-library": Library, edd: LayoutGrid, workflows: GitBranch, refinements: Sparkles,
 };
 const EXPLORE_ICONS: Readonly<Record<string, LucideIcon>> = {
   "/benchmarks": BarChart3, "/harnesses": Cpu, "/mcp": Plug, "/campaigns": Flag,

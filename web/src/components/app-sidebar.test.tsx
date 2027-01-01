@@ -61,6 +61,7 @@ describe("AppSidebar navigation", () => {
     expect(follow("Tasks")).toBe("tasks-table");
     expect(follow("Evals")).toBe("tasks-evals");
     expect(follow("Eval library")).toBe("tasks-eval-library");
+    expect(follow("EDD")).toBe("tasks-edd");
     expect(follow("Workflows")).toBe("tasks-agent-traces");
     expect(follow("Refinements")).toBe("tasks-refinements");
 
