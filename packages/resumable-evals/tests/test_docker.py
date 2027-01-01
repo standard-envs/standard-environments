@@ -911,3 +911,21 @@ def test_a_watched_directory_whose_parent_moves_is_watched_again(waiter_box):
         "exec python /w.py file 3 /tmp/c/s/f ready"
     )
     assert in_box(waiter_box, script) == 0
+
+
+def test_the_random_device_opened_nonblocking_reads_nonblocking(image):
+    """O_NONBLOCK reaches the pipe's read end, so a read before the feeder writes
+    returns EAGAIN rather than blocking; a plain open stays blocking."""
+    script = (
+        "import os; flags = [os.get_blocking(os.open('/dev/urandom', os.O_RDONLY | f))"
+        " for f in (os.O_NONBLOCK, 0)]; print(flags)"
+    )
+    out = subprocess.run(
+        ["docker", "run", "--rm", "-e", f"LD_PRELOAD={RANDPIN}"]
+        + ["-e", "RESUMABLE_EVALS_SEED=0", "-e", "RESUMABLE_EVALS_RANDOM_DIR=/tmp/r"]
+        + [image, "python", "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out == "[False, True]\n"

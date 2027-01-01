@@ -60,6 +60,8 @@ for line in sys.stdin:
     elif method == "tools/call":
         try:
             result = call(msg["params"]["name"], msg["params"].get("arguments", {}))
+        # Review, shown invalid: protocol 2025-06-18, which this server speaks, lists
+        # invalid arguments as a JSON-RPC protocol error (-32602), not an isError one.
         except (ValueError, TypeError) as bad:
             # MCP's answer to an unknown tool or bad arguments; the server goes on.
             what = f"Unknown tool: {bad}" if isinstance(bad, ValueError) else str(bad)

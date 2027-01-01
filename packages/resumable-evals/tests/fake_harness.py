@@ -101,7 +101,7 @@ while True:
         ):  # the MCP servers' tools
             text, error = mcp.call(block["name"], block.get("input"))
         elif block["name"] == "clock":
-            if "LD_PRELOAD" in os.environ:
+            if "faketime" in os.environ.get("LD_PRELOAD", ""):  # not the random shim
                 text = subprocess.run(
                     ["date", "-u", "+%s"], capture_output=True, text=True
                 ).stdout

@@ -265,8 +265,6 @@ class StdioProxy:
             f.flush()
             os.fsync(f.fileno())
         print(f"resumable-evals: rebuild {d}", file=sys.stderr)
-        if self.on_diverge:
-            self.on_diverge()
         self._to_client(
             {
                 "jsonrpc": "2.0",
@@ -274,6 +272,8 @@ class StdioProxy:
                 "error": {"code": -32000, "message": f"resumable-evals: rebuild {d}"},
             }
         )
+        if self.on_diverge:  # after the error: the wake stops the harness
+            self.on_diverge()
         self.server.terminate()
         self._stop.set()
 

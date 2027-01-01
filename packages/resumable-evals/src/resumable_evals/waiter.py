@@ -83,6 +83,7 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
                 wds.add(wd)
             else:
                 watched = nearest
+                continue  # look again: a directory made before the watch sent no event
             if watched != nearest:
                 if ctypes.get_errno() == errno.ENOENT:  # gone since isdir: look again
                     continue

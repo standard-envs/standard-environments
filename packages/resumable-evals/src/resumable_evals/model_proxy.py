@@ -291,6 +291,7 @@ class ModelProxy:
         # after close() a handler still in flight writes nothing the next attempt reads.
         self._commit = threading.Lock()
         self._closed = False
+        self._ended = False  # a divergence's reply is on its way; see _after_reply
         # Review, shown invalid as a cap: a one-shot deadline per request (Code rule
         # 11), after which an overlapping request is answered or diverges; see the
         # docstring.
@@ -592,11 +593,20 @@ class ModelProxy:
                 f.flush()
                 os.fsync(f.fileno())
         print(f"resumable-evals: rebuild {d}", file=sys.stderr)
+        self._ended = True  # the handler wakes the attempt once this reply is sent
+        return _error(400, f"resumable-evals: rebuild {d}", "invalid_request_error")
+
+    def _after_reply(self) -> None:
+        """Once a divergence's error has reached the harness, wake the attempt (which
+        stops the harness) and stop serving."""
+        with self._lock:
+            ended, self._ended = self._ended, False
+        if not ended:
+            return
         if self.on_diverge:
             self.on_diverge()
         if self.httpd is not None:
             threading.Thread(target=self.httpd.shutdown, daemon=True).start()
-        return _error(400, f"resumable-evals: rebuild {d}", "invalid_request_error")
 
     def serve(self, host: str = "127.0.0.1", port: int = 0) -> EventServer:
         """An HTTP server for the proxy on ``host``; the caller runs it."""
@@ -625,12 +635,16 @@ class ModelProxy:
                     status, out, data = proxy.other(
                         self.command, self.path, self.headers, raw
                     )
-                self.send_response(status)
-                for k, v in out:
-                    self.send_header(_one_line(k), _one_line(v))
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                try:
+                    self.send_response(status)
+                    for k, v in out:
+                        self.send_header(_one_line(k), _one_line(v))
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    self.wfile.flush()
+                finally:  # sent, or the harness is gone: either way, wake the attempt
+                    proxy._after_reply()
 
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 

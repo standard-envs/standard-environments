@@ -638,3 +638,28 @@ def test_a_truncated_upstream_reply_is_a_502(monkeypatch, tmp_path):
     proxy = model_proxy.ModelProxy(Recording(tmp_path / "m.jsonl"), "https://up")
     status, _, body = proxy.forward("POST", "/v1/messages", {}, b"{}")
     assert status == 502 and b"upstream unreachable" in body
+
+
+def test_the_harness_gets_the_divergence_reply_before_the_attempt_is_woken(
+    tmp_path, upstream
+):
+    """The wake stops the harness, so the 400 must already be sent when it fires:
+    the wake waits for the client's reply, which the old order held back."""
+    rec = tmp_path / "model.jsonl"
+    proxy, port = start(rec, upstream)
+    call(port, msgs(1))
+    proxy.httpd.shutdown()
+
+    proxy, port = start(rec, upstream)
+    got, woke, woken_after_reply = threading.Event(), threading.Event(), []
+
+    def wake():
+        """Note whether the client had its reply before this wake (or gave up)."""
+        woken_after_reply.append(got.wait(2))
+        woke.set()
+
+    proxy.on_diverge = wake
+    status, _, _ = call(port, msgs(1), model="claude-haiku-5-5")
+    got.set()
+    assert status == 400 and woke.wait(5)
+    assert woken_after_reply == [True]

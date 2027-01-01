@@ -340,6 +340,7 @@ static int random_dev_fd(int flags) {
     if (pipe2(p, O_CLOEXEC) != 0) { free(d); return -2; }
     d->fd = p[1];
     if (!(flags & O_CLOEXEC)) fcntl(p[0], F_SETFD, 0);
+    if (flags & O_NONBLOCK) fcntl(p[0], F_SETFL, O_NONBLOCK);  /* the reader's end only */
     /* The feeder must not die of SIGPIPE when the reader closes. */
     sigset_t block, old;
     sigemptyset(&block); sigaddset(&block, SIGPIPE);

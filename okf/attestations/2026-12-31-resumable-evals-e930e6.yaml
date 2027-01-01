@@ -200,3 +200,10 @@
   status: pass
   method: "Review round 10: read the waiter and Tests paragraphs against waiter.wait_file (ancestors watched for IN_MOVE_SELF; any move drops every watch and re-watches the path) and tests/ (105 unmarked, 25 docker-marked). The rest of the note was not re-read."
   details: "The waiter follows a moved ancestor; Docker count 25."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T23:14:34.191874Z"
+  kind: reread
+  status: pass
+  method: "Review round 11: read the Tests and waiter paragraphs against tests/ (107 unmarked, 26 docker-marked) and waiter.wait_file (the path is looked at again after watches are added). The proxies' divergence order (error sent, then the attempt woken) was read against mcp_proxy._diverge and model_proxy._after_reply. The rest of the note was not re-read."
+  details: "Counts 105/25 become 107/26."

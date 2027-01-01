@@ -234,3 +234,26 @@ def test_a_stopped_listener_accepts_no_late_relay(tmp_path):
     assert not listener._accepting.is_alive() and listener.proxy is None
     with pytest.raises(OSError):
         socket.create_connection(("127.0.0.1", listener.port), timeout=2)
+
+
+def test_the_harness_gets_the_divergence_error_before_the_attempt_is_woken(tmp_path):
+    """The wake stops the harness, so the error must already be sent when it fires."""
+    rec = Recording(tmp_path / "mcp.jsonl")
+    for state, seen in ((tmp_path / "run1", None), (tmp_path / "run2", [])):
+        state.mkdir()
+        if seen is not None:
+            (state / "counter").write_text("5")  # not fresh: the result differs
+        out = io.BytesIO()
+        proxy = StdioProxy(
+            rec,
+            [sys.executable, str(SERVER), str(state)],
+            io.BytesIO(
+                b"".join(
+                    json.dumps(m).encode() + b"\n" for m in [*init(), tool(1, "incr")]
+                )
+            ),
+            out,
+            on_diverge=lambda out=out, seen=seen: seen.append(out.getvalue()),
+        )
+        proxy.run()
+    assert len(seen) == 1 and b'"id":1,"error"' in seen[0], seen
