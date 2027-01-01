@@ -1,6 +1,6 @@
 "use client";
 
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { type UseInfiniteQueryResult, type UseQueryResult, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { z } from "zod";
 
@@ -58,16 +58,15 @@ interface CatalogItem {
 function parseCatalogItem(row: unknown): CatalogItem | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const raw = row as Record<string, unknown>;
-  const id = typeof raw.id === "string" && raw.id.trim()
-    ? raw.id
-    : typeof raw.name === "string" && raw.name.trim()
-      ? raw.name
-      : "Unknown entry";
+  const name = typeof raw.name === "string" ? raw.name : "";
+  let id = typeof raw.id === "string" ? raw.id : "";
+  if (!id.trim()) id = name.trim() ? name : "Unknown entry";
+  /** Keep nonnegative integer counts. */
   const count = (value: unknown): number | null =>
     typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
   return {
     id,
-    name: typeof raw.name === "string" ? raw.name : "",
+    name,
     source: typeof raw.source === "string" ? raw.source : "",
     tier: typeof raw.tier === "string" ? raw.tier : "",
     suite: typeof raw.suite === "string" ? raw.suite : "",
@@ -170,14 +169,47 @@ interface FilterState {
 
 const DEFAULT_FILTERS: FilterState = { q: "", tier: "all", backend: "all" };
 
-/** Return the error's HTTP status when it came from `DatasetRequestError`. */
-function statusOf(error: unknown): number | undefined {
-  return error instanceof DatasetRequestError ? error.status : undefined;
-}
-
 /** Return the unavailable copy for 503 responses, otherwise the fallback text. */
 function errorText(error: unknown, fallback: string): string {
-  return statusOf(error) === 503 ? UNAVAILABLE : fallback;
+  return error instanceof DatasetRequestError && error.status === 503 ? UNAVAILABLE : fallback;
+}
+
+/** Continue from the last loaded page without cancelling a pending request. */
+function loadMore(results: UseInfiniteQueryResult) {
+  void results.fetchNextPage({ cancelRefetch: false });
+}
+
+/** Share one Retry for simultaneous 503s and keep distinct failures independently retryable. */
+function catalogAlerts(catalog: UseQueryResult, results: UseInfiniteQueryResult) {
+  const countsError = catalog.isError && errorText(catalog.error, "Could not load catalog counts.");
+  let fallback = results.data ? "Could not refresh catalog entries." : "Could not load catalog entries.";
+  if (results.isFetchNextPageError) fallback = "Could not load more catalog entries.";
+  const searchError = results.isError && errorText(results.error, fallback);
+
+  /** Replay the failed search operation at its original offset. */
+  const retrySearch = () => {
+    if (results.isFetchNextPageError) loadMore(results);
+    else void results.refetch();
+  };
+  if (countsError === UNAVAILABLE && searchError === UNAVAILABLE) {
+    /** Retry both unavailable reads. */
+    const retryBoth = () => {
+      void catalog.refetch();
+      retrySearch();
+    };
+    return { topAlert: <Failure text={UNAVAILABLE} onRetry={retryBoth} />, nextPageAlert: null };
+  }
+
+  const searchAlert = searchError && <Failure text={searchError} onRetry={retrySearch} />;
+  return {
+    topAlert: (
+      <>
+        {countsError && <Failure text={countsError} onRetry={() => void catalog.refetch()} />}
+        {!results.isFetchNextPageError && searchAlert}
+      </>
+    ),
+    nextPageAlert: results.isFetchNextPageError && searchAlert,
+  };
 }
 
 /** Standalone read-only Eval Planner Catalog Browser gated on refinement availability. */
@@ -229,23 +261,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
     placeholderData: (previous) => previous,
   });
 
-  /** Retry the catalog summary counts query. */
-  const retryCatalog = () => void catalog.refetch();
-  /** Retry the active catalog search query. */
-  const retrySearch = () => void results.refetch();
-  /** Retry loading the next page of catalog results. */
-  const retryNextPage = () => void results.fetchNextPage({ cancelRefetch: false });
-  /** Retry both queries when the service returns 503 for both. */
-  const retryBoth = () => {
-    void catalog.refetch();
-    void results.refetch();
-  };
-  const bothUnavailable =
-    catalog.isError &&
-    results.isError &&
-    !results.isFetchNextPageError &&
-    statusOf(catalog.error) === 503 &&
-    statusOf(results.error) === 503;
+  const { topAlert, nextPageAlert } = catalogAlerts(catalog, results);
   const pages = results.data?.pages ?? [];
   const items = pages.flatMap((page) => page.items);
   const droppedCount = pages.reduce((sum, page) => sum + page.droppedCount, 0);
@@ -253,26 +269,13 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
   const totalMatches = pages[pages.length - 1]?.total_matches;
 
   let body: ReactNode = null;
-  if (!results.data && results.isError) {
-    body = bothUnavailable ? null : (
-      <Failure
-        text={errorText(results.error, "Could not load catalog entries.")}
-        onRetry={retrySearch}
-      />
-    );
-  } else if (!results.data) {
+  if (!results.data && !results.isError) {
     body = <p role="status" className="font-mono text-[11px] text-faint">Loading catalog…</p>;
-  } else {
+  } else if (results.data) {
     body = (
       <div className="grid min-w-0 gap-3" aria-busy={results.isPlaceholderData}>
         {results.isPlaceholderData ? (
           <p role="status" className="font-mono text-[11px] text-faint">Updating catalog…</p>
-        ) : null}
-        {results.isError && !results.isFetchNextPageError && !bothUnavailable ? (
-          <Failure
-            text={errorText(results.error, "Could not refresh catalog entries.")}
-            onRetry={retrySearch}
-          />
         ) : null}
         {droppedCount > 0 ? (
           <Failure
@@ -291,18 +294,13 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
         ) : (
           <p className="font-mono text-[11px] text-faint">No catalog entries match.</p>
         )}
-        {results.isFetchNextPageError ? (
-          <Failure
-            text={errorText(results.error, "Could not load more catalog entries.")}
-            onRetry={retryNextPage}
-          />
-        ) : null}
+        {nextPageAlert}
         {results.hasNextPage && !results.isFetchNextPageError ? (
           <button
             type="button"
             className="button-secondary justify-self-start"
             disabled={results.isFetching}
-            onClick={retryNextPage}
+            onClick={() => loadMore(results)}
           >
             Show more
           </button>
@@ -313,14 +311,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
 
   return (
     <>
-      {bothUnavailable ? (
-        <Failure text={UNAVAILABLE} onRetry={retryBoth} />
-      ) : catalog.isError ? (
-        <Failure
-          text={errorText(catalog.error, "Could not load catalog counts.")}
-          onRetry={retryCatalog}
-        />
-      ) : null}
+      {topAlert}
       <CatalogFilters
         value={filters}
         counts={counts}
@@ -440,7 +431,9 @@ function CatalogFilters({
 
 /** One read-only catalog entry rendered inside a shared `Tile`. */
 function CatalogTile({ item }: { item: CatalogItem }) {
-  const [tierLabel, tierTone] = TIER_META[item.tier] ?? [item.tier || "entry", "neutral"];
+  const [tierLabel, tierTone] = Object.hasOwn(TIER_META, item.tier)
+    ? TIER_META[item.tier]
+    : [item.tier || "entry", "neutral"] as const;
   const showName = Boolean(item.name && item.name !== item.id);
   return (
     <Tile as="li" className="gap-2 p-4">
@@ -468,8 +461,8 @@ function CatalogTile({ item }: { item: CatalogItem }) {
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {item.suite && item.suite !== item.id ? <Chip tone="neutral">{item.suite}</Chip> : null}
         {item.requires ? <Chip tone="warn">{`needs ${item.requires}`}</Chip> : null}
-        {item.interfaces.map((iface) => (
-          <Chip key={iface} tone="neutral" className="font-mono">
+        {item.interfaces.map((iface, index) => (
+          <Chip key={`${iface}:${index}`} tone="neutral" className="font-mono">
             {iface}
           </Chip>
         ))}

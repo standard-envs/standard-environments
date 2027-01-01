@@ -277,9 +277,12 @@ it("filters by tier and backend pills and commits search on Enter, blur, and cle
   await waitFor(() => expect(api.searchCalls.at(-1)?.params).toMatchObject({ q: "linear", offset: "0" }));
 });
 
-it("paginates with Show more and retries a failed next page via fetchNextPage while preserving rows", async () => {
+it.each([false, true])("preserves rows and retries the failed page (counts unavailable: %s)", async (failCounts) => {
   let failSecondPage = true;
   const api = stubPlannerApi({
+    catalog: () => failCounts && failSecondPage
+      ? { status: 503, body: { detail: UNAVAILABLE } }
+      : catalogEnvelope(),
     search: (params) => {
       const offset = Number(params.get("offset") ?? 0);
       if (offset === 0) {
@@ -321,8 +324,11 @@ it("paginates with Show more and retries a failed next page via fetchNextPage wh
 
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Show more" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument(),
+  );
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   expect(within(screen.getByRole("list", { name: "Catalog entries" })).getByText("fullsend")).toBeVisible();
   expect(api.searchCalls.at(-1)?.params).toMatchObject({ offset: "1", limit: "60" });
 
@@ -333,6 +339,8 @@ it("paginates with Show more and retries a failed next page via fetchNextPage wh
     expect(within(screen.getByRole("list", { name: "Catalog entries" })).getByText("pome")).toBeVisible(),
   );
   expect(api.searchCalls.slice(retryCallsBefore).map((call) => call.params.offset)).toEqual(["1"]);
+  expect(api.catalogCalls).toHaveLength(failCounts ? 2 : 1);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(api.searchCalls.at(-1)?.signal).toBeInstanceOf(AbortSignal);
   expect(within(screen.getByRole("list", { name: "Catalog entries" })).getByText("fullsend")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
@@ -365,6 +373,24 @@ it("shows 503 unavailable on initial failure, recovers on retry, and preserves i
   await client.refetchQueries({ queryKey: ["eval-planner-catalog-search", USER] });
   expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
   expect(within(screen.getByRole("list", { name: "Catalog entries" })).getByText("fullsend")).toBeVisible();
+
+  catalogAnswer = { status: 500, body: { detail: "Counts failed" } };
+  await client.refetchQueries({ queryKey: ["eval-planner-catalog", USER] });
+  expect(await screen.findByText("Could not load catalog counts.")).toBeVisible();
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+  expect(screen.getByText("fullsend")).toBeVisible();
+
+  catalogAnswer = { status: 503, body: { detail: UNAVAILABLE } };
+  await client.refetchQueries({ queryKey: ["eval-planner-catalog", USER] });
+  await waitFor(() => expect(screen.queryByText("Could not load catalog counts.")).not.toBeInTheDocument());
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByText("fullsend")).toBeVisible();
+  searchAnswer = searchEnvelope([rawItem({ id: "pome" })]);
+  catalogAnswer = catalogEnvelope({ emulators: 3 });
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("pome")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Full Emulators/ })).toHaveTextContent("3");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("preserves degraded object rows, alerts on non-object rows, and pages by raw count", async () => {
@@ -447,22 +473,44 @@ it("fails immediately on 503 even with a default QueryClient retry setting", asy
   );
   render(<EvalPlannerCatalog userId={USER} />, { wrapper: Wrapper });
   expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
+  await waitFor(() => {
+    expect(client.getQueryState(["eval-planner-catalog", USER])?.status).toBe("error");
+    const search = client.getQueryCache().find({ queryKey: ["eval-planner-catalog-search", USER], exact: false });
+    expect(search?.state.status).toBe("error");
+  }, { timeout: 500 });
   expect(api.catalogCalls).toHaveLength(1);
   expect(api.searchCalls).toHaveLength(1);
 });
 
-it("renders entries sharing source and id across tiers without duplicate key errors", async () => {
+it("renders unknown tiers as neutral chips even when they name inherited properties", async () => {
+  const tiers = ["constructor", "__proto__", "future_tier"];
+  stubPlannerApi({
+    search: () => searchEnvelope(tiers.map((tier) => rawItem({ id: " ", name: `Name for ${tier}`, tier }))),
+  });
+  renderCatalog();
+  const list = await screen.findByRole("list", { name: "Catalog entries" });
+  for (const tier of tiers) {
+    expect(within(list).getByText(tier)).toHaveClass("text-muted");
+    expect(within(list).getByText(`Name for ${tier}`)).toHaveClass("font-mono");
+  }
+});
+
+it("renders repeated interfaces and entries sharing source and id across tiers without duplicate key errors", async () => {
   const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
   stubPlannerApi({
     search: () =>
       searchEnvelope([
-        rawItem({ id: "github", suite: "fullsend", tier: "emulator", path: "examples/mcp-servers/github-emu" }),
+        rawItem({
+          id: "github", suite: "fullsend", tier: "emulator",
+          path: "examples/mcp-servers/github-emu", interfaces: ["HTTP", "HTTP"],
+        }),
         rawItem({ id: "github", suite: "mimo", tier: "sim_tool", path: "examples/mcp-servers/github-tool" }),
       ]),
   });
   renderCatalog();
   const list = await screen.findByRole("list", { name: "Catalog entries" });
   expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(within(list).getAllByRole("listitem")[0]!).getAllByText("HTTP")).toHaveLength(2);
   expect(errorSpy).not.toHaveBeenCalled();
 });
 
