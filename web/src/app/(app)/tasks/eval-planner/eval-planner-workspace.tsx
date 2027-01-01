@@ -105,14 +105,19 @@ function Workspace({ userId }: { userId: string }) {
   useMarkContent(planView && listReady && (id === null || !!detail));
 
   const writes = useDraftWrites(userId);
-  /** Read one draft again; a failed read still holds the old copy, and a switch answers with another draft. */
+  /** Read one draft again, held like a write; a failed read keeps the old copy, and a switch answers with another draft. */
   async function reread(plan: string) {
-    const { isSuccess, data } = await draft.refetch();
-    return isSuccess && data?.plan.id === plan ? data : undefined;
+    if (!writes.claim(plan, "reload")) return undefined;
+    try {
+      const { isSuccess, data } = await draft.refetch();
+      return isSuccess && data?.plan.id === plan ? data : undefined;
+    } finally {
+      writes.release(plan);
+    }
   }
   const scope = useEvalPlannerScope({ detail, writes, reread });
   const held = detail !== undefined && detail !== null && writes.pending.has(detail.plan.id);
-  const unapplied = !!scope && (scope.changes > 0 || !!scope.edits.scopeDue);
+  const unapplied = scope?.unapplied ?? false;
   const [seedBrief, setSeedBrief] = useState<string | null>(null);
   const [recomputes, setRecomputes] = useState(() => new Map<string, FailedRecompute>());
 

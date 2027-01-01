@@ -64,7 +64,7 @@ export function receiptFor(plan: string, receipt: EvalPlanDetail): EvalPlanDetai
 
 export type DraftWrites = ReturnType<typeof useDraftWrites>;
 
-/** Hold one write per draft and put its receipt where the owner's reads look. */
+/** Hold one write or reload per draft and put its receipt where the owner's reads look. */
 export function useDraftWrites(userId: string) {
   const client = useQueryClient();
   const keys = plannerKeys(userId);
@@ -88,11 +88,14 @@ export function useDraftWrites(userId: string) {
   /** Show a receipt unless the draft was removed, refused or already read at a newer version. */
   function install(receipt: EvalPlanDetail) {
     const key = keys.draft(receipt.plan.id);
-    if (accessFailure(client.getQueryState(key)?.error)) return;
+    const state = client.getQueryState(key);
+    if (accessFailure(state?.error)) return;
     void client.cancelQueries({ queryKey: key, exact: true });
     client.setQueryData<EvalPlanDetail | null>(key, (current) =>
       current && current.version <= receipt.version ? receipt : current,
     );
+    // The read cancelled here may have been for a version newer than this receipt.
+    if (state && state.fetchStatus !== "idle") void client.invalidateQueries({ queryKey: key, exact: true });
     void client.invalidateQueries({ queryKey: keys.list });
   }
 

@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import type { EvalPlan } from "@/data/eval-planner-client";
 
 import {
-  countEdits, graphWith, isApp, noEdits, savedScope, scopeOptions, scopeReducer, scopeRequest, type ScopeEdits,
+  countEdits, graphWith, isApp, noEdits, savedScope, scopeOptions, scopeReducer, scopeRequest, type NodeChoice, type ScopeEdits,
 } from "./eval-planner-scope-input";
 
 const SLACK = { kind: "app", nodeId: "manual-1", catalogId: "slack", label: "Slack" } as const;
@@ -65,6 +65,19 @@ it("moves an app's choice to the component someone else saved it as", () => {
   const edits: ScopeEdits = { ...noEdits(3), apps: [SLACK], choices: new Map([["manual-1", "simplified"]]) };
   const next = scopeReducer(edits, { type: "rebase", plan: draft([node("other", { override: { match_name: "slack" } })]), version: 4 });
   expect([...next.choices]).toEqual([["other", "simplified"]]);
+});
+
+it.each<[string, [string, NodeChoice][], string, [string, NodeChoice][]]>([
+  ["the saved component's own choice, made first", [["svc-slack", "off"], ["manual-1", "simplified"]], "extended", [["svc-slack", "off"]]],
+  ["the saved component's own choice, made last", [["manual-1", "simplified"], ["svc-slack", "off"]], "extended", [["svc-slack", "off"]]],
+  ["the staged app's choice over the saved exclusion", [["manual-1", "simplified"]], "off", [["svc-slack", "simplified"]]],
+  ["in scope for a saved exclusion", [], "off", [["svc-slack", "in_scope"]]],
+  ["nothing for an app already in scope", [], "extended", []],
+])("carries %s to the component someone else saved", (_case, choices, fidelity, expected) => {
+  const saved = draft([node("svc-slack", { override: { match_name: "slack" }, fidelity })]);
+  const next = scopeReducer({ ...noEdits(1), apps: [SLACK], choices: new Map(choices) }, { type: "rebase", plan: saved, version: 2 });
+  expect(next.apps).toEqual([]);
+  expect([...next.choices]).toEqual(expected);
 });
 
 it("owes a scope after a rebase finds the component this draft sent", () => {

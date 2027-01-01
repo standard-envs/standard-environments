@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 
 import { catalogQuery } from "./eval-planner-catalog";
 import {
-  countEdits, graphWith, leftOut, noEdits, savedScope, scopeOptions, scopeReducer, scopeRequest,
+  countEdits, graphWith, hasUnapplied, leftOut, noEdits, savedApp, savedScope, scopeOptions, scopeReducer, scopeRequest,
   type NodeChoice, type ScopeAction, type ScopeEdits, type ScopeItem, type ScopeNode, type ScopePreset,
 } from "./eval-planner-scope-input";
 import {
@@ -49,6 +49,7 @@ export function useEvalPlannerScope({ detail, writes, reread }: {
   // A waiting retry sends its own request again, so checks on a new one do not apply to it.
   const replay = stored?.failure?.replay;
   const action = writes.pending.get(plan.id);
+  const writing = action !== undefined && action !== "reload";
 
   /** Announce what the last change did to this draft. */
   function say(text: string) {
@@ -60,7 +61,7 @@ export function useEvalPlannerScope({ detail, writes, reread }: {
     setDrafts((old) => {
       const next = scopeReducer(old.get(plan.id)?.edits ?? noEdits(version), action);
       const drafts = new Map(old);
-      if (countEdits(next) > 0 || next.scopeDue) drafts.set(plan.id, { edits: next });
+      if (hasUnapplied(next)) drafts.set(plan.id, { edits: next });
       else drafts.delete(plan.id);
       return drafts;
     });
@@ -87,9 +88,9 @@ export function useEvalPlannerScope({ detail, writes, reread }: {
     if (writes.pending.has(plan.id)) return;
     say(`${item.label} added.`);
     if (item.kind === "app") {
-      const match = saved.nodes.find((node) => node.appId === item.catalogId);
-      if (match && leftOut(match, edits)) {
-        change({ type: "add", item: { kind: "node", nodeId: match.id, label: match.label } });
+      const match = savedApp(saved.nodes, item.catalogId, edits);
+      if (match?.choice) {
+        change({ type: "choose", nodeId: match.node.id, choice: match.choice });
       } else if (match || edits.apps.some((app) => app.catalogId === item.catalogId)) {
         say(`${item.label} is already in this draft.`);
       } else change({ type: "add", item: { ...item, nodeId: `manual-${crypto.randomUUID()}` } });
@@ -154,9 +155,11 @@ export function useEvalPlannerScope({ detail, writes, reread }: {
     saved, edits, dragging,
     notice: notice?.plan === plan.id ? notice.text : "",
     busy: action !== undefined,
+    writing,
     applying: action === "scope",
     changes: countEdits(edits),
-    stale: action === undefined && !replay && edits.version !== version,
+    unapplied: hasUnapplied(edits),
+    stale: !writing && !replay && edits.version !== version,
     blocked: !replay && edits.apps.length > 0 && graphWith(plan, edits.apps) === null,
     failure: stored?.failure,
     add, apply, reload, discard,
@@ -248,7 +251,7 @@ export function ScopeTray({ scope }: { scope: EvalPlannerScope }) {
   const tray = useRef<HTMLElement>(null);
   const { edits, saved, failure, change } = scope;
   const replay = failure?.replay !== undefined;
-  const ready = replay || (!scope.stale && !scope.blocked && (scope.changes > 0 || edits.scopeDue === true));
+  const ready = replay || (!scope.stale && !scope.blocked && scope.unapplied);
 
   /** Keep the keyboard in the tray after its focused button goes away. */
   function undo(action: ScopeAction) {
@@ -313,7 +316,7 @@ export function ScopeTray({ scope }: { scope: EvalPlannerScope }) {
         <h2 className="text-sm font-semibold">Add to scope</h2>
         {scope.changes > 0 && <Chip tone="accent" className="tabular-nums">{scope.changes} unapplied</Chip>}
         <span role="status" className="min-w-0 flex-1 break-words text-sm text-muted">{status}</span>
-        {scope.changes > 0 && <Button type="button" variant="ghost" disabled={scope.busy} onClick={scope.discard}>Discard</Button>}
+        {scope.unapplied && <Button type="button" variant="ghost" disabled={scope.busy} onClick={scope.discard}>Discard</Button>}
         <Button type="button" variant={ready ? "primary" : "secondary"} disabled={scope.busy || !ready} onClick={() => void scope.apply()}>
           {replay ? "Retry" : "Apply scope"}
         </Button>
@@ -322,10 +325,10 @@ export function ScopeTray({ scope }: { scope: EvalPlannerScope }) {
         <fieldset disabled={scope.busy} className="min-w-0">
           <ul aria-label="Scope changes" className="flex max-h-32 min-w-0 flex-wrap gap-2 overflow-y-auto">{items}</ul>
         </fieldset>
-      ) : <p className="text-sm text-muted">Drag an app, session or component here, or use its Add button.</p>}
-      {edits.scopeDue && !scope.busy && <p className="text-sm text-warn">Components saved. Scope still needs applying.</p>}
+      ) : <p className="text-sm text-muted">Add apps in App Library, sessions in Traces and components in Plan.</p>}
+      {edits.scopeDue && !scope.writing && <p className="text-sm text-warn">Components saved. Scope still needs applying.</p>}
       {scope.blocked && <p className="text-sm text-err">A saved component has no usable ID, so apps cannot be added to this draft.</p>}
-      {failure && !scope.busy && <WriteFailure error={failure.error} text={failed} onReload={() => void scope.reload()} />}
+      {failure && !scope.writing && <WriteFailure error={failure.error} text={failed} onReload={() => void scope.reload()} />}
       {scope.stale && !(failure && plannerWriteFailure(failure.error).recovery === "reload") && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-warn">
           <span>This draft has a newer version than your changes.</span>

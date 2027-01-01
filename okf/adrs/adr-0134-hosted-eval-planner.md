@@ -111,15 +111,19 @@ Apply scope sends changed fields alone. New apps go first in an update that
 names every saved component and connection by ID, because the service replaces
 graph membership. The scope follows only if that update returned the next
 version with the new components. If the scope then fails, the page keeps it due
-and sends it alone. Apps cannot be added while a saved row has a missing or
-repeated ID or a connection to a missing component.
+and sends it alone, or Discard drops it and leaves the components saved. Apps
+cannot be added while a saved row has a missing or repeated ID or a connection
+to a missing component.
 
-One write runs per draft at a time: scope, recompute, save or delete. An
+One write runs per draft at a time: scope, recompute, save or delete. Reload
+latest and Reload draft hold the draft the same way while they read. An
 uncertain reply offers the same request again. A newer version or a reused
 request keeps the changes and offers Reload latest, which carries them to the
-version read and drops choices for components that are gone. Each failed scope
-or recompute rereads the draft once. A failed recompute is kept per draft, and is
-neither shown nor repeated once that draft moves past the version it met.
+version read and drops choices for components that are gone. When a staged
+app was saved elsewhere meanwhile, the owner's choice on that component wins,
+then the choice on the staged app, then In scope if it was left out. Each failed
+scope or recompute rereads the draft once. A failed recompute is kept per draft,
+and is neither shown nor repeated once that draft moves past the version it met.
 Recompute waits while the draft has unapplied scope changes.
 
 ## Rollout

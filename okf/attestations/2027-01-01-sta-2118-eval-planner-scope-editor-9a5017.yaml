@@ -40,3 +40,17 @@
   status: pass
   method: "Reread the last two paragraphs of Scope changes against the per-draft recompute failures, the tray's retry and reload, and the scope reducer. Did not reread the rest of the ADR this time."
   details: "Said a failed recompute is kept per draft."
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-01T23:46:34.091248Z"
+  kind: reread
+  status: pass
+  method: "Reread Scope changes against the scope reducer, the tray and apply flow, the per-draft lock and the three reload callers in the Planner workspace. Did not reread the rest of the ADR this time."
+  details: "Said that Discard drops a scope still due, that a reload holds the draft, and which choice wins when a staged app was saved elsewhere."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-01T23:46:35.576070Z"
+  kind: reread
+  status: pass
+  method: "Reread the Eval planner passage against the changed scope tray and recovery paragraphs of the Tasks guide. Did not reread the rest of the note this time."
+  details: "The passage still describes the section; no text changed."

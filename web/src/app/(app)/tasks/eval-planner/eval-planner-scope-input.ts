@@ -53,6 +53,11 @@ export function countEdits(edits: ScopeEdits): number {
   return edits.apps.length + edits.choices.size + fields.filter((value) => value !== undefined).length;
 }
 
+/** Whether anything is left to apply, counting a scope still owed after its components were saved. */
+export function hasUnapplied(edits: ScopeEdits): boolean {
+  return countEdits(edits) > 0 || edits.scopeDue === true;
+}
+
 const text = z.string().nullish().catch(undefined).transform((value) => value ?? "");
 const nodeSchema = z.object({
   id: z.string().refine((id) => id.trim() !== ""),
@@ -106,6 +111,12 @@ export function leftOut(node: ScopeNode, edits: ScopeEdits): boolean {
   return choice === "off" || choice === "out_of_scope";
 }
 
+/** Find the saved component an app already is, and the choice that brings it in when it is left out. */
+export function savedApp(nodes: readonly ScopeNode[], catalogId: string, edits: ScopeEdits) {
+  const node = nodes.find((row) => row.appId === catalogId);
+  return node && { node, choice: leftOut(node, edits) ? "in_scope" as const : undefined };
+}
+
 /** Replace or clear one component choice without touching the previous map. */
 function choose(choices: ScopeEdits["choices"], nodeId: string, choice?: NodeChoice) {
   const next = new Map(choices);
@@ -135,13 +146,18 @@ export function scopeReducer(edits: ScopeEdits, action: ScopeAction): ScopeEdits
     case "rebase": {
       const { nodes } = savedScope(action.plan);
       const ids = new Set(nodes.map((node) => node.id));
-      const savedAs = new Map(nodes.map((node) => [node.appId, node.id]));
-      const apps = edits.apps.filter((app) => !ids.has(app.nodeId) && !savedAs.has(app.catalogId));
-      const moved = new Map(edits.apps.filter((app) => !ids.has(app.nodeId)).map((app) => [app.nodeId, savedAs.get(app.catalogId)]));
-      const kept = new Set([...ids, ...apps.map((app) => app.nodeId)]);
+      const choices = new Map([...edits.choices].filter(([id]) => ids.has(id)));
+      const apps = edits.apps.filter((app) => {
+        if (ids.has(app.nodeId)) return false;
+        const match = savedApp(nodes, app.catalogId, edits);
+        const id = match?.node.id ?? app.nodeId;
+        // A choice made on the saved component wins over the one made on the staged app.
+        const choice = choices.get(id) ?? edits.choices.get(app.nodeId) ?? match?.choice;
+        if (choice) choices.set(id, choice);
+        return !match;
+      });
       return {
-        ...edits, version: action.version, apps,
-        choices: new Map([...edits.choices].map(([id, choice]) => [moved.get(id) ?? id, choice] as const).filter(([id]) => kept.has(id))),
+        ...edits, version: action.version, apps, choices,
         scopeDue: edits.scopeDue || edits.apps.some((app) => ids.has(app.nodeId)) || undefined,
       };
     }

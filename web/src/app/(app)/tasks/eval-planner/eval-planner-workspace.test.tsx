@@ -1254,4 +1254,98 @@ it.each([
   routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(3)));
   fireEvent.change(draft, { target: { value: "shop" } });
   expect(await screen.findByRole("button", { name: reload })).toBeVisible();
+  press(reload);
+  await waitFor(() => expect(screen.queryByRole("button", { name: reload })).toBeNull());
+  expect(screen.getByRole("button", { name: action })).toBeEnabled();
+});
+
+/** The draft after someone else saved Slack under their own component ID. */
+function slackSaved(fields: object = {}) {
+  const base = scoped(4, ["svc-slack"]);
+  const nodes = base.plan.graph.nodes.map((node) => node.id === "svc-slack" ? { ...node, label: "Saved Slack", ...fields } : node);
+  return { ...base, plan: { ...base.plan, graph: { ...base.plan.graph, nodes } } };
+}
+
+it("keeps an added app in scope when someone else saved it left out", async () => {
+  const { routes, writes } = openScoped("catalog", { ["POST " + SCOPE]: () => Response.json(scoped(5, ["svc-slack"])) });
+  fireEvent.click(await screen.findByRole("button", { name: "Add to plan Slack" }));
+  press("Plan");
+  routes.set("GET " + PLANS + "/shop", () => Response.json(slackSaved({ scope: "out_of_scope", fidelity: "off" })));
+  refresh();
+  await screen.findByLabelText("Scope for Saved Slack");
+  press("Reload latest");
+  await waitFor(() => expect(screen.queryByLabelText("Scope for Slack")).toBeNull());
+  press("Apply scope");
+  await waitFor(() => expect(writes).toEqual([{ path: SCOPE, body: {
+    request_id: UUID, expected_version: 4, node_overrides: { "svc-slack": "in_scope" }, auto_convert: true,
+  } }]));
+});
+
+it("lets the owner discard a scope that is still due and then recompute", async () => {
+  const { writes } = openScoped("catalog", {
+    ["POST " + UPDATE]: () => Response.json(scoped(4, [sentApp(writes)])),
+    ["POST " + SCOPE]: () => Response.json({ detail: "Scope refused." }, { status: 422 }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Add to plan Slack" }));
+  press("Apply scope");
+  expect(await screen.findByText("Components saved. Scope still needs applying.")).toBeVisible();
+  press("Convert");
+  expect(await screen.findByRole("button", { name: "Recompute conversion" })).toBeDisabled();
+  press("Discard");
+  expect(screen.queryByText("Components saved. Scope still needs applying.")).toBeNull();
+  expect(screen.getByRole("button", { name: "Recompute conversion" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Apply scope" })).toBeDisabled();
+});
+
+/** Hold each later draft read until the test lets it answer. */
+function holdReads(routes: ReturnType<typeof open>["routes"], version: number) {
+  const waiting: (() => void)[] = [];
+  routes.set("GET " + PLANS + "/shop", () => new Promise((done) => waiting.push(() => done(Response.json(scoped(version))))));
+  return waiting;
+}
+
+it.each([
+  ["recompute", CONVERT, "convert", "Recompute conversion"],
+  ["scope change", SCOPE, "plan", "Apply scope"],
+])("starts no %s while Reload latest is reading, and keeps the conflict on screen", async (_case, path, view, action) => {
+  const { routes, writes } = openScoped(view, {
+    ["POST " + path]: () => Response.json({ detail: { error: "newer_version", summary: "", version: 3 } }, { status: 409 }),
+  });
+  const conflict = "This draft has a newer version. Reload it to review your changes.";
+  if (path === SCOPE) fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  fireEvent.click(await screen.findByRole("button", { name: action }));
+  await screen.findByText(conflict);
+  await waitFor(() => expect(screen.getByRole("button", { name: action })).toBeEnabled());
+  const waiting = holdReads(routes, 3);
+  press("Reload latest");
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  press(action);
+  expect(screen.getByText(conflict)).toBeVisible();
+  await act(async () => waiting[0]());
+  await waitFor(() => expect(screen.queryByText(conflict)).toBeNull());
+  expect(writes).toHaveLength(1);
+  press(action);
+  await waitFor(() => expect(writes).toHaveLength(2));
+});
+
+it("reads the draft again when a receipt cancelled a read of a newer version", async () => {
+  let answer: (value: Response) => void = () => undefined;
+  const { routes } = openScoped("plan", { ["POST " + SCOPE]: () => new Promise((done) => { answer = done; }) });
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  press("Apply scope");
+  const waiting = holdReads(routes, 5);
+  refresh();
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  await act(async () => answer(Response.json(scoped(4))));
+  expect(await screen.findByText("Version 4")).toBeVisible();
+  await waitFor(() => expect(waiting).toHaveLength(2));
+  await act(async () => waiting[1]());
+  expect(await screen.findByText("Version 5")).toBeVisible();
+});
+
+it("says where each item can be added while the tray is empty", async () => {
+  openScoped("convert");
+  expect(await within(await screen.findByRole("region", { name: "Add to scope" })).findByText(
+    "Add apps in App Library, sessions in Traces and components in Plan.",
+  )).toBeVisible();
 });
