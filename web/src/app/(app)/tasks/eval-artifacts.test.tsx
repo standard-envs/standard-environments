@@ -881,3 +881,130 @@ it("keeps artifact IDs containing .. open when clicked and on deep links", async
   const detail = await screen.findByRole("region", { name: "Artifact detail" });
   expect(within(detail).getByText(`se eval pull 'eval-plans' '${dottedId}' --revision '${REV_ONE}'`)).toBeVisible();
 });
+
+it("clears a mismatched artifact selection on section switch and keeps matching or All", async () => {
+  mockBackend((pathname, params) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      const plan = rawSummary({ section: "eval-plans", id: "plan-1", name: "Checkout plan" });
+      const board = rawSummary({ section: "edd", id: "board-1", name: "Checkout board" });
+      const section = params.get("section");
+      const items = section === "eval-plans" ? [plan] : section === "edd" ? [board] : [plan, board];
+      return { body: rawListPage(items) };
+    }
+    if (pathname === "/refinement/eval-artifacts/eval-plans/plan-1") {
+      return {
+        body: rawPackManifest({
+          section: "eval-plans",
+          id: "plan-1",
+          name: "Checkout plan",
+          scenario_files: undefined,
+          files: { "plan.md": { bytes: 10, sha256: "1".repeat(64) } },
+        }),
+      };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  const user = userEvent.setup();
+  renderLibrary("/tasks?section=eval-library&view=artifacts");
+
+  await user.click(await screen.findByRole("button", { name: /Checkout plan/ }));
+  expect(await screen.findByText(`se eval pull 'eval-plans' 'plan-1' --revision '${REV_ONE}'`)).toBeVisible();
+  expect(new URLSearchParams(window.location.search).get("artifact")).toBe("eval-plans/plan-1");
+
+  const pills = within(screen.getByRole("group", { name: "Artifact sections" }));
+  await user.click(pills.getByRole("button", { name: /^Eval plans/ }));
+  expect(new URLSearchParams(window.location.search).get("artifactSection")).toBe("eval-plans");
+  expect(new URLSearchParams(window.location.search).get("artifact")).toBe("eval-plans/plan-1");
+  expect(screen.getByRole("region", { name: "Artifact detail" })).toBeVisible();
+
+  await user.click(pills.getByRole("button", { name: /^All/ }));
+  expect(new URLSearchParams(window.location.search).get("artifactSection")).toBeNull();
+  expect(new URLSearchParams(window.location.search).get("artifact")).toBe("eval-plans/plan-1");
+  expect(screen.getByRole("region", { name: "Artifact detail" })).toBeVisible();
+
+  await user.click(pills.getByRole("button", { name: /^EDD/ }));
+  expect(new URLSearchParams(window.location.search).get("artifactSection")).toBe("edd");
+  expect(new URLSearchParams(window.location.search).get("artifact")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Artifact detail" })).not.toBeInTheDocument();
+
+  cleanup();
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifactSection=eval-plans&artifact=plan-1");
+  expect(await screen.findByRole("region", { name: "Artifact detail" })).toBeVisible();
+  const barePills = within(screen.getByRole("group", { name: "Artifact sections" }));
+  await user.click(barePills.getByRole("button", { name: /^EDD/ }));
+  expect(new URLSearchParams(window.location.search).get("artifactSection")).toBe("edd");
+  expect(new URLSearchParams(window.location.search).get("artifact")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Artifact detail" })).not.toBeInTheDocument();
+});
+
+it("drops a mismatched artifact on direct URL hydration and keeps one when artifactSection is invalid", async () => {
+  const calls = mockBackend((pathname, params) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      const items = params.get("section") === "edd"
+        ? [rawSummary({ section: "edd", id: "board-1", name: "Checkout board" })]
+        : [rawSummary({ section: "eval-plans", id: "plan-1", name: "Checkout plan" })];
+      return { body: rawListPage(items) };
+    }
+    if (pathname === "/refinement/eval-artifacts/eval-plans/plan-1") {
+      return {
+        body: rawPackManifest({
+          section: "eval-plans",
+          id: "plan-1",
+          name: "Checkout plan",
+          scenario_files: undefined,
+          files: { "plan.md": { bytes: 10, sha256: "1".repeat(64) } },
+        }),
+      };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifactSection=edd&artifact=eval-plans/plan-1");
+  expect(await screen.findByRole("button", { name: /Checkout board/ })).toBeVisible();
+  const pills = within(screen.getByRole("group", { name: "Artifact sections" }));
+  expect(pills.getByRole("button", { name: /^EDD/ })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("region", { name: "Artifact detail" })).not.toBeInTheDocument();
+  expect(calls.some((call) => call.pathname === "/refinement/eval-artifacts/eval-plans/plan-1")).toBe(false);
+
+  cleanup();
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifactSection=bogus&artifact=eval-plans/plan-1");
+  expect(await screen.findByText(`se eval pull 'eval-plans' 'plan-1' --revision '${REV_ONE}'`)).toBeVisible();
+  const detail = screen.getByRole("region", { name: "Artifact detail" });
+  expect(within(detail).getByText("plan.md")).toBeVisible();
+  const fallbackPills = within(screen.getByRole("group", { name: "Artifact sections" }));
+  expect(fallbackPills.getByRole("button", { name: /^All/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("ignores clicking a stale placeholder row from another section while the new section loads", async () => {
+  let finishEdd: (() => void) | undefined;
+  const calls = mockBackend((pathname, params) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      if (params.get("section") === "edd") {
+        return new Promise<Answer>((resolve) => {
+          finishEdd = () =>
+            resolve({ body: rawListPage([rawSummary({ section: "edd", id: "board-1", name: "Checkout board" })]) });
+        });
+      }
+      return { body: rawListPage([rawSummary({ section: "eval-plans", id: "plan-1", name: "Checkout plan" })]) };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  const user = userEvent.setup();
+  renderLibrary("/tasks?section=eval-library&view=artifacts");
+  await screen.findByRole("button", { name: /Checkout plan/ });
+
+  const pills = within(screen.getByRole("group", { name: "Artifact sections" }));
+  await user.click(pills.getByRole("button", { name: /^EDD/ }));
+  await waitFor(() => expect(finishEdd).toBeTypeOf("function"));
+
+  await user.click(screen.getByRole("button", { name: /Checkout plan/ }));
+  expect(new URLSearchParams(window.location.search).get("artifactSection")).toBe("edd");
+  expect(new URLSearchParams(window.location.search).get("artifact")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Artifact detail" })).not.toBeInTheDocument();
+  expect(calls.some((call) => call.pathname === "/refinement/eval-artifacts/eval-plans/plan-1")).toBe(false);
+
+  finishEdd?.();
+  expect(await screen.findByRole("button", { name: /Checkout board/ })).toBeVisible();
+});

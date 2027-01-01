@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "agy/sta-2114-eval-library-filter-selection"
+  at: "2027-01-01T16:15:35.305295Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0072-evaluations-sidebar-navigation.md lines 63-72, trace-data.md lines 1019-1032, and eval-library.tsx lines 90-200; other sections were not re-read"
+  details: "Documented STA-2114 selectionForSection clearing of mismatched saved artifact selections in parseLibraryUrl and updateNav"
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-2114-eval-library-filter-selection"
+  at: "2027-01-01T16:15:35.305295Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0072-evaluations-sidebar-navigation.md lines 63-72, trace-data.md lines 1019-1032, and eval-library.tsx lines 90-200; other sections were not re-read"
+  details: "Documented STA-2114 selectionForSection clearing of mismatched saved artifact selections in parseLibraryUrl and updateNav"

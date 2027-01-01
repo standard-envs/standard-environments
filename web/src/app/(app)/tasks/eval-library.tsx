@@ -90,6 +90,15 @@ function safeArtifactId(raw: string | null | undefined): string | null {
   return raw;
 }
 
+/** Keep the selected artifact only when no different section filter is active. */
+function selectionForSection(
+  section: EvalArtifactSection | undefined,
+  selected: SelectedArtifact | undefined,
+): SelectedArtifact | undefined {
+  if (!selected || !section || selected.section === section) return selected;
+  return undefined;
+}
+
 /** Read and validate the Eval library view and optional saved artifact selectors from URL params. */
 function parseLibraryUrl(params: URLSearchParams): {
   view: LibraryView;
@@ -114,7 +123,7 @@ function parseLibraryUrl(params: URLSearchParams): {
       if (partId) selected = { section, id: partId };
     }
   }
-  return { view, section, selected };
+  return { view, section, selected: selectionForSection(section, selected) };
 }
 
 /** Build the updated URL while keeping unrelated query parameters such as `section` and `docs`. */
@@ -175,12 +184,13 @@ function EvalLibraryViews({ userId }: { userId: string }) {
     nextSection: EvalArtifactSection | undefined,
     nextSelected: SelectedArtifact | undefined,
   ) {
+    const matched = selectionForSection(nextSection, nextSelected);
     if (typeof window !== "undefined") {
       replaceUrl(
-        libraryViewHref(window.location.pathname, window.location.search, nextView, nextSection, nextSelected),
+        libraryViewHref(window.location.pathname, window.location.search, nextView, nextSection, matched),
       );
     }
-    setNav({ view: nextView, section: nextSection, selected: nextSelected });
+    setNav({ view: nextView, section: nextSection, selected: matched });
   }
 
   /** Clear the deleted selection while preserving any newer filter or navigation. */
