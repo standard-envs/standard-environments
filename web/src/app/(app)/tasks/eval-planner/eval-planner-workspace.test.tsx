@@ -1068,3 +1068,36 @@ it("stops saying the scope was applied once the owner changes it again", async (
   expect(within(tray()).getByText("1 unapplied")).toBeVisible();
   expect(within(tray()).queryByText("Scope applied.")).toBeNull();
 });
+
+it("forgets an unanswered recompute once a later write moves the draft on", async () => {
+  const { writes } = openScoped("convert", {
+    ["POST " + CONVERT]: () => Response.json({}, { status: 503 }),
+    ["POST " + SCOPE]: () => Response.json(scoped(4)),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Recompute conversion" }));
+  expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeVisible();
+  press("Plan");
+  fireEvent.change(await screen.findByLabelText("Goal"), { target: { value: "Refund twice" } });
+  press("Apply scope");
+  await within(tray()).findByText("Scope applied.");
+  press("Convert");
+  expect(screen.queryByText("Refinement is unavailable. Try again later.")).toBeNull();
+  press("Recompute conversion");
+  await waitFor(() => expect(writes).toHaveLength(3));
+  expect(writes[2].body).toEqual({ request_id: UUID, expected_version: 4 });
+  expect(writes[2].body.request_id).not.toBe(writes[0].body.request_id);
+});
+
+it("keeps a refused recompute on screen after the newer version is read", async () => {
+  const { routes } = openScoped("convert", { ["POST " + CONVERT]: () => {
+    routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(5)));
+    return Response.json({ detail: { error: "newer_version", summary: "", version: 5 } }, { status: 409 });
+  } });
+  fireEvent.click(await screen.findByRole("button", { name: "Recompute conversion" }));
+  expect(await screen.findByText("This draft has a newer version. Reload it to review your changes.")).toBeVisible();
+  press("Plan");
+  expect(await screen.findByText("Version 5")).toBeVisible();
+  press("Convert");
+  press("Reload latest");
+  await waitFor(() => expect(screen.queryByText("This draft has a newer version. Reload it to review your changes.")).toBeNull());
+});

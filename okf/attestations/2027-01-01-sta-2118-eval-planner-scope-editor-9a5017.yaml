@@ -26,3 +26,10 @@
   status: pass
   method: "Read ADR-0134 in full and the Planner passages of trace-data, ui-lab-consoles and docs-authoring against the Planner workspace, scope tray and editor, scope reducer, write lock, catalog, traces and conversion views and the Tasks guide. Did not review the other passages of those three notes."
   details: "Documented the shared scope tray, page-only drag rule, app update before scope, one write per draft, Retry and Reload latest, and Add session."
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-01T22:38:00.036445Z"
+  kind: reread
+  status: pass
+  method: "Reread the last paragraph of Scope changes against the recompute mutation and its error in the Planner workspace. Did not reread the rest of the ADR this time."
+  details: "Said when a failed recompute stops being shown and repeated."

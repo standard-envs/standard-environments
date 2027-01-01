@@ -113,7 +113,7 @@ function Workspace({ userId }: { userId: string }) {
   /** Recompute the saved version; an unanswered press sends the same request again. */
   function recompute({ plan, version }: EvalPlanDetail) {
     if (!writes.claim(plan.id, "convert")) return;
-    const last = conversion?.isError && uncertain(conversion.error) ? conversion.variables?.body : undefined;
+    const last = recomputeError && uncertain(recomputeError) ? convert.variables?.body : undefined;
     convert.mutate({ plan: plan.id, body: last ?? newPress(version) });
   }
   const convert = useMutation({
@@ -123,7 +123,10 @@ function Workspace({ userId }: { userId: string }) {
     onError: (_error, { plan }) => writes.refresh(plan),
     onSettled: (_receipt, _error, { plan }) => writes.release(plan),
   });
-  const conversion = convert.variables?.plan === id ? convert : undefined;
+  const conflict = convert.error instanceof EvalPlannerConflictError ? convert.error.conflict.version : undefined;
+  const met = conflict ?? convert.variables?.body.expected_version;
+  // A failed recompute counts only until the draft moves past the version it met.
+  const recomputeError = detail && convert.variables?.plan === id && met !== undefined && detail.version <= met ? convert.error : null;
 
   const [creating, setCreating] = useState(false);
   const pendingCreates = useRef(new Map<string, CreateEvalPlanInput>());
@@ -272,8 +275,8 @@ function Workspace({ userId }: { userId: string }) {
       {selected && draft.isError && !missing && (
         <Failure text={message(draft.error)} onRetry={() => void draft.refetch()} />
       )}
-      {view === "convert" && detail && conversion?.isError && (
-        <WriteFailure error={conversion.error} onReload={() => void draft.refetch().then(({ isSuccess }) => isSuccess && convert.reset())} />
+      {view === "convert" && recomputeError && (
+        <WriteFailure error={recomputeError} onReload={() => void draft.refetch().then(({ isSuccess }) => isSuccess && convert.reset())} />
       )}
       {view === "convert" && detail && (
         <EvalPlannerConversion key={detail.plan.id} plan={detail.plan} busy={writes.pending.get(detail.plan.id) === "convert"}
