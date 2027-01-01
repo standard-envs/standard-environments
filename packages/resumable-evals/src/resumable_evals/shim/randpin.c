@@ -55,6 +55,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -110,12 +111,22 @@ static const char *random_dir(void) {
     return d && *d ? d : "/run/resumable-evals/random";
 }
 
+/* fd if it is a regular file; otherwise closed, and -1. */
+static int regular(int fd) {
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) return fd;
+    close(fd);
+    errno = EINVAL;
+    return -1;
+}
+
 static void report(const char *what) {
     int err = errno;
     char path[4096], line[512];
     snprintf(path, sizeof path, "%s/errors", random_dir());
-    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
-    if (fd < 0) return;
+    /* anyone can add entries here: a planted link or FIFO must not take the write */
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0666);
+    if (fd < 0 || regular(fd) < 0) return;
     char exe[256] = "?";
     ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (k > 0) exe[k] = 0;
@@ -142,15 +153,6 @@ static uint64_t pinned_time(void) {
  * agent's). The directory is world-writable but not sticky, and an existing
  * file is opened without O_CREAT: with fs.protected_regular, an O_CREAT open
  * of another user's file in a sticky directory is refused, even to root. */
-/* fd if it is a regular file; otherwise closed, and -1. */
-static int regular(int fd) {
-    struct stat st;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) return fd;
-    close(fd);
-    errno = EINVAL;
-    return -1;
-}
-
 /* O_NOFOLLOW and the regular-file check: anyone can add entries to this directory,
  * so a counter name planted as a link must not turn the write onto its target. */
 static int open_counter(const char *path) {
@@ -288,8 +290,14 @@ long syscall(long number, ...) {
 
 /* /dev/urandom and /dev/random: hand out a pipe fed from the pinned stream. */
 
-static int is_random_dev(const char *path) {
-    return path && (!strcmp(path, "/dev/urandom") || !strcmp(path, "/dev/random"));
+/* By the device it names (1:8 or 1:9), so a relative or indirect path counts too;
+ * only names ending in "random" are checked, to keep other opens free of a stat. */
+static int is_random_dev(int dirfd, const char *path) {
+    size_t n = path ? strlen(path) : 0;
+    if (n < 6 || strcmp(path + n - 6, "random")) return 0;
+    struct stat st;
+    if (fstatat(dirfd, path, &st, 0) != 0 || !S_ISCHR(st.st_mode)) return 0;
+    return st.st_rdev == makedev(1, 8) || st.st_rdev == makedev(1, 9);
 }
 
 /* A device's own stream: its feeder reads ahead by however much the pipe takes,
@@ -351,34 +359,34 @@ typedef FILE *(*fopen_fn)(const char *, const char *);
 
 int open(const char *path, int flags, ...) {
     mode_t mode = 0; if (NEEDS_MODE(flags)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
-    if (is_random_dev(path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
+    if (is_random_dev(AT_FDCWD, path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
     REAL(open, open_fn);
     return real_open(path, flags, mode);
 }
 
 int open64(const char *path, int flags, ...) {
     mode_t mode = 0; if (NEEDS_MODE(flags)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
-    if (is_random_dev(path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
+    if (is_random_dev(AT_FDCWD, path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
     REAL(open64, open_fn);
     return real_open64(path, flags, mode);
 }
 
 int openat(int dirfd, const char *path, int flags, ...) {
     mode_t mode = 0; if (NEEDS_MODE(flags)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
-    if (is_random_dev(path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
+    if (is_random_dev(dirfd, path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
     REAL(openat, openat_fn);
     return real_openat(dirfd, path, flags, mode);
 }
 
 int openat64(int dirfd, const char *path, int flags, ...) {
     mode_t mode = 0; if (NEEDS_MODE(flags)) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
-    if (is_random_dev(path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
+    if (is_random_dev(dirfd, path)) { int fd = random_dev_fd(flags); if (fd != -2) return fd; }
     REAL(openat64, openat_fn);
     return real_openat64(dirfd, path, flags, mode);
 }
 
 FILE *fopen(const char *path, const char *mode) {
-    if (is_random_dev(path)) {
+    if (is_random_dev(AT_FDCWD, path)) {
         int fd = random_dev_fd(strchr(mode, 'e') ? O_CLOEXEC : 0);
         if (fd != -2) return fdopen(fd, "r");
     }
@@ -387,7 +395,7 @@ FILE *fopen(const char *path, const char *mode) {
 }
 
 FILE *fopen64(const char *path, const char *mode) {
-    if (is_random_dev(path)) {
+    if (is_random_dev(AT_FDCWD, path)) {
         int fd = random_dev_fd(strchr(mode, 'e') ? O_CLOEXEC : 0);
         if (fd != -2) return fdopen(fd, "r");
     }

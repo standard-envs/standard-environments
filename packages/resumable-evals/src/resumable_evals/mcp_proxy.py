@@ -187,6 +187,8 @@ class StdioProxy:
 
     def _pump_server(self) -> None:
         """Pass the server's messages to the client, finishing the call in flight."""
+        # No frame-size cap: Code rule 12 needs a dated incident for one, rule 14 the
+        # principal's yes for a new refusal; oversized lines are left to their decision.
         for line in self._server_out:
             msg = _parse(line)
             call = self._inflight

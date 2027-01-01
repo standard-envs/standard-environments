@@ -697,7 +697,7 @@ def test_waiting_for_processes(waiter_box):
 
 
 def test_a_counter_planted_as_a_link_is_not_written_through(image, shared_dir):
-    """A counter name made a symlink is refused, so the shim never truncates and
+    """A counter or error-log name made a symlink is refused, so the shim never
     writes the link's target (the directory is writable by every user)."""
     env = docker_env(image, f"resumable-test-link-{shared_dir.name}")
     env.clock.pin(1764000000)
@@ -707,7 +707,8 @@ def test_a_counter_planted_as_a_link_is_not_written_through(image, shared_dir):
     }
     plant = (
         f"echo keep > /tmp/target && ln -s /tmp/target {env.random_dir}/boot-1764000000"
-        " && python -c 'import os; os.urandom(8)'; cat /tmp/target"
+        f" && echo keep > /tmp/log && ln -s /tmp/log {env.random_dir}/errors"
+        " && python -c 'import os; os.urandom(8)'; cat /tmp/target /tmp/log"
     )
     try:
         rt = env.start(boot_env)
@@ -717,7 +718,7 @@ def test_a_counter_planted_as_a_link_is_not_written_through(image, shared_dir):
         ).stdout
     finally:
         env.stop()
-    assert out == "keep\n"
+    assert out == "keep\nkeep\n"  # neither the counter's nor the error log's target
 
 
 def test_getentropy_fails_rather_than_return_unfilled_bytes(image, tmp_path):
@@ -773,6 +774,28 @@ def test_reading_the_random_device_does_not_move_later_draws(image):
     script = (
         f'RESUMABLE_EVALS_RANDOM_DIR=/tmp/a python -c "{draw}" 1; '
         f'RESUMABLE_EVALS_RANDOM_DIR=/tmp/b python -c "{draw}" 200000'
+    )
+    out = subprocess.run(
+        ["docker", "run", "--rm", "-e", f"LD_PRELOAD={RANDPIN}"]
+        + ["-e", "RESUMABLE_EVALS_SEED=0", "-e", "PYTHONHASHSEED=0"]
+        + [image, "sh", "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert len(out) == 2 and out[0] == out[1], out
+
+
+def test_the_random_device_opened_by_a_relative_path_is_pinned(image):
+    """Opened relative to /dev (openat with a directory fd), the device is still the
+    pinned stream: two fresh processes read the same bytes."""
+    draw = (
+        "import os; d = os.open('/dev', os.O_RDONLY); "
+        "fd = os.open('urandom', os.O_RDONLY, dir_fd=d); print(os.read(fd, 8).hex())"
+    )
+    script = (
+        f'RESUMABLE_EVALS_RANDOM_DIR=/tmp/a python -c "{draw}"; '
+        f'RESUMABLE_EVALS_RANDOM_DIR=/tmp/b python -c "{draw}"'
     )
     out = subprocess.run(
         ["docker", "run", "--rm", "-e", f"LD_PRELOAD={RANDPIN}"]

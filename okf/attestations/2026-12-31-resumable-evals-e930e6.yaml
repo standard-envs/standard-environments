@@ -151,3 +151,10 @@
   status: pass
   method: "Review round 4, randpin device stream: read the Tests paragraph against tests/ (93 unmarked, 19 docker-marked) and the shim section against randpin.c (each opened device now reads its own stream). The rest of the note was not re-read."
   details: "Docker test count 18 becomes 19."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T21:13:32.572597Z"
+  kind: reread
+  status: pass
+  method: "Review round 5: read the Tests paragraph against tests/ (94 unmarked, 20 docker-marked) and the shim and orchestrator passages against randpin.c (device matched by number, error log opened without following links) and main's default container name. The rest of the note was not re-read."
+  details: "Counts 93/19 become 94/20."

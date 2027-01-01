@@ -694,7 +694,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--image", help="Docker image: a fresh container per attempt")
     parser.add_argument(
-        "--name", help="container name (default: from the episode directory)"
+        "--name", help="container name (default: from the episode directory's path)"
     )
     parser.add_argument(
         "--docker-arg",
@@ -843,7 +843,10 @@ def main(argv: list[str] | None = None) -> int:
         name, _, command = spec.partition("=")
         probes[name] = ["sh", "-c", command]
     if args.image:
-        name = args.name or f"resumable-{args.episode.resolve().name}"
+        # hash the full path: each start removes its name, so alike episodes must differ
+        where = args.episode.resolve()
+        tag = hashlib.sha256(str(where).encode()).hexdigest()[:8]
+        name = args.name or f"resumable-{where.name}-{tag}"
         volumes = dict(v.partition("=")[::2] for v in args.volume)
         environment: Environment = DockerEnvironment(
             args.image,

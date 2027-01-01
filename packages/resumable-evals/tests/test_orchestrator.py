@@ -476,3 +476,22 @@ def test_only_a_rerun_after_a_divergence_counts_as_one():
     tag(None, reran)
     assert stopped["reran_after_divergence"] is False
     assert reran["reran_after_divergence"] is True
+
+
+def test_episodes_with_the_same_folder_name_get_different_containers(
+    tmp_path, monkeypatch
+):
+    """Each start removes its container name first, so two episodes named alike must
+    not share one; the same episode keeps its name across runs."""
+    from resumable_evals import orchestrator
+
+    seen = []
+    monkeypatch.setattr(
+        orchestrator.Episode,
+        "run",
+        lambda self: seen.append(self.environment.name) or {"status": "completed"},
+    )
+    for parent in ("a", "b", "a"):
+        argv = ["--episode", str(tmp_path / parent / "ep"), "--image", "img"]
+        orchestrator.main([*argv, "--", "harness"])
+    assert seen[0] != seen[1] and seen[0] == seen[2], seen
