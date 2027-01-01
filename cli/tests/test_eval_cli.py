@@ -315,6 +315,17 @@ def test_corrupt_top_level_hash_refuses(
     assert not (signed / "state-packs-art-1").exists()
 
 
+def test_windows_skips_the_mode_check(
+    signed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Windows the POSIX mode cannot be checked, so a pull still publishes."""
+    monkeypatch.setattr("ge_cli._task_archive._is_windows", lambda: True)
+    _serve(monkeypatch, _routes("eval-plans", {"plan.md": b"plan"}))
+    result = CliRunner().invoke(app, ["eval", "pull", "eval-plans", "art-1"])
+    assert result.exit_code == 0, result.output
+    assert (signed / "eval-plans-art-1" / "plan.md").read_bytes() == b"plan"
+
+
 def test_path_in_both_tables_refuses(
     signed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

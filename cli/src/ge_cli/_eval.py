@@ -119,7 +119,8 @@ def _check_member(rel: str, record: dict, written: Path) -> None:
     if digest.hexdigest() != record.get("sha256") or size != record.get("bytes"):
         raise _push.PushRefused(f"hash mismatch for {rel}")
     expected = 0o755 if record.get("executable") else 0o644
-    if (written.stat().st_mode & 0o777) != expected:
+    # Windows chmod only toggles the read-only bit, so the POSIX mode cannot match.
+    if not _task_archive._is_windows() and (written.stat().st_mode & 0o777) != expected:
         raise _push.PushRefused(f"mode mismatch for {rel}")
 
 
@@ -255,7 +256,7 @@ def pull_eval(
 
 def _plain(value: object) -> str:
     """*value* as text with ASCII control characters removed."""
-    kept = (ch for ch in str(value) if ch == " " or 31 < ord(ch) != 127)
+    kept = (ch for ch in str(value) if ch == " " or 31 < ord(ch) < 127 or ord(ch) > 159)
     return "".join(kept)
 
 
@@ -269,7 +270,7 @@ def _items(page: object) -> list[dict]:
 
 def _fail(exc: Exception) -> NoReturn:
     """Print *exc* and exit 2."""
-    typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+    typer.secho(f"error: {_plain(exc)}", fg=typer.colors.RED, err=True)
     raise typer.Exit(code=2)
 
 
@@ -297,8 +298,9 @@ def eval_ls(
         typer.echo(
             f"{_plain(item.get('section', ''))}  {_plain(item.get('id', ''))}  "
             f"{_plain(item.get('name', ''))}  {_plain(item.get('revision', ''))}  "
-            f"{item.get('file_count', 0)} files  "
-            f"{item.get('total_bytes', 0)} bytes  {_plain(item.get('updated_at', ''))}"
+            f"{_plain(item.get('file_count', 0))} files  "
+            f"{_plain(item.get('total_bytes', 0))} bytes  "
+            f"{_plain(item.get('updated_at', ''))}"
         )
 
 
