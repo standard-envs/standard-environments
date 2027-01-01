@@ -13,6 +13,7 @@ related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/architectures/live-events.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-2095"
   - "https://linear.app/standard-environments/issue/STA-2072"
   - "https://linear.app/standard-environments/issue/STA-2048"
 ---
@@ -26,6 +27,12 @@ to the refinement service. Read claims name the caller as owner and do not
 permit actions. Create, update and delete require a browser session and an
 acting owner claim. Plan identifiers are validated before forwarding.
 
+Trace search and scope changes name a workflow in the signed claim only after
+the app verifies that the caller owns it; shared and inaccessible workflows are
+not accepted. Scope without a workflow names none. Brief, scaffold and gym
+previews use read-only claims and do not notify or commit a change in the app.
+Scope, convert and checks use the existing draft mutation and notice path.
+
 The service owns draft contents and checks `request_id` and `expected_version`
 on draft changes. The app carries recognized stale-version and repeated-request
 conflicts back with a safe summary and an integer version when supplied.
@@ -38,4 +45,4 @@ live event stream; the app adds no polling.
 
 The routes need the matching refinement service contract. An installation
 without a service address answers 404; a configured service that cannot answer
-returns 503. Other Planner actions and its interface are separate work.
+returns 503. The Planner interface is separate work.

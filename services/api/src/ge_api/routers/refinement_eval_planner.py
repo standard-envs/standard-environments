@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 from typing import Annotated, Any
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
 from ge_api.deps import (
     CurrentUser,
@@ -16,14 +17,17 @@ from ge_api.deps import (
 )
 from ge_api.routers.refinement import _own
 from ge_api.services.live_changes import notify_refinement
+from ge_api.services.refinement_claim import OwnedWorkflows
 from ge_api.services.refinement_service import VERSION_CONFLICT_CODES
+from ge_api.services.traces import opens_workflow
+from ge_core.ports.identity import Principal
 
 router = APIRouter(
     prefix="/refinement/eval-planner",
     tags=["refinement"],
     dependencies=[Depends(require_refinement)],
     responses={
-        404: {"description": "Plan not found or refinement is not set up"},
+        404: {"description": "Resource not found or refinement is not set up"},
         422: {
             "description": "Request validation errors or a service refusal",
             "content": {
@@ -124,6 +128,49 @@ def _search_text(value: str) -> str:
     return value
 
 
+async def _owned_workflow(
+    workflow_id: UUID, principal: Principal, session: DbSession
+) -> OwnedWorkflows:
+    """Name a workflow only when the caller owns it."""
+    if await opens_workflow(session, principal, workflow_id) is not True:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found")
+    return OwnedWorkflows(principal.user_id, (workflow_id,))
+
+
+@router.get("/traces")
+async def eval_planner_traces(
+    workflow_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+    lane: str | None = None,
+    run: str | None = None,
+    q: str = "",
+    limit: Annotated[int, Query(ge=1)] = 20,
+) -> dict[str, Any]:
+    """Find imported traces for one owned workflow."""
+    claim = await _owned_workflow(workflow_id, principal, session)
+    await session.commit()
+    params: dict[str, str | int | list[str]] = {
+        "workflow_id": str(workflow_id),
+        "q": _search_text(q),
+        "limit": limit,
+    }
+    if lane is not None:
+        params["lane"] = _search_text(lane)
+    if run is not None:
+        params["run"] = _search_text(run)
+    return await refinement.read(
+        principal.user_id,
+        claim,
+        "/v1/eval-planner/traces",
+        params,
+        missing="Workflow not found",
+        may_act=False,
+        unprocessable=True,
+    )
+
+
 @router.get("/catalog")
 async def eval_planner_catalog(
     principal: CurrentUser, refinement: Refinement
@@ -202,6 +249,7 @@ async def _press(
     body: dict[str, Any],
     *,
     missing: str | None = None,
+    claim: OwnedWorkflows | None = None,
 ) -> dict[str, Any]:
     """Send a draft action and notify its owner's open pages."""
     told = False
@@ -215,7 +263,7 @@ async def _press(
 
     document = await refinement.write(
         user_id,
-        _own(user_id),
+        claim or _own(user_id),
         path,
         body,
         tell,
@@ -226,6 +274,126 @@ async def _press(
     if not told:
         await tell([])
     return document
+
+
+@router.post("/plans/{plan_id}/scope", responses=_CONFLICT)
+async def scope_eval_plan(
+    plan_id: PlanId,
+    body: dict[str, Any],
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Save the scope, naming an owned workflow when selected."""
+    claim = None
+    workflow = body.get("workflow_id")
+    if workflow is not None:
+        try:
+            if not isinstance(workflow, str):
+                raise ValueError
+            workflow_id = UUID(workflow)
+        except ValueError:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid workflow"
+            ) from None
+        claim = await _owned_workflow(workflow_id, principal, session)
+        await session.commit()
+        body = {**body, "workflow_id": str(workflow_id)}
+    return await _press(
+        principal.user_id,
+        session,
+        refinement,
+        f"/v1/eval-planner/plans/{plan_id}/scope",
+        body,
+        missing=MISSING,
+        claim=claim,
+    )
+
+
+@router.post("/plans/{plan_id}/convert", responses=_CONFLICT)
+async def convert_eval_plan(
+    plan_id: PlanId,
+    body: dict[str, Any],
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Recompute a draft's conversion."""
+    return await _press(
+        principal.user_id,
+        session,
+        refinement,
+        f"/v1/eval-planner/plans/{plan_id}/convert",
+        body,
+        missing=MISSING,
+    )
+
+
+@router.post("/plans/{plan_id}/checks", responses=_CONFLICT)
+async def check_eval_plan(
+    plan_id: PlanId,
+    body: dict[str, Any],
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Record a check on a draft."""
+    return await _press(
+        principal.user_id,
+        session,
+        refinement,
+        f"/v1/eval-planner/plans/{plan_id}/checks",
+        body,
+        missing=MISSING,
+    )
+
+
+@router.post("/plans/{plan_id}/brief", responses=_CONFLICT)
+async def brief_eval_plan(
+    plan_id: PlanId,
+    principal: CurrentUser,
+    refinement: Refinement,
+    body: Annotated[dict[str, Any] | None, Body()] = None,
+) -> dict[str, Any]:
+    """Render a draft's handoff brief without saving it."""
+    return await refinement.preview(
+        principal.user_id,
+        f"/v1/eval-planner/plans/{plan_id}/brief",
+        body,
+        missing=MISSING,
+    )
+
+
+@router.post("/plans/{plan_id}/scaffold-preview", responses=_CONFLICT)
+async def scaffold_eval_plan(
+    plan_id: PlanId,
+    principal: CurrentUser,
+    refinement: Refinement,
+    body: Annotated[dict[str, Any] | None, Body()] = None,
+) -> dict[str, Any]:
+    """Render the builder scaffold without saving it."""
+    return await refinement.preview(
+        principal.user_id,
+        f"/v1/eval-planner/plans/{plan_id}/scaffold-preview",
+        body,
+        missing=MISSING,
+    )
+
+
+@router.post("/plans/{plan_id}/gym-preview", responses=_CONFLICT)
+async def gym_eval_plan(
+    plan_id: PlanId,
+    principal: CurrentUser,
+    refinement: Refinement,
+    body: Annotated[dict[str, Any] | None, Body()] = None,
+) -> dict[str, Any]:
+    """Render gym files without saving them."""
+    return await refinement.preview(
+        principal.user_id,
+        f"/v1/eval-planner/plans/{plan_id}/gym-preview",
+        body,
+        missing=MISSING,
+    )
 
 
 @router.post("/plans", responses=_CONFLICT)

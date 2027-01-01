@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-2095"
+  at: "2027-01-01T05:19:08.517013Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for live-events, refinement_evals, Eval Planner and refinement; only the source reference matched; did not reread the rest of the note."
+  details: "Planner event change does not alter documentation persistence."
