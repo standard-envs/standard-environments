@@ -227,6 +227,16 @@ def _error(status: int, message: str, kind: str = "api_error") -> Response:
     return status, [("Content-Type", "application/json")], body
 
 
+def _one_line(text: str) -> str:
+    """A header name or value with CR and LF made spaces, as RFC 9112 unfolds an
+    obsolete line fold, so an upstream header cannot split the response."""
+    return text.replace("\r", " ").replace("\n", " ")
+
+
+# What a request still in flight when its attempt ended gets; nothing is recorded.
+_ENDED = _error(503, "resumable-evals: this attempt has ended")
+
+
 class ModelProxy:
     """Proxies the Messages API: records replies, or replays them on rebuild (see
     above)."""
@@ -271,6 +281,10 @@ class ModelProxy:
         self._netloc = u.netloc
         self._base = u.path.rstrip("/")
         self._lock = threading.Condition()
+        # Held around each write to the recording, clock or divergence report, so that
+        # after close() a handler still in flight writes nothing the next attempt reads.
+        self._commit = threading.Lock()
+        self._closed = False
         # Review, shown invalid as a cap: a one-shot deadline per request (Code rule
         # 11), after which an overlapping request is answered or diverges; see the
         # docstring.
@@ -347,6 +361,11 @@ class ModelProxy:
         with self._lock:
             if self._live_since is None and not self.cursor.model_window():
                 self._go_live()
+
+    def close(self) -> None:
+        """End this attempt's writes: a request still in flight records nothing."""
+        with self._commit:
+            self._closed = True
 
     def _go_live(self) -> None:
         """Start counting live time, and say so to whoever holds the time limit."""
@@ -468,12 +487,15 @@ class ModelProxy:
                 self.idle and event.meta.get("idle")
             ):
                 self._settle(event)
-            reply = self.cursor.take_model(event)
-            if self.clock and "t" in event.meta:
-                self.clock.pin(event.meta["t"])
-            if not self.cursor.model_window() and self._live_since is None:
-                # the last replayed reply: the agent works live from here
-                self._go_live()
+            with self._commit:
+                if self._closed:
+                    return _ENDED
+                reply = self.cursor.take_model(event)
+                if self.clock and "t" in event.meta:
+                    self.clock.pin(event.meta["t"])
+                if not self.cursor.model_window() and self._live_since is None:
+                    # the last replayed reply: the agent works live from here
+                    self._go_live()
             return (
                 reply["status"],
                 [("Content-Type", reply["content_type"])],
@@ -490,21 +512,28 @@ class ModelProxy:
             content_type = next(
                 (v for k, v in out if k.lower() == "content-type"), "application/json"
             )
-            self.recording.append(
-                self._steps,
-                "model",
-                {"path": path, "shape": shape(body), "body": body},
-                {"status": status, "content_type": content_type, "body": data.decode()},
-                t=t,
-                live=live,
-                **({"state": state} if state is not None else {}),
-                **({"processes": processes} if processes is not None else {}),
-                **({"idle": idle} if idle is not None else {}),
-                **({"overlaps_previous": True} if overlaps else {}),
-            )
-            self._steps += 1
-            if self.clock:
-                self.clock.pin(t)
+            with self._commit:
+                if self._closed:
+                    return _ENDED
+                self.recording.append(
+                    self._steps,
+                    "model",
+                    {"path": path, "shape": shape(body), "body": body},
+                    {
+                        "status": status,
+                        "content_type": content_type,
+                        "body": data.decode(),
+                    },
+                    t=t,
+                    live=live,
+                    **({"state": state} if state is not None else {}),
+                    **({"processes": processes} if processes is not None else {}),
+                    **({"idle": idle} if idle is not None else {}),
+                    **({"overlaps_previous": True} if overlaps else {}),
+                )
+                self._steps += 1
+                if self.clock:
+                    self.clock.pin(t)
             if self.on_record:
                 self.on_record(self._steps)
         return status, out, data
@@ -540,16 +569,19 @@ class ModelProxy:
     ) -> Response:
         """Save the divergence report, stop serving and fail the request."""
         d = Diverged(event, detail)
-        self.diverged = d
-        with self.diverged_path.open("w") as f:
-            json.dump(
-                {"seq": event.seq, "step": event.step, "detail": detail}
-                | (extra or {}),
-                f,
-                indent=2,
-            )
-            f.flush()
-            os.fsync(f.fileno())
+        with self._commit:
+            if self._closed:
+                return _ENDED
+            self.diverged = d
+            with self.diverged_path.open("w") as f:
+                json.dump(
+                    {"seq": event.seq, "step": event.step, "detail": detail}
+                    | (extra or {}),
+                    f,
+                    indent=2,
+                )
+                f.flush()
+                os.fsync(f.fileno())
         print(f"resumable-evals: rebuild {d}", file=sys.stderr)
         if self.on_diverge:
             self.on_diverge()
@@ -583,7 +615,7 @@ class ModelProxy:
                     )
                 self.send_response(status)
                 for k, v in out:
-                    self.send_header(k, v)
+                    self.send_header(_one_line(k), _one_line(v))
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)

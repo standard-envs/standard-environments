@@ -331,6 +331,10 @@ class McpListener:
         try:
             self.proxy.run()
         finally:
+            # The proxy's makefile() streams keep the socket open past close(), so
+            # shut it down: the client sees EOF when the server has exited.
+            with contextlib.suppress(OSError):
+                self._conn.shutdown(socket.SHUT_RDWR)
             self._conn.close()
 
     def stop(self) -> None:

@@ -284,7 +284,7 @@ class Episode:
             }
             | self.env
         )
-        argv, host_env, cwd = rt.command([a.format(**subst) for a in self.harness], env)
+        argv, host_env, cwd = rt.command([_expand(a, subst) for a in self.harness], env)
         record: dict[str, Any] = {
             "attempt": n,
             "started": time.time(),
@@ -355,6 +355,7 @@ class Episode:
             listener.stop()  # recordings final before anything reads them
         httpd.shutdown()
         httpd.server_close()
+        proxy.close()  # a model request still in flight records nothing now
 
         reports = self._divergence_reports()
         record |= {
@@ -410,7 +411,7 @@ class Episode:
         out: dict[str, Any] = {}
         for name, argv in self.state_probes.items():
             cmd, host_env, cwd = rt.command(
-                [a.format(workdir=rt.workdir) for a in argv], env
+                [_expand(a, {"workdir": rt.workdir}) for a in argv], env
             )
             try:
                 p = subprocess.run(
@@ -551,7 +552,7 @@ class Episode:
         return {
             name: McpListener(
                 self.dir / f"mcp-{name}.jsonl",
-                rt.command([a.format(workdir=rt.workdir) for a in argv], env),
+                rt.command([_expand(a, {"workdir": rt.workdir}) for a in argv], env),
                 self.environment.proxy_bind,
                 on_diverge,
             )
@@ -655,6 +656,14 @@ def _kill(proc: subprocess.Popen) -> None:
     """Kill the process's whole group, if it is still there."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
+
+
+def _expand(arg: str, values: dict[str, str]) -> str:
+    """``arg`` with each ``{name}`` in ``values`` replaced; other braces (shell, awk,
+    JSON) pass through as written."""
+    for name, value in values.items():
+        arg = arg.replace("{" + name + "}", value)
+    return arg
 
 
 def main(argv: list[str] | None = None) -> int:

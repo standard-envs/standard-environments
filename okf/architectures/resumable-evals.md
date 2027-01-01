@@ -55,6 +55,12 @@ unmodified harness fast-forwards on recorded model replies. Tool calls are re-ex
 checked against the recording. A mismatch is a divergence, saved as `<recording>.diverged.json`.
 `episode.json` tags resumed episodes so they can be reported apart.
 
+When an attempt ends, the model proxy is closed after its server stops, so a model request still
+in flight gets a 503 and writes nothing to the recording, the clock or a divergence report that the
+next attempt reads. An MCP connection is shut down, not only closed, when its server exits, so the
+harness sees EOF. Harness, probe and MCP commands expand only `{workdir}` and `{mcp_config}`; other
+braces pass through as written.
+
 ## How it waits
 
 No part of the package re-checks state on a timer (Code rule 10):
@@ -83,7 +89,7 @@ Postgres's `postmaster.pid` and for the queue fixture's pending count. The harne
 
 ## Tests
 
-`uv run pytest packages/resumable-evals` runs 74 tests. The 15 in `tests/test_docker.py` carry the
+`uv run pytest packages/resumable-evals` runs 78 tests. The 15 in `tests/test_docker.py` carry the
 `docker` marker, so they run only with `-m docker` or `make test-docker`; they build two images and
 skip without Docker. The suite is in CI's `tools` shard and its `src` in `make type-py`. That file averages over 5 s a test and is kept against Tests
 rule 9, as the only test of record and rebuild in a real container (ADR-0131).

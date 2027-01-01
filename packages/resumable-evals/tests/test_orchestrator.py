@@ -419,3 +419,17 @@ def test_a_state_probe_keeps_all_its_output(tmp_path, base, upstream):
     ep.state_probes = {"big": [sys.executable, "-c", "print('x' * 5000)"]}
     rt = ep.environment.start({})
     assert ep._probe(rt, {})["big"]["output"] == "x" * 5000 + "\n"
+
+
+def test_commands_keep_braces_other_than_their_placeholders(tmp_path, base, upstream):
+    """A probe's awk braces pass through; only ``{workdir}`` expands."""
+    ep = episode(tmp_path, base, upstream)
+    rt = ep.environment.start({})
+    ep.state_probes = {
+        "awk": [
+            "sh",
+            "-c",
+            "printf 'first second\\n' | awk '{print $1}'; echo {workdir}",
+        ]
+    }
+    assert ep._probe(rt, {})["awk"]["output"] == f"first\n{rt.workdir}\n"

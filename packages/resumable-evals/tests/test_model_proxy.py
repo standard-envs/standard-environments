@@ -22,6 +22,8 @@ class FakeUpstream:
         self.hits = []
         self.fail_next = []
         self.delay = 0.0
+        self.arrived = threading.Event()  # set when a Messages call reaches it
+        self.release: threading.Event | None = None  # if set, calls wait for it
         up = self
 
         class H(BaseHTTPRequestHandler):
@@ -33,6 +35,9 @@ class FakeUpstream:
                 """Answer a Messages call, or fail it if a failure is scripted."""
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 up.hits.append((self.path, dict(self.headers)))
+                up.arrived.set()
+                if up.release is not None:
+                    up.release.wait()
                 time.sleep(up.delay)
                 if up.fail_next:
                     return self._send(
@@ -539,3 +544,35 @@ def test_the_proxy_server_wakes_only_for_connections(monkeypatch):
     server.shutdown()
     assert wakes == [] and time.monotonic() - started < 0.2
     server.server_close()
+
+
+def test_a_request_in_flight_when_its_attempt_ends_records_nothing(tmp_path, upstream):
+    """After close(), a reply that comes back late is not appended, so the next
+    attempt's recording cannot gain a second event at the same step."""
+    rec = tmp_path / "model.jsonl"
+    proxy, port = start(rec, upstream)
+    upstream.release = threading.Event()
+    result = {}
+    late = threading.Thread(target=lambda: result.update(r=call(port, msgs(1))))
+    late.start()
+    assert upstream.arrived.wait(5)
+    proxy.httpd.shutdown()
+    proxy.close()
+    upstream.release.set()
+    late.join(5)
+    assert result["r"][0] == 503
+    assert Recording(rec).of_kind("model") == [] and proxy.steps == 0
+
+
+def test_a_header_value_with_a_line_break_cannot_split_the_response(tmp_path, upstream):
+    """CR and LF in a passed-through header become spaces, so no header is added."""
+    proxy, port = start(tmp_path / "model.jsonl", upstream)
+    proxy.other = lambda *a: (200, [("X-Note", "a\r\nX-Injected: 1")], b"{}")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("GET", "/v1/models")
+    r = conn.getresponse()
+    r.read()
+    conn.close()
+    proxy.httpd.shutdown()
+    assert r.getheader("X-Injected") is None
+    assert r.getheader("X-Note") == "a  X-Injected: 1"

@@ -179,3 +179,23 @@ def test_a_lingering_server_is_waited_for_without_rechecking(tmp_path, monkeypat
         io.BytesIO(),
     )
     assert proxy.run() == 0 and sleeps == []
+
+
+def test_the_client_sees_eof_when_its_server_exits(tmp_path):
+    """The connection is shut down, not just closed, when the server is gone."""
+    import socket
+
+    from resumable_evals.mcp_proxy import McpListener
+
+    listener = McpListener(
+        tmp_path / "mcp.jsonl",
+        ([sys.executable, "-c", "pass"], None, None),
+        "127.0.0.1",
+    )
+    client = socket.create_connection(("127.0.0.1", listener.port))
+    client.settimeout(2)  # a one-shot deadline: before the fix, recv() never returned
+    try:
+        assert client.recv(1) == b""
+    finally:
+        client.close()
+        listener.stop()

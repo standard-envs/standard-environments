@@ -63,12 +63,17 @@ resumable-evals \
   --mcp "counter=python /opt/eval/counter_mcp_server.py {workdir}/app_data" \
   --faketime-lib /usr/local/lib/libfaketime.so.1 --random-lib /usr/local/lib/librandpin.so \
   --oauth-token-env CLAUDE_CODE_OAUTH_TOKEN --env ANTHROPIC_API_KEY=placeholder \
+  --timeout 1800 --attempt-timeout 3600 -- \
+  claude -p "<task>" --mcp-config {mcp_config} --strict-mcp-config --allowedTools ...
+```
+
+An image that starts its own services (the example image starts none) adds options like these, here for Postgres and a Redis-backed job queue:
+
+```sh
   --volume pgdata=/var/lib/postgresql/data \
   --state-probe 'db=pg_dump -U postgres --data-only app | sha256sum' \
   --ready 'python "$RESUMABLE_EVALS_WAITER" file "$RESUMABLE_EVALS_TIMEOUT" /var/lib/postgresql/data/postmaster.pid "\A(?:.*\n){5}\S+\n.*\n\s*ready"' \
   --idle "test \"\$(redis-cli llen celery)\" = 0" \
-  --timeout 1800 --attempt-timeout 3600 -- \
-  claude -p "<task>" --mcp-config {mcp_config} --strict-mcp-config --allowedTools ...
 ```
 
 The harness and the MCP servers run in the container. The proxies run on the host, and so do the recordings: nothing of the episode directory is mounted into the container, so the agent can't read its transcript or an earlier attempt's, nor change what a rebuild is checked against. The harness's MCP config launches a small relay (copied into the container) that connects to each server's MCP proxy; the proxy starts the real server in the container with `docker exec`. The model proxy adds the credential, so the agent only ever sees the placeholder.
@@ -109,7 +114,7 @@ Both exit 1 at the timeout. A missing directory on the path is waited for too: t
 
 ## Status
 
-Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 89 tests; 15 of them run in Docker:
+Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 93 tests; 15 of them run in Docker:
 
 - A container killed mid-episode is rebuilt from its image, and the episode finishes with nothing done twice. `date` inside the container read the pinned step time in both runs.
 - A container running Postgres is killed mid-episode. On the fresh database, the re-executed inserts return the same ids and `created_at`, each exactly its step's pinned time. With the randomness shim, `gen_random_uuid()` replays too. Without the shim, the rebuild diverges on it.
@@ -180,7 +185,7 @@ The model proxy holds the credential and forwards model calls to the provider, s
 ## Development
 
 ```sh
-uv run pytest packages/resumable-evals              # 74 tests, no Docker
+uv run pytest packages/resumable-evals              # 78 tests, no Docker
 uv run pytest packages/resumable-evals -m docker    # the 15 Docker tests
 uv run ruff check packages/resumable-evals
 ```
