@@ -82,3 +82,15 @@
   kind: reread
   status: pass
   method: "Reread ADR-0133 after resolving the saved copies conflict. Checked the EDD handlers, shared write responses, claim signing, scan budgets, eval notice subscribers and the Eval library save route with its shared board ID and port range."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T09:41:19.372716Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 and the EDD section of repo-sources. Checked both EDD POST handlers, note reservation before repository lookup, remaining file and text allowances in repo_tree_scan and separate tree and note checks in the companion validators at 55bf7e4b."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2089-edd-repo-actions"
+  at: "2027-01-01T09:51:06.774273Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0133 after the library save changes. Checked the EDD routes, note and file allowances, claim signing and notices. Compared edd-library retries with save_edd_copy at 09b4fd08 and tree and note validators on the companion STA-2082 branch at 55bf7e4b."

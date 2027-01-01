@@ -73,10 +73,11 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    refinement write. They return 429 if the owner or process is busy and 503
    if GitHub is unconfigured. The scanner shares the archive expansion allowance
    across the request and returns 422 if the combined archives exceed it.
-   The scanner counts each eligible file as it reads
-   the archive. If adding that file would take the request over 5,000 files or
-   8,000,000 characters in paths and text, the app returns 422 before sending
-   any trees. The service also checks each tree separately.
+   The app counts notes across the request before scanning. If notes alone
+   exceed 8,000,000 characters, it returns 422 before looking up a connection.
+   Each eligible file adds its path and text to that count. Exceeding the
+   character budget or 5,000 files returns 422 before any trees reach the
+   service. The service also checks each tree and note separately.
 8. **Saved copies.** Use the [Eval library write routes](adr-0132-eval-library-artifacts.md)
    to save a board with or without its scaffold. The save uses the same board ID
    format and port range as the scaffold preview and requires the owner's browser session.

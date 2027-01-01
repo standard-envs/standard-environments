@@ -208,7 +208,8 @@ archives give 422 and other GitHub HTTP failures give 502.
 EDD scans selections sequentially under one [scanner slot](../adrs/adr-0131-authorized-repository-tree-scans.md).
 Generation rejects duplicate selections before scanning, even when their roles
 or notes differ. An empty folder selects the same root as an omitted folder.
-Each scan gets the expansion, file and character budgets left by earlier selections.
+EDD counts the notes for every selection before looking up a connection.
+Each scan gets the expansion, file and character budgets left after notes and earlier scans.
 Expansion includes the entire archive even for a folder scan.
 EDD maps `RepoScanBusy` to 429. A failed scan or a request over the app's
 [EDD limits](../adrs/adr-0133-hosted-edd-whiteboard.md) stops the request before

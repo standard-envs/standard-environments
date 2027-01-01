@@ -892,3 +892,44 @@ async def test_generation_shares_expansion_across_folders(
         assert not any(entry.startswith("notify") for entry in boards.store.log)
 
     assert (await boards.ask("POST", SCAN, SELECTOR)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("path", "limit", "status", "scans"),
+    [
+        (SCAN, 1, 422, 0),
+        (SCAN, 6, 422, 1),
+        (SCAN, 7, 200, 1),
+        (GENERATE, 4, 422, 0),
+        (GENERATE, 20, 422, 2),
+        (GENERATE, 21, 200, 2),
+    ],
+)
+async def test_notes_share_the_scan_character_budget(
+    boards: Boards,
+    connected: _GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    limit: int,
+    status: int,
+    scans: int,
+) -> None:
+    """Reserve notes before GitHub and count characters alongside paths and text."""
+    monkeypatch.setattr(refinement_edd, "_MAX_CHARS", limit)
+    connected.routes[_ARCHIVE] = (200, _archive({"app/x.py": "é".encode()}))
+    first = {**SELECTOR, "notes": "éé"}
+    second = {"repo_source_id": SECOND, "notes": "abc"}
+    generation = {"repos": [first, second]}
+    sent = first if path == SCAN else generation
+    answer = await boards.ask("POST", path, sent)
+    assert (answer.status_code, connected.revoked) == (status, scans)
+    if status == 200:
+        (call,) = boards.calls
+        body = json.loads(call.content)
+        repos = [body] if path == SCAN else body["repos"]
+        assert [repo["notes"] for repo in repos] == ["éé", "abc"][:scans]
+    else:
+        assert not boards.calls
+        assert not any(entry.startswith("notify") for entry in boards.store.log)
+        if not scans:
+            assert boards.store.log == []

@@ -98,9 +98,11 @@ class ScanRepoRequest(_Sent):
 
 
 # STA-2089, 2027-01-01: local tests ran 101 scans on one board and sent 25.9 MB
-# for eight trees before a simulated refusal. Match the service's generation limits.
+# for eight trees before a simulated refusal.
 _MAX_REPOS = 100
 _MAX_FILES = 5_000
+# STA-2089, 2027-01-01: a local request forwarded 8,000,001 note characters
+# before the service validator refused it. Share the tree allowance with notes.
 _MAX_CHARS = 8_000_000
 _REPO_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
     402: {"description": "The refinement service requires payment"},
@@ -336,10 +338,13 @@ def _tree_payload(sent: ScanRepoRequest, tree: ScannedRepoTree) -> dict[str, Any
 async def _tree_body(
     scanner: RepoScanner, sent: ScanRepoRequest | GenerateBoard
 ) -> dict[str, Any]:
-    """Give each repository the file and character budget left by earlier scans."""
+    """Reserve space for notes before sharing the remaining budget across scans."""
     selections = sent.repos if isinstance(sent, GenerateBoard) else [sent]
     repos = []
-    files_left, chars_left = _MAX_FILES, _MAX_CHARS
+    files_left = _MAX_FILES
+    chars_left = _MAX_CHARS - sum(len(selection.notes) for selection in selections)
+    if chars_left < 0:
+        raise HTTPException(422, "Repository notes exceed the board's text limit.")
     for selection in selections:
         tree = await _scan(scanner, selection, files_left, chars_left)
         files_left -= len(tree.files)
