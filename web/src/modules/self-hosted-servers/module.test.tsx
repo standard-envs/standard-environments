@@ -1079,7 +1079,9 @@ it.each([
 ] as const)("styles the %s endpoint's seen hint as status separately from its model count", /** Liveness gets the established status colors without changing its readable text. */ (status, lastSeenAt, hint, tone) => {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-02T11:00:00Z"));
   renderModule([endpoint({ status, lastSeenAt })]);
-  expect(screen.getByText(new RegExp(hint))).toHaveClass(`text-${tone}`, `border-${tone}`);
+  const seen = screen.getByText(new RegExp(hint));
+  expect(seen).toHaveClass("rounded-full", `text-${tone}`, `bg-${tone}-dim`);
+  expect(seen.className).not.toMatch(/\b(?:border|shadow)\b/);
   expect(screen.getByText("1 model")).toHaveClass("text-faint");
   expect(screen.getByText(hint)).not.toHaveTextContent("1 model");
 });

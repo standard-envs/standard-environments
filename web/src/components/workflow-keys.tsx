@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
@@ -105,7 +106,7 @@ export function OneTimeKeyNotice({
     <div ref={revealNotice} role="status" className="space-y-1.5 border-b border-warn bg-warn-dim px-4 py-3 text-[12px]">
       <p className="text-warn">{`Copy this key for ${shownKey.workflowName} now. It is not shown again.`}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <code className="min-w-0 flex-1 break-all rounded bg-surface px-2 py-1 font-mono text-[11.5px]">
+        <code className="min-w-0 flex-1 break-all rounded bg-surface px-2 py-1 font-mono text-xs tabular-nums">
           {shownKey.key}
         </code>
         <CopyButton text={shownKey.key} label="Copy key" />
@@ -162,18 +163,17 @@ export function CreateWorkflowForm({
       <Button
         type="button"
         variant="primary"
-        size="sm"
         disabled={keyBusy}
         onClick={() => { setError(null); setOpen(true); }}
       >
-        Create workflow
+        <Plus aria-hidden size={15} /> Create workflow
       </Button>
     );
   }
 
   return (
-    <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-wrap items-end gap-2 border-b border-border-soft bg-surface/40 px-4 py-3 text-[12px]">
-      <label htmlFor={inputId} className="grid gap-1 font-mono text-[11px] text-faint">
+    <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-wrap items-end gap-2 text-[13px]">
+      <label htmlFor={inputId} className="grid min-w-0 gap-1 text-xs text-faint">
         Workflow name
         <input
           id={inputId}
@@ -188,10 +188,10 @@ export function CreateWorkflowForm({
       <Button type="submit" variant="primary" disabled={keyBusy}>
         {pending ? "Creating…" : "Create"}
       </Button>
-      <Button type="button" disabled={pending} onClick={() => { setError(null); setOpen(false); }}>
+      <Button type="button" variant="ghost" disabled={pending} onClick={() => { setError(null); setOpen(false); }}>
         Cancel
       </Button>
-      {error ? <p role="alert" className="w-full font-mono text-[11.5px] text-err">{error}</p> : null}
+      {error ? <p role="alert" className="w-full text-xs text-err">{error}</p> : null}
     </form>
   );
 }
@@ -243,11 +243,11 @@ export function WorkflowSetupPanel({
     <div
       role="region"
       aria-label="Workflow setup"
-      className="mt-2 space-y-3 rounded-md border border-border-soft bg-surface/50 p-3 text-[12px]"
+      className="space-y-3 rounded-xl bg-elev p-4 text-[12px]"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[10.5px] uppercase tracking-wide text-faint">Workflow id</span>
-        <code className="min-w-0 break-all rounded bg-elev px-2 py-0.5 font-mono text-[11.5px]">
+        <span className="text-xs uppercase tracking-wide text-faint">Workflow id</span>
+        <code className="min-w-0 break-all rounded bg-panel px-2 py-0.5 font-mono text-xs tabular-nums">
           {workflow.folder_id}
         </code>
         <CopyButton text={workflow.folder_id} label="Copy id" />
@@ -259,7 +259,7 @@ export function WorkflowSetupPanel({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor={laneId} className="font-mono text-[10.5px] uppercase tracking-wide text-faint">
+        <label htmlFor={laneId} className="text-xs uppercase tracking-wide text-faint">
           Lane or process name (optional)
         </label>
         <input
@@ -270,23 +270,23 @@ export function WorkflowSetupPanel({
           value={lane}
           onChange={(event) => setLane(event.target.value)}
         />
-        <span className="font-mono text-[11px] text-muted">
+        <span className="text-xs text-muted">
           Groups this project&apos;s runs inside the workflow. It goes into the commands in step 2.
         </span>
       </div>
 
-      {keyError ? <p role="alert" className="font-mono text-[11.5px] text-err">{keyError}</p> : null}
+      {keyError ? <p role="alert" className="text-xs text-err">{keyError}</p> : null}
 
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-[11px] text-muted">
+          <span className="text-xs text-muted">
             1. Paste this into Claude Code. It installs the tools and never contains your key.
           </span>
           <CopyButton text={setupPrompt} label="Copy prompt" />
         </div>
         <pre
           aria-label="Claude Code setup prompt"
-          className="whitespace-pre-wrap break-words rounded bg-elev p-2 font-mono text-[11.5px]"
+          className="whitespace-pre-wrap break-words rounded bg-panel p-2 font-mono text-xs tabular-nums"
         >
           {setupPrompt}
         </pre>
@@ -294,14 +294,14 @@ export function WorkflowSetupPanel({
 
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="min-w-0 flex-1 basis-64 font-mono text-[11px] text-muted">
+          <span className="min-w-0 flex-1 basis-64 text-xs text-muted">
             2. Run these in your own terminal, inside your project. se auth asks for an API key (from Settings → API keys, or this workflow&apos;s key); se workflow connect asks for this workflow&apos;s key:
           </span>
           <CopyButton text={terminalCommands} label="Copy commands" />
         </div>
         <pre
           aria-label="Your terminal commands"
-          className="whitespace-pre-wrap break-all rounded bg-elev p-2 font-mono text-[11.5px]"
+          className="whitespace-pre-wrap break-all rounded bg-panel p-2 font-mono text-xs tabular-nums"
         >
           {terminalCommands}
         </pre>
@@ -309,20 +309,20 @@ export function WorkflowSetupPanel({
 
       <div className="space-y-2 border-t border-border-soft pt-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="font-mono text-[11px] font-medium text-muted">Workflow keys</h4>
-          <Link href="/settings?section=api-keys" className="font-mono text-[10.5px] text-accent hover:underline">
+          <h4 className="text-xs font-medium text-muted">Workflow keys</h4>
+          <Link href="/settings?section=api-keys" className="text-xs text-accent hover:underline">
             Manage in Settings
           </Link>
         </div>
-        {apiKeys.isLoading ? <p className="font-mono text-[11px] text-faint">Loading keys…</p> : null}
-        {apiKeys.isError ? <p role="alert" className="font-mono text-[11px] text-err">Could not load your API keys.</p> : null}
+        {apiKeys.isLoading ? <p className="text-xs text-faint">Loading keys…</p> : null}
+        {apiKeys.isError ? <p role="alert" className="text-xs text-err">Could not load your API keys.</p> : null}
         {!apiKeys.isLoading && !apiKeys.isError && liveKeys.length === 0 ? (
-          <p className="font-mono text-[11px] text-faint">No active keys for this workflow.</p>
+          <p className="text-xs text-faint">No active keys for this workflow.</p>
         ) : null}
         {liveKeys.length > 0 ? (
           <ul className="divide-y divide-border-soft">
             {liveKeys.map((key) => (
-              <li key={key.prefix} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 font-mono text-[11px]">
+              <li key={key.prefix} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-xs tabular-nums">
                 <span className="font-sans text-[12px] font-medium">{key.label ?? "unnamed"}</span>
                 <code className="text-muted">{key.startsWith}…</code>
                 <span className="text-faint">created {formatViewerDate(key.createdAt)}</span>
@@ -337,7 +337,7 @@ export function WorkflowSetupPanel({
 
         {canWrite ? (
           <div className="flex flex-wrap items-end gap-2 pt-1">
-            <label htmlFor={labelId} className="grid gap-1 font-mono text-[10.5px] text-faint">
+            <label htmlFor={labelId} className="grid min-w-0 gap-1 text-xs text-faint">
               Key name
               <input
                 id={labelId}
@@ -359,7 +359,7 @@ export function WorkflowSetupPanel({
             </Button>
           </div>
         ) : (
-          <p className="font-mono text-[11px] text-warn">Only accounts that can write can create a key.</p>
+          <p className="text-xs text-warn">Only accounts that can write can create a key.</p>
         )}
       </div>
     </div>

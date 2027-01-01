@@ -135,7 +135,7 @@ export function useBenchmarkFilters() {
   return { filters, urlState, update, updateUrlState, search };
 }
 
-const controlClass = "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent";
+const controlClass = "w-full rounded-md border border-field-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent";
 
 /** Debounce the keyword while preserving filter edits and restoring history on Back. */
 export function KeywordSearch({ value, resetKey, onChange, label = "Search benchmarks" }: {

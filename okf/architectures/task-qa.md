@@ -176,7 +176,9 @@ the registry row's existing Harbor agent identity. Run analysis, Skill refinemen
 and Task QA share that mapping without importing the catalog back into the registry.
 Antigravity keeps its own OAuth subscription, live model and effort choices.
 The same capability check rejects unsupported settings and session creation.
-The recent-runs list fits four collapsed summaries; older rows and expanded report files scroll
+In the Plugins grid, Harbor checks follows the plugin tiles and reads its own settings.
+Both kinds of detail page have an All plugins control above the form.
+Dividers separate recent runs. The recent-runs list fits four collapsed summaries; older rows and expanded report files scroll
 inside that viewport, which adjusts when summaries wrap and counts the list's own row gap
 between rows (`FourRowScroll`), so a fourth row is never clipped; in a table, a visible caption
 counts with the header (2026-10-19), and `grid` mode groups multi-column cards into visual rows

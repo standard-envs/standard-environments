@@ -21,17 +21,17 @@ export function WorkflowProxyLine({ owned = true }: { owned?: boolean }) {
 function OwnerProxyLine() {
   const plugins = usePluginCards();
   if (plugins.isError) {
-    return <p role="alert" className="font-mono text-[11.5px] text-err">Could not read the plugins.</p>;
+    return <p role="alert" className="wrap-anywhere text-[13px] text-err">Could not read the plugins.</p>;
   }
   if (plugins.isPending && !plugins.data) {
-    return <p role="status" className="font-mono text-[11px] text-faint">{LABEL}: loading…</p>;
+    return <p role="status" className="text-[13px] text-faint">{LABEL}: loading…</p>;
   }
   const card = plugins.data?.find(/** The workflow card. */ (each) => each.plugin === REFINEMENT_PLUGIN);
   if (!card) return null;
   const pick = card.roles?.find(/** One pick for planner and builder. */ (role) => role.role === REFINEMENT_ROLE);
   const agentSummary = [pick?.agent, pick?.pickedModel ?? pick?.model].filter(Boolean).join(" · ");
   return (
-    <p className="flex flex-wrap items-center gap-1.5 font-mono text-[11.5px]">
+    <p className="flex flex-wrap items-center gap-1.5 wrap-anywhere text-[13px]">
       <span className="text-muted">{LABEL}:</span>
       {card.launch === "off" ? (
         <span className="text-muted">Off</span>

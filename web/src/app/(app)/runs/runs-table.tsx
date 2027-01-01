@@ -191,7 +191,7 @@ export function RunsTable({
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Search
           <input
-            className="rounded border border-border bg-elev px-2 py-1 text-[12px] text-text"
+            className="rounded border border-field-border bg-elev px-2 py-1 text-[12px] text-text"
             value={search}
             placeholder="task, agent, model"
             onChange={(event) => narrow(() => setSearch(event.target.value))}
@@ -201,7 +201,7 @@ export function RunsTable({
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Status
           <select
-            className="input rounded border border-border bg-elev px-2 py-1 text-[12px] text-text"
+            className="input rounded border border-field-border bg-elev px-2 py-1 text-[12px] text-text"
             value={status}
             onChange={(event) =>
               narrow(() => setStatus(event.target.value as RunStatus | ""))
@@ -219,7 +219,7 @@ export function RunsTable({
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Since
           <select
-            className="input rounded border border-border bg-elev px-2 py-1 text-[12px] text-text"
+            className="input rounded border border-field-border bg-elev px-2 py-1 text-[12px] text-text"
             value={String(sinceHours ?? "")}
             onChange={(event) =>
               narrow(() => {

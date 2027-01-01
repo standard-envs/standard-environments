@@ -256,9 +256,12 @@ it("removes a task only after confirming, then saves without it", async () => {
   renderDetail();
   await chooseRowAction(user, "task-1-fork", "Remove from benchmark");
   expect(rowNames()).toEqual(["task-1-fork", "task-2-fork"]);
-  await user.click(screen.getByRole("button", { name: "Remove task-1-fork" }));
+  const remove = screen.getByRole("button", { name: "Remove task-1-fork" });
+  expect(remove).toHaveClass("bg-danger", "text-danger-foreground");
+  await user.click(remove);
 
   expect(rowNames()).toEqual(["task-2-fork"]);
+  expect(order).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Save order" }));
   expect(order).toHaveBeenCalledWith(
     BENCHMARK_ID,
@@ -679,7 +682,9 @@ it("rereads the repositories after an archive, so the freed one can hold a new b
   const { client } = renderDetail();
   const invalidate = vi.spyOn(client, "invalidateQueries");
   await chooseHeader(user, "Archive…");
-  await user.click(screen.getByRole("button", { name: "Archive" }));
+  const archive = screen.getByRole("button", { name: "Archive" });
+  expect(archive).toHaveClass("bg-danger", "text-danger-foreground");
+  await user.click(archive);
 
   await waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith(

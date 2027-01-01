@@ -386,7 +386,7 @@ function FilterBar({
           aria-label="Filter by tool"
           value={tool ?? ""}
           onChange={(event) => onTool(event.target.value || null)}
-          className="h-6 max-w-[190px] rounded-[5px] border border-border bg-elev px-1.5 font-mono text-[11px] text-muted"
+          className="h-6 max-w-[190px] rounded-[5px] border border-field-border bg-elev px-1.5 font-mono text-[11px] text-muted"
         >
           <option value="">all tools</option>
           {run.tools.map((t) => (
@@ -403,7 +403,7 @@ function FilterBar({
         onChange={(event) => onQuery(event.target.value)}
         placeholder="search steps, args, results…"
         aria-label="Search trajectory"
-        className="h-6 min-w-[150px] flex-1 rounded-[5px] border border-border bg-elev px-2 font-mono text-[11px] text-text placeholder:text-faint"
+        className="h-6 min-w-[150px] flex-1 rounded-[5px] border border-field-border bg-elev px-2 font-mono text-[11px] text-text placeholder:text-faint"
       />
 
       <span className="shrink-0 font-mono text-[10.5px] text-faint">

@@ -72,7 +72,7 @@ function GatewayCallDeletion({ userId }: { userId: string }) {
         {!request.isPending && deletion.data?.pending && <span role="status" className="text-warn">Deleting saved call records…</span>}
         {!pending && deletion.data?.requested && <span role="status" className="text-ok">Deletion complete</span>}
         {!confirming ? (
-          <Button size="sm" variant="danger" disabled={disabled} onClick={() => {
+          <Button size="sm" variant="danger-soft" disabled={disabled} onClick={() => {
             request.reset();
             setConfirmGeneration(deletion.data?.generation);
           }}>Delete saved call records…</Button>

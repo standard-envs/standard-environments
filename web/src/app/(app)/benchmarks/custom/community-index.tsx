@@ -15,7 +15,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 
 import { CampaignStart, startableBenchmarks } from "../campaign-start";
 
-const controlClass = "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent";
+const controlClass = "w-full rounded-md border border-field-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent";
 
 /** Community Benchmarks: the custom benchmarks an admin published, open to every
     signed-in account to read, run and fork. */

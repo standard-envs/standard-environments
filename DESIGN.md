@@ -243,20 +243,20 @@ Controls use 8px corners, paper cards and panels 12px, chrome cards, sheets and 
 
 ### Buttons
 
-STA-2061 moves the shared `Button`, `Chip` and `.button-*` classes to this section.
+Use `Button` with `variant="secondary"` for blue text. The older `.button-secondary` class uses the neutral default colors.
 
 - **Shape:** full pill, 28px tall, 11px side padding, 13px semibold text. No border, shadow or lift; hover changes the fill only.
 - **Primary:** Signal Blue fill, near-white label. The one main action in a view.
 - **Secondary:** Fill 2 with Signal Blue Text. A step that moves the work on, such as Setup or Choose files.
 - **Default:** Fill 2 with Ink. Everything else, such as Change or Retry.
 - **Ghost:** no fill, Muted text, a fill on hover. Cancel, Keep and icon buttons.
-- **Danger soft:** pale red fill with dark red text. The first click of a removal.
-- **Danger:** Danger Red fill, near-white label. The click that confirms it.
+- **Danger soft:** pale red fill with dark red text. Use it for the first click that opens a confirmation and for the reversible Unlink action on a workflow repository.
+- **Danger:** Danger Red fill, near-white label. Use it to confirm a destructive action or perform one immediately, such as removing a member from a task org.
 - **Focus:** a 2px Signal Blue outline, offset 1px.
 
 ### Chips
-- **Style:** full pill, the tone's text on its 10% wash, no border or shadow, 10.5px medium text.
-- **Tones:** neutral, accent, ok, warn, err, model and cost.
+- **Style:** full pill, the tone's text on a soft fill, no border or shadow, 10.5px medium text.
+- **Tones:** neutral, accent, ok, warn, err, model, cost, taxonomy and tool.
 
 ### Cards / Containers
 - **Chrome card:** Card fill, the hairline, 16px corners, 20px padding. For controls, tables and lists. Its border is transparent, so a card that needs a tone can take a border color.

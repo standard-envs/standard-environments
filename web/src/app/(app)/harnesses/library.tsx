@@ -114,7 +114,7 @@ export function HarnessLibrary() {
               setQuery(event.target.value);
               setOffset(0);
             }}
-            className="ml-auto rounded-lg border border-border bg-bg px-3 py-2 text-sm"
+            className="ml-auto rounded-lg border border-field-border bg-bg px-3 py-2 text-sm"
           />
         </div>
         {(error || (!mine && catalog.error) || (mine && versions.error)) && (

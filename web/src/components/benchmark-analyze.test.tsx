@@ -204,7 +204,7 @@ it("launches one analysis per selected public run, from SE Analyze", async () =>
   expect(screen.getByPlaceholderText("Filter task, version, model or date…")).toHaveClass("input", "h-8", "w-full", "sm:w-72");
   expect(screen.getByRole("button", { name: "Run SE Analyze (2)" })).toHaveClass("h-8", "bg-accent");
   for (const name of ["Compare SE Analyze reports", "Refresh"]) {
-    expect(screen.getByRole("button", { name })).toHaveClass("h-8", "bg-elev", "text-text");
+    expect(screen.getByRole("button", { name })).toHaveClass("h-8", "rounded-full", "bg-default", "text-text");
   }
   await clickWhenEnabled("Run SE Analyze (2)");
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));

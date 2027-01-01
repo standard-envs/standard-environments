@@ -391,7 +391,7 @@ it("retries failed image loads a bounded number of times and offers manual retry
 
 it("styles the media reveal and retry controls as buttons", /** Check button styling on every control a reader clicks on a media block. */ () => {
   /** Expect the shared button styling, never a text link's underline. */
-  const looksLikeAButton = (element: HTMLElement) => { expect(element).toHaveClass("inline-flex", "border"); expect(element).not.toHaveClass("underline"); };
+  const looksLikeAButton = (element: HTMLElement) => { expect(element).toHaveClass("inline-flex", "rounded-full", "bg-default"); expect(element).not.toHaveClass("underline"); };
   const { container } = render(<DocsBlocks blocks={[
     { id: "image-hidden", type: "image", props: { url: `/api/ge/docs/images/${"d".repeat(64)}`, name: "hidden.png", showPreview: false } },
     { id: "video-hidden", type: "video", props: { url: `/api/ge/docs/videos/${"e".repeat(64)}`, name: "clip.mp4", showPreview: false }, children: [] },

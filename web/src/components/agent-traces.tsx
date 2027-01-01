@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -22,7 +23,7 @@ import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
-import { formatRelative } from "@/lib/utils";
+import { cn, formatRelative } from "@/lib/utils";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { TraceDropZone } from "./trace-drop-zone";
@@ -36,7 +37,7 @@ import {
 } from "./workflow-keys";
 import { useWorkflowLanes } from "./use-workflow-lanes";
 import { WorkflowProxyLine } from "./workflow-proxy-line";
-import { counted, RefinementNotice, useWorkflowRefinement, WorkflowRefinementLine } from "./workflow-refinement";
+import { counted, RefinementNotice, useWorkflowRefinement, WorkflowRefinementLine, WorkflowStatus } from "./workflow-refinement";
 import { WorkflowRepository } from "./workflow-repository";
 import { accessErrorStatus } from "./workflow-setting-field";
 
@@ -53,14 +54,14 @@ export function TraceStatusChip({ status }: { status: TraceStatus }) {
   return <Chip tone={STATUS_TONE[status]}>{status}</Chip>;
 }
 
-/** The section's card and heading, with the workflow count once it is known. */
+/** The section's heading, with the workflow count once it is known. */
 function TracesSection({ count, action, children }: { count?: number; action?: ReactNode; children: ReactNode }) {
   return (
-    <section data-docs-target="tasks-agent-traces" tabIndex={-1} aria-label="Workflows list" className="surface-card mb-4 overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
-        <span className="section-label">Workflows</span>
-        {count === undefined ? null : <span className="font-mono text-[10.5px] text-faint">{count}</span>}
-        {action ? <div className="ml-auto">{action}</div> : null}
+    <section data-docs-target="tasks-agent-traces" tabIndex={-1} aria-label="Workflows list" className="mb-4 min-w-0 space-y-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-[22px] font-semibold">Workflows</h2>
+        {count === undefined ? null : <span className="font-mono text-sm tabular-nums text-muted">{count}</span>}
+        {action ? <div className="ml-auto min-w-0">{action}</div> : null}
       </div>
       {children}
     </section>
@@ -194,17 +195,17 @@ export function AgentTraces() {
         />
       }
     >
-      <div className="px-4 pt-2 empty:hidden"><WorkflowProxyLine /></div>
+      <div className="-mt-3 empty:hidden"><WorkflowProxyLine /></div>
       {/* Drawn here, not in a panel: a panel can close, and a row can go on a 404. */}
       {slot.step === "shown" ? <OneTimeKeyNotice shownKey={slot.secret} onDismiss={() => { createKey.reset(); freeSlot(); }} /> : null}
       {createdWorkflow ? (
-        <div className="border-b border-border-soft px-4 pb-3 pt-1">
+        <div className="surface-card p-4">
           {setupPanel(createdWorkflow, () => setCreatedWorkflow(null))}
         </div>
       ) : null}
       {/* A failed re-read keeps the workflows it showed, as My tasks' other lists do. */}
       {folders.isError ? (
-        <p role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3 font-mono text-[11.5px] text-err">
+        <p role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3 text-sm text-err">
           Could not load your workflows.
           <button type="button" className="button-secondary" onClick={() => void folders.refetch()}>
             Retry
@@ -214,10 +215,10 @@ export function AgentTraces() {
       {folders.data ? <TraceDropZone folders={folders.data} userId={identity.userId} /> : null}
       <RefinementNotice userId={identity.userId} />
       {folders.data?.length === 0 ? (
-        <p className="px-4 py-3 font-mono text-[11px] text-faint">No workflows yet.</p>
+        <p className="px-4 py-3 text-sm text-faint">No workflows yet.</p>
       ) : null}
       {folders.data?.length ? (
-        <ul className="divide-y divide-border-soft">
+        <ul className="surface-card divide-y divide-border-soft">
           {folders.data.map((folder) => (
             <TraceFolderRow
               key={folder.folder_id}
@@ -257,7 +258,7 @@ function WorkflowSummary({
   const lanes = useWorkflowLanes(workflowId, userId);
   if (lanes.isError && !lanes.data) {
     return (
-      <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+      <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-err">
         Could not load this workflow&apos;s lanes.
         <button type="button" className="button-secondary" onClick={() => void lanes.refetch()}>
           Retry
@@ -265,7 +266,7 @@ function WorkflowSummary({
       </p>
     );
   }
-  if (!lanes.data) return <p className="font-mono text-[11px] text-faint">Loading lanes…</p>;
+  if (!lanes.data) return <p className="text-sm text-faint">Loading lanes…</p>;
   const totalRuns = lanes.data.reduce((sum, lane) => sum + lane.runs, 0);
   const parts: string[] = [];
   if (lanes.data.length > 0) {
@@ -276,9 +277,9 @@ function WorkflowSummary({
   const text = withRefinement && parts.length > 0 ? `Stored: ${body}` : body;
   return (
     <div className="space-y-1">
-      <p className="font-mono text-[11px] text-faint">{text}</p>
+      <p className={cn("text-xs text-faint", parts.length > 0 && "font-mono tabular-nums")}>{text}</p>
       {lanes.isError ? (
-        <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+        <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-err">
           Could not refresh this workflow&apos;s lanes.
           <button type="button" className="button-secondary" onClick={() => void lanes.refetch()}>
             Retry
@@ -332,13 +333,13 @@ function TraceFolderRow({
   let folderAlert: ReactNode = null;
   if (accessStatus === 401 || accessStatus === 403) {
     folderAlert = (
-      <p role="alert" className="font-mono text-[11.5px] text-err">
+      <p role="alert" className="text-sm text-err">
         You don&apos;t have access to this workflow.
       </p>
     );
   } else if (detail.isError) {
     folderAlert = (
-      <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+      <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-err">
         Could not load this workflow.
         <button type="button" className="button-secondary" onClick={() => void detail.refetch()}>
           Retry
@@ -347,21 +348,24 @@ function TraceFolderRow({
     );
   }
   return (
-    <li aria-label={folder.name} className="px-4 py-3">
-      <div className="mb-1.5 flex flex-wrap items-center gap-2">
-        <h3 className="mr-auto text-[13px] font-medium">
-          <Link className="text-accent hover:underline" href={workflowHref(folder.folder_id)}>
-            {folder.name}
-          </Link>
-        </h3>
+    <li aria-label={folder.name} className="min-w-0 p-4 sm:p-5">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <div className="mr-auto flex min-w-0 flex-wrap items-center gap-3">
+          <h3 className="min-w-0 wrap-anywhere text-base font-semibold">
+            <Link className="text-accent hover:underline" href={workflowHref(folder.folder_id)}>
+              {folder.name}
+            </Link>
+          </h3>
+          {!deletion.deleting && refinement?.records.workflow ? <WorkflowStatus workflow={refinement.records.workflow} /> : null}
+        </div>
         {setup && !deletion.deleting ? (
           <Button
             type="button"
-            size="sm"
+            variant="secondary"
             aria-expanded={setupOpen}
             onClick={() => setSetupOpen((open) => !open)}
           >
-            Setup
+            <SlidersHorizontal aria-hidden size={14} /> Setup
           </Button>
         ) : null}
         <WorkflowManage
@@ -374,7 +378,7 @@ function TraceFolderRow({
       {setup && setupOpen && !deletion.deleting ? <div className="mb-2">{setup}</div> : null}
       {deletion.deleting ? null : (
         <>
-          {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
+          {refinement ? <WorkflowRefinementLine refinement={refinement} statusInHeading /> : null}
           {folderAlert}
           {data?.refinement ? (
             <WorkflowRepository
@@ -403,8 +407,8 @@ export function TraceGroupRow({ group }: { group: TraceGroup }) {
   return (
     <li aria-label={group.label} className="flex flex-wrap items-center gap-2">
       <span className="text-[12.5px] font-medium">{group.label}</span>
-      <span className="font-mono text-[10.5px] text-muted">{group.source}</span>
-      <span className="font-mono text-[10.5px] text-faint">
+      <span className="text-xs text-muted">{group.source}</span>
+      <span className="font-mono text-xs tabular-nums text-faint">
         {group.lane_count === 1 ? "1 lane" : `${group.lane_count} lanes`} · {formatRelative(group.uploaded_at)}
       </span>
       <TraceStatusChip status={group.status} />

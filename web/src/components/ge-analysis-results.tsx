@@ -217,7 +217,7 @@ export function GEAnalysisResults({ analysisId, place, filePanel }: {
           <Figure label="Error cause classified" value={`${classified}/${rows.length}`} />
           <Figure label="Executions analyzed" value={String(rows.length)} />
         </dl>
-        <ReportSection id={`${uid}-patterns`} title="Patterns" aside={<select aria-label="Analysis finding" className="rounded-md border border-border bg-panel px-2 py-1.5 text-sm text-text" value={field} onChange={(e) => setField(e.target.value)}>{PATTERN_FIELDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>}>
+        <ReportSection id={`${uid}-patterns`} title="Patterns" aside={<select aria-label="Analysis finding" className="rounded-md border border-field-border bg-panel px-2 py-1.5 text-sm text-text" value={field} onChange={(e) => setField(e.target.value)}>{PATTERN_FIELDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>}>
           <ul className="space-y-2.5">{counts.slice(0, 12).map(([label, count], index) => <li key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-sm">
             <span className="truncate text-text" title={label}>{label.replaceAll("_", " ")}</span>
             <span className="tabular-nums text-muted">{count} of {rows.length}</span>

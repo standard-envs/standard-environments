@@ -15,7 +15,7 @@ const LIFECYCLE_LABELS = {
   errored: "Errored", timed_out: "Timed out", unknown: "Unknown lifecycle",
 } as const;
 const SHELL_MIX = new Set(["read", "search", "run"]);
-export const workflowSelect = "max-w-full rounded border border-border bg-panel px-2 py-1 text-sm text-accent";
+export const workflowSelect = "max-w-full rounded border border-field-border bg-panel px-2 py-1 text-sm text-accent";
 
 /** A metric family shared by the seat, role and step tables. */
 export function MetricGroup({ group, choose }: { group: ActorMeasureGroup; choose: (value: ActorMeasureGroup) => void }) {

@@ -147,7 +147,8 @@
 /* The hairline in the shadow is a paper card's edge, so its own border takes no color. */
 .paper.paper { border-color: transparent; }
 
-/* Code on paper keeps a dark editor surface, so a fenced block reads as code rather than as more white page. */
+/* Code on paper keeps a dark editor surface.
+   Review note (#5275) — @heroui/styles@3.2.9 defines --snow and --eclipse in themes/default/variables.css:14–15. */
 .paper pre { background: var(--eclipse); color: var(--snow); border: 0; border-radius: 8px; padding: 12px 16px; font-size: 13px; line-height: 1.6; }
 
 .report .markdown-heading { margin-top: 1.4em; margin-bottom: 0.4em; font-weight: 600; color: var(--text); }
@@ -173,6 +174,7 @@
   --color-elev2: var(--elev2);
   --color-border: var(--border);
   --color-border-soft: var(--border-soft);
+  --color-field-border: var(--field-border);
   --color-text: var(--text);
   --color-muted: var(--muted);
   --color-faint: var(--faint);
@@ -344,32 +346,32 @@
   .button-primary,
   .button-secondary {
     display: inline-flex;
-    min-height: 30px;
+    min-height: 28px;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius);
-    padding: 5px 11px;
-    font-size: 12px;
-    font-weight: 650;
-    transition: 140ms ease;
+    border-radius: 9999px;
+    padding: 0 11px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 100ms ease;
   }
 
   .button-primary {
-    border: 1px solid var(--accent);
     background: var(--accent);
     color: var(--accent-fg);
   }
 
   .button-secondary {
-    border: 1px solid var(--border);
-    background: var(--elev);
+    background: var(--default);
     color: var(--text);
   }
 
-  .button-primary:hover,
+  .button-primary:hover {
+    background: var(--accent-hover);
+  }
+
   .button-secondary:hover {
-    transform: translateY(-1px);
-    border-color: var(--accent);
+    background: var(--default-hover);
   }
 
   main table tbody tr {

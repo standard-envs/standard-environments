@@ -414,7 +414,7 @@
         },
         {
           "type": "text",
-          "text": " has a tile of its own below the plugins, with the same ",
+          "text": " is the last tile in the Plugins grid, with the same ",
           "styles": {}
         },
         {

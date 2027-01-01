@@ -322,7 +322,7 @@ function LaneList({
       ) : null}
       {shown.length > 0 ? <LaneLegend /> : null}
       {shown.length > 0 ? (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border-soft">
           {shown.map(({ name, lane }) => (
             <WorkflowLaneRow
               key={name}

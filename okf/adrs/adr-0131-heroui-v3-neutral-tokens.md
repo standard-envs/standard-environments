@@ -43,6 +43,9 @@ Design & Navigation Refresh Plan (HeroUI v3)" on 2027-01-01, with HeroUI's near-
    `text-accent` and `text-danger` read `--accent-soft-foreground` and `--err`, through
    `--text-color-*` in `@theme`. CSS that colors text or icons uses those variables directly.
 5. **Surfaces are flat.** A card is a fill and HeroUI's hairline shadow.
+6. **Buttons and chips are pills.** In `ui/button.tsx`, secondary actions use blue text on
+   the same gray fill as neutral actions. A soft danger button uses a 10% red wash on hover
+   to keep its label legible on dark surfaces.
 
 ## Consequences
 

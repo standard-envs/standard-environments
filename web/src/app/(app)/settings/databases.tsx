@@ -100,7 +100,7 @@ function DatabaseRow({
         {step === "view" ? (
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => go("form")}>Change</Button>
-            <Button size="sm" variant="danger" onClick={() => go("removal")}>Remove</Button>
+            <Button size="sm" variant="danger-soft" onClick={() => go("removal")}>Remove</Button>
           </div>
         ) : null}
       </div>

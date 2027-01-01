@@ -212,7 +212,7 @@ function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; p
       ) : (
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => go("form")}>Change</Button>
-          <Button variant="danger" onClick={() => go("removal")}>Remove</Button>
+          <Button variant="danger-soft" onClick={() => go("removal")}>Remove</Button>
         </div>
       )}
       {save.isSuccess ? <p role="status" className="text-[11px] text-ok">Saved.</p> : null}

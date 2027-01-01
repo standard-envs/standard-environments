@@ -151,7 +151,7 @@ export function CommandPalette() {
               runAt(selected);
             }
           }}
-          className="w-full border-b border-border bg-transparent px-4 py-4 text-[15px] text-text outline-none"
+          className="w-full border-b border-field-border bg-transparent px-4 py-4 text-[15px] text-text outline-none"
         />
         <div
           id="command-palette-options"

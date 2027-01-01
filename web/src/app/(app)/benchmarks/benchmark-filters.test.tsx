@@ -66,6 +66,7 @@ it("sends one ranked search with no task-search flag, whatever a legacy link say
   window.history.replaceState(null, "", "/benchmarks?q=health&search_tasks=false");
   mount();
   const input = screen.getByRole("searchbox", { name: "Search benchmarks" });
+  expect(input).toHaveClass("border-field-border");
   await waitFor(() => expect(ranked.useRankedBenchmarkSearch).toHaveBeenLastCalledWith(
     identityStore.PRESETS.contributor.userId, expect.objectContaining({ q: "health", filters: expect.objectContaining({ domain: [], capability: [] }) }), true,
   ));
