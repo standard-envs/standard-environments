@@ -2181,6 +2181,7 @@ export type EvalArtifactSection = (typeof ARTIFACT_SECTIONS)[number];
 export const ARTIFACT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
 
 const artifactSectionSchema = z.enum(ARTIFACT_SECTIONS);
+const artifactRevisionPattern = /^[0-9a-f]{64}$/;
 const artifactFileEntrySchema = z.object({
   bytes: countSchema,
   sha256: z.string(),
@@ -2215,12 +2216,12 @@ const artifactListSchema = z.object({
 const artifactManifestSchema = z.object({
   schema_version: z.number(),
   section: artifactSectionSchema,
-  id: z.string(),
+  id: z.string().regex(ARTIFACT_ID_PATTERN),
   name: z.string(),
   description: z.string(),
   source: z.record(z.string(), z.unknown()).default({}),
   privacy: z.record(z.string(), z.unknown()).default({}),
-  revision: z.string(),
+  revision: z.string().regex(artifactRevisionPattern),
   file_count: countSchema,
   total_bytes: countSchema,
   created_at: z.string(),
@@ -2336,7 +2337,9 @@ export function isArtifactSection(value: string | null | undefined): value is Ev
 
 /** Build the revision-pinned CLI pull command for a saved artifact. */
 export function evalArtifactPullCommand(section: EvalArtifactSection, id: string, revision: string): string {
-  return `se eval pull ${section} ${id} --revision ${revision}`;
+  /** Render a POSIX shell argument as a single word. */
+  const word = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+  return `se eval pull ${word(section)} ${word(id)} --revision ${word(revision)}`;
 }
 
 /** Convert a manifest file map into sorted entries preserving executable flags. */
@@ -2401,6 +2404,9 @@ export async function fetchEvalArtifact(
 ): Promise<EvalArtifactManifest> {
   const path = `/refinement/eval-artifacts/${encodeURIComponent(section)}/${encodeURIComponent(id)}`;
   const document = artifactManifestSchema.parse(await datasetJson(path, signal));
+  if (document.section !== section || document.id !== id) {
+    throw new Error("The artifact manifest does not match the requested artifact.");
+  }
   return {
     schemaVersion: document.schema_version,
     section: document.section,

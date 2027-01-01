@@ -2102,7 +2102,7 @@ it("reads saved eval artifact list, manifest with both pack tables, and file pre
   expect(preview.text).toBe("{\"ok\":true}");
 
   expect(evalArtifactPullCommand("state-packs", "pack.v1", ARTIFACT_REV)).toBe(
-    `se eval pull state-packs pack.v1 --revision ${ARTIFACT_REV}`,
+    `se eval pull 'state-packs' 'pack.v1' --revision '${ARTIFACT_REV}'`,
   );
   expect(isArtifactSection("eval-builds")).toBe(true);
   expect(isArtifactSection("bogus")).toBe(false);

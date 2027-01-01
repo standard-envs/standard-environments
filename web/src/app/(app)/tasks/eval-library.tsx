@@ -189,11 +189,10 @@ function EvalLibraryViews({ userId }: { userId: string }) {
 
   return (
     <>
-      <div role="tablist" aria-label="Eval library views" className="flex items-center gap-4 border-b border-border-soft">
+      <div role="group" aria-label="Eval library views" className="flex items-center gap-4 border-b border-border-soft">
         <button
           type="button"
-          role="tab"
-          aria-selected={nav.view === "tasks"}
+          aria-pressed={nav.view === "tasks"}
           className={cn(tabClass, nav.view === "tasks" ? activeTab : idleTab)}
           onClick={() => updateNav("tasks", undefined, undefined)}
         >
@@ -201,8 +200,7 @@ function EvalLibraryViews({ userId }: { userId: string }) {
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={nav.view === "artifacts"}
+          aria-pressed={nav.view === "artifacts"}
           className={cn(tabClass, nav.view === "artifacts" ? activeTab : idleTab)}
           onClick={() => updateNav("artifacts", nav.section, nav.selected)}
         >

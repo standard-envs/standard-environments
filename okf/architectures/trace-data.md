@@ -996,7 +996,8 @@ sentence or a code (`request_conflict`, `artifact_unavailable`, `artifact_in_use
 
 Inside `/tasks?section=eval-library`, `EvalLibrary` (`eval-library.tsx`, STA-2073) keeps
 **Tasks** as the default view and adds a URL-synced **Saved artifacts** view
-(`view=artifacts`, optional `artifactSection` and `artifact=<section>/<id>`) backed by
+(`view=artifacts`, optional `artifactSection` and `artifact=<section>/<id>`) using two
+buttons whose pressed state identifies the current view. The view is backed by
 `EvalArtifacts` (`eval-artifacts.tsx`) and `refinement-client.ts`. Section pills keep
 unfiltered counts while narrowed, manifest detail renders `files` and `scenario_files`
 separately for `state-packs` with a copyable `se eval pull <section> <id> --revision <revision>`
@@ -1004,6 +1005,9 @@ command, and inline previews render API-returned text or `binary`/`truncated`/`w
 states with **Reload manifest** when an initial preview returns 409 or 404. A failed
 manifest reload leaves the preview as it was. A successful reload with the same revision
 retries the selected preview.
+A failed Show more request retries its page cursor. The pull command requires a matching
+manifest section and ID and a 64-digit lowercase hexadecimal revision. It quotes each
+selector as a shell argument.
 `refinement_evals:<user_id>` refreshes the list and open manifest. The preview key includes
 the selected file's revision and sits outside that refresh. If an explicit preview refetch
 fails and leaves cached data, the preview stays visible with **Retry**.

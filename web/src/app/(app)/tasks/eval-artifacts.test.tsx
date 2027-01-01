@@ -151,19 +151,21 @@ it("keeps Tasks as default, switches to Saved artifacts with URL sync, and has n
   const user = userEvent.setup();
   renderLibrary();
 
-  const tasksTab = await screen.findByRole("tab", { name: "Tasks" });
-  const artifactsTab = screen.getByRole("tab", { name: "Saved artifacts" });
-  expect(tasksTab).toHaveAttribute("aria-selected", "true");
-  expect(artifactsTab).toHaveAttribute("aria-selected", "false");
+  const views = await screen.findByRole("group", { name: "Eval library views" });
+  const tasksTab = within(views).getByRole("button", { name: "Tasks" });
+  const artifactsTab = within(views).getByRole("button", { name: "Saved artifacts" });
+  expect(tasksTab).toHaveAttribute("aria-pressed", "true");
+  expect(artifactsTab).toHaveAttribute("aria-pressed", "false");
   expect(await screen.findByText("No eval library tasks yet.")).toBeVisible();
   expect(calls.some((call) => call.pathname === "/refinement/eval-artifacts")).toBe(false);
 
-  await user.click(artifactsTab);
-  expect(artifactsTab).toHaveAttribute("aria-selected", "true");
+  artifactsTab.focus();
+  await user.keyboard("[Space]");
+  expect(artifactsTab).toHaveAttribute("aria-pressed", "true");
   expect(new URLSearchParams(window.location.search).get("view")).toBe("artifacts");
   expect(await screen.findByText("Demo Pack")).toBeVisible();
   expect(screen.getByText("Checkout plan")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Save/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Save\b/i })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Delete/i })).not.toBeInTheDocument();
 
   await user.click(tasksTab);
@@ -172,9 +174,11 @@ it("keeps Tasks as default, switches to Saved artifacts with URL sync, and has n
 });
 
 it("filters by section with unfiltered counts, searches by query, and paginates with Show more", async () => {
+  let nextPageAvailable = false;
   const calls = mockBackend((pathname, params) => {
     if (pathname === "/refinement/eval-artifacts") {
       if (params.get("before") === "cursor-1") {
+        if (!nextPageAvailable) return { status: 503, body: { detail: UNAVAILABLE } };
         return {
           body: rawListPage([rawSummary({ section: "eval-plans", id: "plan-2", name: "Older plan" })], { next: null }),
         };
@@ -217,8 +221,12 @@ it("filters by section with unfiltered counts, searches by query, and paginates 
   expect(within(sectionGroup).getByRole("button", { name: /State packs\s*1/ })).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "Show more" }));
+  expect(await screen.findByText("Could not load more saved artifacts.")).toBeVisible();
+  expect(screen.getByText("Checkout plan")).toBeVisible();
+  nextPageAvailable = true;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Older plan")).toBeVisible();
-  expect(calls.some((call) => call.params.get("before") === "cursor-1")).toBe(true);
+  expect(calls.filter((call) => call.params.get("before") === "cursor-1")).toHaveLength(2);
 
   const search = screen.getByRole("searchbox", { name: "Search saved artifacts" });
   await user.type(search, "checkout{Enter}");
@@ -286,7 +294,7 @@ it("shows separate files and scenario_files tables, previews text/binary/truncat
   expect(within(scenarioSection).getByText("scenario/advance.sh")).toBeVisible();
   expect(within(scenarioSection).getByText("executable")).toBeVisible();
 
-  const expectedCmd = `se eval pull state-packs demo-pack --revision ${REV_ONE}`;
+  const expectedCmd = `se eval pull 'state-packs' 'demo-pack' --revision '${REV_ONE}'`;
   expect(screen.getByText(expectedCmd)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Copy command" }));
   expect(writeText).toHaveBeenCalledWith(expectedCmd);
@@ -341,7 +349,7 @@ it("offers one-click Reload manifest on 409 file preview conflict and updates re
   ).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "Reload manifest" }));
-  expect(await screen.findByText(`se eval pull state-packs demo-pack --revision ${REV_TWO}`)).toBeVisible();
+  expect(await screen.findByText(`se eval pull 'state-packs' 'demo-pack' --revision '${REV_TWO}'`)).toBeVisible();
   expect(await screen.findByText("updated text")).toBeVisible();
 });
 
@@ -504,6 +512,24 @@ it("recovers from 503 and 404 errors and refreshes live on refinement_evals even
   expect(await screen.findByText("Demo Pack Refreshed")).toBeVisible();
 });
 
+it.each([
+  { section: "eval-plans" },
+  { id: "other-pack" },
+  { revision: "unverified revision" },
+])("withholds a pull command for an invalid manifest (%o)", async (override) => {
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") return { body: rawListPage([rawSummary()]) };
+    if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack") {
+      return { body: rawPackManifest(override) };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifact=state-packs/demo-pack");
+
+  expect(await screen.findByText("Could not load this artifact.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
+});
+
 it("ignores invalid artifact URL parameters safely", async () => {
   const calls = mockBackend((pathname) => {
     if (pathname === "/refinement/eval-artifacts") return { body: rawListPage([]) };
@@ -556,5 +582,5 @@ it("keeps artifact IDs containing .. open when clicked and on deep links", async
   await user.click(await screen.findByRole("button", { name: /Dotted Plan/ }));
   expect(new URLSearchParams(window.location.search).get("artifact")).toBe(`eval-plans/${dottedId}`);
   const detail = await screen.findByRole("region", { name: "Artifact detail" });
-  expect(within(detail).getByText(`se eval pull eval-plans ${dottedId} --revision ${REV_ONE}`)).toBeVisible();
+  expect(within(detail).getByText(`se eval pull 'eval-plans' '${dottedId}' --revision '${REV_ONE}'`)).toBeVisible();
 });

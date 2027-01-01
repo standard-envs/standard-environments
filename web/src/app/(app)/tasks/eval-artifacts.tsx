@@ -100,6 +100,8 @@ export function EvalArtifacts({
   };
   /** Re-read the artifact list from the top. */
   const retryList = () => void list.refetch();
+  /** Load or retry the next cursor without discarding loaded pages. */
+  const loadMore = () => void list.fetchNextPage({ cancelRefetch: false });
 
   const pages = list.data?.pages ?? [];
   const items = pages.flatMap((page) => page.items);
@@ -144,14 +146,14 @@ export function EvalArtifacts({
           </p>
         )}
         {list.isFetchNextPageError ? (
-          <Failure text="Could not load more saved artifacts." onRetry={retryList} />
+          <Failure text="Could not load more saved artifacts." onRetry={loadMore} />
         ) : null}
         {list.hasNextPage ? (
           <button
             type="button"
             className="button-secondary justify-self-start"
             disabled={list.isFetching}
-            onClick={() => void list.fetchNextPage({ cancelRefetch: false })}
+            onClick={loadMore}
           >
             Show more
           </button>
