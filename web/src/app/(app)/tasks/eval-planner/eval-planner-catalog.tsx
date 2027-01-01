@@ -39,24 +39,49 @@ const catalogSummarySchema = z
   .object({ counts: catalogCountsSchema.nullish().transform((value) => value ?? undefined) })
   .passthrough();
 
-const catalogItemSchema = z
-  .object({
-    id: z.string(),
-    name: z.string().nullish().transform((value) => value ?? undefined),
-    source: z.string().nullish().transform((value) => value ?? ""),
-    tier: z.string(),
-    suite: z.string().nullish().transform((value) => value ?? ""),
-    description: z.string().nullish().transform((value) => value ?? ""),
-    interfaces: z.array(z.string()).nullish().transform((value) => value ?? []),
-    storage: z.string().nullish().transform((value) => value ?? ""),
-    requires: z.string().nullish(),
-    action_count: z.number().int().nonnegative().nullish(),
-    tool_count: z.number().int().nonnegative().nullish(),
-    path: z.string().nullish().transform((value) => value ?? ""),
-  })
-  .passthrough();
+interface CatalogItem {
+  readonly id: string;
+  readonly name: string;
+  readonly source: string;
+  readonly tier: string;
+  readonly suite: string;
+  readonly description: string;
+  readonly interfaces: readonly string[];
+  readonly storage: string;
+  readonly requires: string | null;
+  readonly action_count: number | null;
+  readonly tool_count: number | null;
+  readonly path: string;
+}
 
-type CatalogItem = z.infer<typeof catalogItemSchema>;
+/** Normalize an object catalog row into displayable fields, or return null for non-objects. */
+function parseCatalogItem(row: unknown): CatalogItem | null {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+  const raw = row as Record<string, unknown>;
+  const id = typeof raw.id === "string" && raw.id.trim()
+    ? raw.id
+    : typeof raw.name === "string" && raw.name.trim()
+      ? raw.name
+      : "Unknown entry";
+  const count = (value: unknown): number | null =>
+    typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+  return {
+    id,
+    name: typeof raw.name === "string" ? raw.name : "",
+    source: typeof raw.source === "string" ? raw.source : "",
+    tier: typeof raw.tier === "string" ? raw.tier : "",
+    suite: typeof raw.suite === "string" ? raw.suite : "",
+    description: typeof raw.description === "string" ? raw.description : "",
+    interfaces: Array.isArray(raw.interfaces)
+      ? raw.interfaces.filter((value): value is string => typeof value === "string")
+      : [],
+    storage: typeof raw.storage === "string" ? raw.storage : "",
+    requires: typeof raw.requires === "string" ? raw.requires : null,
+    action_count: count(raw.action_count),
+    tool_count: count(raw.tool_count),
+    path: typeof raw.path === "string" ? raw.path : "",
+  };
+}
 
 const catalogSearchSchema = z
   .object({
@@ -66,14 +91,21 @@ const catalogSearchSchema = z
     total_matches: z.number().int().nonnegative(),
     returned: z.number().int().nonnegative().nullish().transform((value) => value ?? undefined),
     counts: catalogCountsSchema.nullish().transform((value) => value ?? undefined),
-    items: z.array(z.unknown()).transform((rows) =>
-      rows.flatMap((row) => {
-        const parsed = catalogItemSchema.safeParse(row);
-        return parsed.success ? [parsed.data] : [];
-      }),
-    ),
+    items: z.array(z.unknown()),
   })
-  .passthrough();
+  .passthrough()
+  .transform((page) => {
+    const items = page.items.flatMap((row) => {
+      const parsed = parseCatalogItem(row);
+      return parsed ? [parsed] : [];
+    });
+    return {
+      ...page,
+      items,
+      rawCount: page.items.length,
+      droppedCount: page.items.length - items.length,
+    };
+  });
 
 type CountKey =
   | "total_indexed"
@@ -167,6 +199,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const catalog = useQuery({
     queryKey: ["eval-planner-catalog", userId],
+    retry: false,
     queryFn: async ({ signal }) => {
       const response = await fetchEvalPlannerCatalog({ signal });
       return catalogSummarySchema.parse(response.catalog);
@@ -175,6 +208,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
   const results = useInfiniteQuery({
     queryKey: ["eval-planner-catalog-search", userId, filters],
     initialPageParam: 0,
+    retry: false,
     queryFn: async ({ pageParam, signal }) => {
       const response = await searchEvalPlannerCatalog(
         {
@@ -189,7 +223,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
       return catalogSearchSchema.parse(response.search);
     },
     getNextPageParam: (page) => {
-      const advance = page.items.length > 0 ? (page.returned ?? page.items.length) : 0;
+      const advance = page.returned ?? page.rawCount;
       return page.has_more && advance > 0 ? page.offset + advance : undefined;
     },
     placeholderData: (previous) => previous,
@@ -214,6 +248,7 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
     statusOf(results.error) === 503;
   const pages = results.data?.pages ?? [];
   const items = pages.flatMap((page) => page.items);
+  const droppedCount = pages.reduce((sum, page) => sum + page.droppedCount, 0);
   const counts = catalog.data?.counts ?? pages[0]?.counts;
   const totalMatches = pages[pages.length - 1]?.total_matches;
 
@@ -239,10 +274,18 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
             onRetry={retrySearch}
           />
         ) : null}
+        {droppedCount > 0 ? (
+          <Failure
+            text={`${droppedCount} catalog ${droppedCount === 1 ? "entry" : "entries"} could not be displayed.`}
+          />
+        ) : null}
         {items.length > 0 ? (
           <TileGrid as="ul" aria-label="Catalog entries">
-            {items.map((item) => (
-              <CatalogTile key={`${item.source || item.tier}:${item.id}`} item={item} />
+            {items.map((item, index) => (
+              <CatalogTile
+                key={`${item.source || item.tier}:${item.tier}:${item.id}:${item.path}:${index}`}
+                item={item}
+              />
             ))}
           </TileGrid>
         ) : (
@@ -289,6 +332,16 @@ function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
   );
 }
 
+/** Return the shared button classes for a tier or backend filter pill. */
+function pillClass(active: boolean): string {
+  return cn(
+    "inline-flex min-w-0 items-baseline gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-[11.5px]",
+    active
+      ? "border-accent bg-accent-dim text-accent"
+      : "border-border bg-panel text-muted hover:border-accent/50 hover:text-text",
+  );
+}
+
 /** Search input and native `aria-pressed` tier and backend filter groups. */
 function CatalogFilters({
   value,
@@ -302,8 +355,6 @@ function CatalogFilters({
   onChange: (next: FilterState) => void;
 }) {
   const [draftQ, setDraftQ] = useState(value.q);
-  const pillBase =
-    "inline-flex min-w-0 items-baseline gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-[11.5px]";
 
   /** Commit the trimmed query string when it differs from the active filter. */
   const commitQ = () => {
@@ -353,12 +404,7 @@ function CatalogFilters({
               key={option.id}
               type="button"
               aria-pressed={active}
-              className={cn(
-                pillBase,
-                active
-                  ? "border-accent bg-accent-dim text-accent"
-                  : "border-border bg-panel text-muted hover:border-accent/50 hover:text-text",
-              )}
+              className={pillClass(active)}
               onClick={() => onChange({ ...value, tier: option.id })}
             >
               <span className="min-w-0 break-words font-medium">{option.label}</span>
@@ -380,12 +426,7 @@ function CatalogFilters({
               key={id}
               type="button"
               aria-pressed={active}
-              className={cn(
-                pillBase,
-                active
-                  ? "border-accent bg-accent-dim text-accent"
-                  : "border-border bg-panel text-muted hover:border-accent/50 hover:text-text",
-              )}
+              className={pillClass(active)}
               onClick={() => onChange({ ...value, backend: id })}
             >
               {label}
@@ -413,7 +454,9 @@ function CatalogTile({ item }: { item: CatalogItem }) {
         {showName ? (
           <span className="min-w-0 break-words text-[12px] text-muted">{item.name}</span>
         ) : null}
-        <span className="min-w-0 break-all font-mono text-[10.5px] text-faint">{item.path}</span>
+        {item.path ? (
+          <span className="min-w-0 break-all font-mono text-[10.5px] text-faint">{item.path}</span>
+        ) : null}
       </div>
 
       {item.description ? (

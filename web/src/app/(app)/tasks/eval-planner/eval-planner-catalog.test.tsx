@@ -367,43 +367,103 @@ it("shows 503 unavailable on initial failure, recovers on retry, and preserves i
   expect(within(screen.getByRole("list", { name: "Catalog entries" })).getByText("fullsend")).toBeVisible();
 });
 
-it("renders valid entries when unrendered counts are omitted or optional metadata is null", async () => {
-  stubPlannerApi({
+it("preserves degraded object rows, alerts on non-object rows, and pages by raw count", async () => {
+  const api = stubPlannerApi({
     catalog: () => ({
       body: {
         format: 1,
-        catalog: { counts: { total_indexed: 1, emulators: 1 } },
+        catalog: { counts: { total_indexed: 3, emulators: 2 } },
       },
     }),
-    search: () => ({
-      body: {
-        format: 1,
-        search: {
-          offset: 0,
-          limit: 60,
-          has_more: false,
-          total_matches: 1,
-          items: [
-            {
-              id: "fullsend",
-              tier: "emulator",
-              path: "examples/mcp-servers/fullsend",
-              description: null,
-              storage: null,
-              interfaces: null,
+    search: (params) => {
+      const offset = Number(params.get("offset") ?? 0);
+      if (offset === 0) {
+        return {
+          body: {
+            format: 1,
+            search: {
+              offset: 0,
+              limit: 60,
+              has_more: true,
+              total_matches: 3,
+              items: [
+                {
+                  id: "fullsend",
+                  tier: "emulator",
+                  path: null,
+                  description: null,
+                  storage: null,
+                  interfaces: null,
+                },
+                { tier: "emulator" },
+                "not-an-object",
+              ],
             },
-            { tier: "emulator" },
-          ],
+          },
+        };
+      }
+      return {
+        body: {
+          format: 1,
+          search: {
+            offset: 3,
+            limit: 60,
+            has_more: false,
+            total_matches: 3,
+            items: [rawItem({ id: "pome", suite: "pome", path: "examples/mcp-servers/pome" })],
+          },
         },
-      },
-    }),
+      };
+    },
   });
 
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
   renderCatalog();
   const list = await screen.findByRole("list", { name: "Catalog entries" });
-  expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+  expect(within(list).getAllByRole("listitem")).toHaveLength(2);
   expect(within(list).getByText("fullsend")).toBeVisible();
-  expect(within(screen.getByRole("group", { name: "Tier" })).getByRole("button", { name: /Full Emulators/ })).toHaveTextContent("1");
+  expect(within(list).getByText("Unknown entry")).toBeVisible();
+  expect(await screen.findByText("1 catalog entry could not be displayed.")).toBeVisible();
+  expect(within(screen.getByRole("group", { name: "Tier" })).getByRole("button", { name: /Full Emulators/ })).toHaveTextContent("2");
+
+  const firstTile = within(list).getAllByRole("listitem")[0]!;
+  expect(firstTile.querySelectorAll("span.font-mono.text-faint")).toHaveLength(0);
+
+  await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+  await waitFor(() => expect(within(list).getByText("pome")).toBeVisible());
+  expect(api.searchCalls.at(-1)?.params).toMatchObject({ offset: "3" });
+  expect(errorSpy).not.toHaveBeenCalled();
+});
+
+it("fails immediately on 503 even with a default QueryClient retry setting", async () => {
+  const api = stubPlannerApi({
+    catalog: () => ({ status: 503, body: { detail: UNAVAILABLE } }),
+    search: () => ({ status: 503, body: { detail: UNAVAILABLE } }),
+  });
+  const client = new QueryClient();
+  /** Query provider wrapper using default React Query retry settings. */
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  render(<EvalPlannerCatalog userId={USER} />, { wrapper: Wrapper });
+  expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
+  expect(api.catalogCalls).toHaveLength(1);
+  expect(api.searchCalls).toHaveLength(1);
+});
+
+it("renders entries sharing source and id across tiers without duplicate key errors", async () => {
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  stubPlannerApi({
+    search: () =>
+      searchEnvelope([
+        rawItem({ id: "github", suite: "fullsend", tier: "emulator", path: "examples/mcp-servers/github-emu" }),
+        rawItem({ id: "github", suite: "mimo", tier: "sim_tool", path: "examples/mcp-servers/github-tool" }),
+      ]),
+  });
+  renderCatalog();
+  const list = await screen.findByRole("list", { name: "Catalog entries" });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+  expect(errorSpy).not.toHaveBeenCalled();
 });
 
 it("does not read catalog routes while refinement is switched off", async () => {
