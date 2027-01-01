@@ -58,7 +58,8 @@ it("lists drifted jobs and pooled run-group analyses on a custom benchmark with 
     `/benchmarks/analyses/${pooled}`,
   ]);
   for (const link of links) {
-    expect(link.className).toContain("border");
+    expect(link).toHaveClass("h-6", "rounded-full", "bg-default", "text-text");
+    expect(link).not.toHaveClass("border");
   }
 });
 
