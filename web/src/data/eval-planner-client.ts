@@ -78,13 +78,15 @@ async function plannerJson(
   throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
 }
 
-/** The shared catalog, as the service returns it. */
-export const evalPlannerCatalogSchema = z.object({ catalog: z.array(z.object({}).passthrough()) }).passthrough();
+/** The shared catalog. The service returns one object. */
+export const evalPlannerCatalogSchema = z
+  .object({ format: z.string(), catalog: z.object({}).passthrough() })
+  .passthrough();
 export type EvalPlannerCatalog = z.infer<typeof evalPlannerCatalogSchema>;
 
-/** One page of a catalog search. */
+/** A catalog search. The service returns the matches under `search`. */
 export const evalPlannerSearchSchema = z
-  .object({ results: z.array(z.object({}).passthrough()) })
+  .object({ format: z.string(), search: z.object({}).passthrough() })
   .passthrough();
 export type EvalPlannerSearch = z.infer<typeof evalPlannerSearchSchema>;
 
@@ -100,42 +102,61 @@ export const evalPlannerSearchInputSchema = z
   .strict();
 export type EvalPlannerSearchInput = z.infer<typeof evalPlannerSearchInputSchema>;
 
-/** A stored draft. Unnamed keys survive so an update sends the server's own fields back. */
+/** A row of the plan list. The version lives on the detail, so a row has none. */
+export const evalPlanSummarySchema = z
+  .object({ id: z.string(), name: z.string() })
+  .passthrough();
+export type EvalPlanSummary = z.infer<typeof evalPlanSummarySchema>;
+
+export const evalPlansResponseSchema = z
+  .object({ format: z.string(), plans: z.array(evalPlanSummarySchema) })
+  .passthrough();
+export type EvalPlansResponse = z.infer<typeof evalPlansResponseSchema>;
+
+/** A stored draft. Unnamed keys survive the parse. */
 export const evalPlanSchema = z
-  .object({
-    id: z.string(),
-    version: z.number(),
-  })
+  .object({ id: z.string(), name: z.string() })
   .passthrough();
 export type EvalPlan = z.infer<typeof evalPlanSchema>;
 
-export const evalPlansResponseSchema = z.object({ plans: z.array(evalPlanSchema) }).passthrough();
-export type EvalPlansResponse = z.infer<typeof evalPlansResponseSchema>;
+/** A draft and the version an edit must send back. */
+export const evalPlanDetailSchema = z
+  .object({ format: z.string(), plan: evalPlanSchema, version: z.number() })
+  .passthrough();
+export type EvalPlanDetail = z.infer<typeof evalPlanDetailSchema>;
 
-/** Fields sent over a stored draft. The service merges them, then rebuilds the rest. */
+/** A graph edit. The service merges it over the stored graph by identity. */
+export const evalPlanGraphSchema = z
+  .object({
+    nodes: z.array(z.object({}).passthrough()),
+    edges: z.array(z.object({}).passthrough()),
+  })
+  .passthrough();
+
+/**
+ * Fields sent over a stored draft.
+ * An omitted field keeps its value, because the service dumps with `exclude_unset`.
+ */
 export const evalPlanUpdateInputSchema = z
   .object({
     request_id: z.string(),
-    expected_version: z.number().int(),
+    expected_version: z.number().int().nonnegative(),
     name: z.string().optional(),
     description: z.string().optional(),
-    base_gym: z.string().optional(),
-    scope_preset: z.string().optional(),
-    goal_text: z.string().optional(),
-    reconvert: z.boolean().optional(),
+    base_gym: z.string().nullable().optional(),
+    notes: z.array(z.string()).optional(),
+    graph: evalPlanGraphSchema.optional(),
   })
   .strict();
 export type EvalPlanUpdateInput = z.infer<typeof evalPlanUpdateInputSchema>;
 
-/** A new draft. The service checks the request id and answers 422 when it refuses one. */
+/** A blank draft. Scope and goal text belong to the scope and convert actions. */
 export const createEvalPlanInputSchema = z
   .object({
     request_id: z.string(),
-    name: z.string().optional(),
+    name: z.string(),
     description: z.string().optional(),
-    base_gym: z.string().optional(),
-    scope_preset: z.string().optional(),
-    goal_text: z.string().optional(),
+    base_gym: z.string().nullable().optional(),
   })
   .strict();
 export type CreateEvalPlanInput = z.infer<typeof createEvalPlanInputSchema>;
@@ -143,13 +164,15 @@ export type CreateEvalPlanInput = z.infer<typeof createEvalPlanInputSchema>;
 export const deleteEvalPlanInputSchema = z
   .object({
     request_id: z.string(),
-    expected_version: z.number().int(),
+    expected_version: z.number().int().nonnegative(),
     confirm: z.literal(true),
   })
   .strict();
 export type DeleteEvalPlanInput = z.infer<typeof deleteEvalPlanInputSchema>;
 
-export const deleteEvalPlanResponseSchema = z.object({ deleted: z.string() }).passthrough();
+export const deleteEvalPlanResponseSchema = z
+  .object({ format: z.string(), deleted: z.string() })
+  .passthrough();
 export type DeleteEvalPlanResponse = z.infer<typeof deleteEvalPlanResponseSchema>;
 
 /** The shared catalog. */
@@ -181,18 +204,20 @@ export async function fetchEvalPlans(options?: EvalPlannerOptions): Promise<Eval
   );
 }
 
-/** One stored draft and its version. */
-export async function fetchEvalPlan(planId: string, options?: EvalPlannerOptions): Promise<EvalPlan> {
-  return evalPlanSchema.parse(await plannerJson(planPath(planId), "GET", undefined, options?.signal));
+/** One stored draft and the version an edit must send back. */
+export async function fetchEvalPlan(planId: string, options?: EvalPlannerOptions): Promise<EvalPlanDetail> {
+  return evalPlanDetailSchema.parse(
+    await plannerJson(planPath(planId), "GET", undefined, options?.signal),
+  );
 }
 
 /** A new draft. */
 export async function createEvalPlan(
   input: CreateEvalPlanInput,
   options?: EvalPlannerOptions,
-): Promise<EvalPlan> {
+): Promise<EvalPlanDetail> {
   const body = createEvalPlanInputSchema.parse(input);
-  return evalPlanSchema.parse(
+  return evalPlanDetailSchema.parse(
     await plannerJson("/refinement/eval-planner/plans", "POST", body, options?.signal),
   );
 }
@@ -202,9 +227,11 @@ export async function updateEvalPlan(
   planId: string,
   input: EvalPlanUpdateInput,
   options?: EvalPlannerOptions,
-): Promise<EvalPlan> {
+): Promise<EvalPlanDetail> {
   const body = evalPlanUpdateInputSchema.parse(input);
-  return evalPlanSchema.parse(await plannerJson(planPath(planId, "/update"), "POST", body, options?.signal));
+  return evalPlanDetailSchema.parse(
+    await plannerJson(planPath(planId, "/update"), "POST", body, options?.signal),
+  );
 }
 
 /** The service's record of the deletion. */

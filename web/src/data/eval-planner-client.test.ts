@@ -16,13 +16,15 @@ import {
 const PLAN = {
   id: "plan-1",
   name: "Draft",
-  version: 4,
   description: "a draft",
   base_gym: "gym",
-  scope_preset: "narrow",
-  goal_text: "ship",
-  extra: { kept: true },
+  graph: { nodes: [], edges: [] },
 };
+
+/** The detail envelope the service returns for a read, a create and an update. */
+function detail(version = 4): unknown {
+  return { format: "page-v1", plan: PLAN, version };
+}
 
 /** Stub `fetch` so the next call gets this status and payload. */
 function answer(status: number, payload: unknown): void {
@@ -65,25 +67,25 @@ describe("assertEvalPlanId", () => {
 });
 
 describe("eval planner client", () => {
-  it("reads the catalog", async () => {
-    answer(200, { catalog: [{ id: "gym", name: "Gym", extra: 1 }] });
+  it("reads the catalog as an object", async () => {
+    answer(200, { format: "page-v1", catalog: { scope: { presets: [] }, gyms: [{ id: "gym" }] } });
     const got = await fetchEvalPlannerCatalog();
     expect(calls()).toEqual([
       { method: "GET", url: "/api/ge/refinement/eval-planner/catalog", body: undefined, signal: undefined },
     ]);
-    expect(got.catalog[0]).toMatchObject({ id: "gym", name: "Gym", extra: 1 });
+    expect(got.catalog.gyms).toEqual([{ id: "gym" }]);
   });
 
   it("searches the catalog, encoding only the filters it was given", async () => {
-    answer(200, { results: [], total: 0 });
+    answer(200, { format: "page-v1", search: { matches: [] } });
     await searchEvalPlannerCatalog({ q: "a b", tier: "core", limit: 10 });
     expect(calls()[0]?.url).toBe(
       "/api/ge/refinement/eval-planner/catalog/search?q=a+b&tier=core&limit=10",
     );
   });
 
-  it("searches with every filter", async () => {
-    answer(200, { results: [{ id: "gym" }], total: 1 });
+  it("searches with every filter and keeps the search object", async () => {
+    answer(200, { format: "page-v1", search: { matches: [{ id: "gym" }], total: 1 } });
     const got = await searchEvalPlannerCatalog({
       q: "",
       tier: "all",
@@ -94,41 +96,42 @@ describe("eval planner client", () => {
     expect(calls()[0]?.url).toBe(
       "/api/ge/refinement/eval-planner/catalog/search?q=&tier=all&backend=docker&limit=60&offset=120",
     );
-    expect(got.total).toBe(1);
+    expect(got.search).toMatchObject({ total: 1 });
   });
 
-  it("reads the plan list", async () => {
-    answer(200, { plans: [PLAN] });
+  it("reads the plan list, whose rows carry no version", async () => {
+    answer(200, { format: "page-v1", plans: [{ id: "plan-1", name: "Draft", node_count: 3 }] });
     const got = await fetchEvalPlans();
     expect(calls()[0]).toMatchObject({ method: "GET", url: "/api/ge/refinement/eval-planner/plans" });
-    expect(got.plans).toHaveLength(1);
+    expect(got.plans[0]).toMatchObject({ id: "plan-1", node_count: 3 });
+    expect(got.plans[0]).not.toHaveProperty("version");
   });
 
-  it("reads one plan and keeps fields it does not name", async () => {
-    answer(200, PLAN);
+  it("reads one plan from the detail envelope", async () => {
+    answer(200, detail());
     const got = await fetchEvalPlan("plan-1");
     expect(calls()[0]).toMatchObject({
       method: "GET",
       url: "/api/ge/refinement/eval-planner/plans/plan-1",
     });
-    expect(got.extra).toEqual({ kept: true });
     expect(got.version).toBe(4);
+    expect(got.plan.graph).toEqual({ nodes: [], edges: [] });
   });
 
   it("creates a plan with the fields it was given", async () => {
-    answer(200, PLAN);
-    await createEvalPlan({ request_id: "req-1", name: "Draft", goal_text: "ship" });
+    answer(200, detail());
+    await createEvalPlan({ request_id: "req-1", name: "Draft", base_gym: null });
     const [call] = calls();
     expect(call).toMatchObject({ method: "POST", url: "/api/ge/refinement/eval-planner/plans" });
     expect(JSON.parse(call?.body ?? "")).toEqual({
       request_id: "req-1",
       name: "Draft",
-      goal_text: "ship",
+      base_gym: null,
     });
   });
 
   it("updates a plan with only the fields it was given", async () => {
-    answer(200, PLAN);
+    answer(200, detail(5));
     await updateEvalPlan("plan-1", { request_id: "req-2", expected_version: 4, name: "Renamed" });
     const [call] = calls();
     expect(call).toMatchObject({
@@ -142,18 +145,20 @@ describe("eval planner client", () => {
     });
   });
 
-  it("keeps a reconvert flag on a partial update", async () => {
-    answer(200, PLAN);
-    await updateEvalPlan("plan-1", { request_id: "req-3", expected_version: 4, reconvert: true });
+  it("keeps notes and a graph on a partial update", async () => {
+    answer(200, detail(5));
+    const graph = { nodes: [{ id: "n", label: "N" }], edges: [] };
+    await updateEvalPlan("plan-1", { request_id: "req-3", expected_version: 4, notes: ["a"], graph });
     expect(JSON.parse(calls()[0]?.body ?? "")).toEqual({
       request_id: "req-3",
       expected_version: 4,
-      reconvert: true,
+      notes: ["a"],
+      graph,
     });
   });
 
   it("deletes a confirmed plan", async () => {
-    answer(200, { deleted: "plan-1" });
+    answer(200, { format: "page-v1", deleted: "plan-1" });
     const got = await deleteEvalPlan("plan-1", {
       request_id: "req-4",
       expected_version: 4,
@@ -174,10 +179,10 @@ describe("eval planner client", () => {
 
   it("forwards the AbortSignal on a read and a write", async () => {
     const signal = new AbortController().signal;
-    answer(200, { catalog: [] });
+    answer(200, { format: "page-v1", catalog: {} });
     await fetchEvalPlannerCatalog({ signal });
-    answer(200, PLAN);
-    await createEvalPlan({ request_id: "req-5" }, { signal });
+    answer(200, detail());
+    await createEvalPlan({ request_id: "req-5", name: "Draft" }, { signal });
     expect(calls().every((call) => call.signal === signal)).toBe(true);
   });
 
@@ -196,7 +201,9 @@ describe("eval planner client", () => {
 
   it("keeps a string 409 as a plain DatasetRequestError", async () => {
     answer(409, { detail: "repeated request" });
-    const error = await createEvalPlan({ request_id: "req-7" }).catch((caught: unknown) => caught);
+    const error = await createEvalPlan({ request_id: "req-7", name: "Draft" }).catch(
+      (caught: unknown) => caught,
+    );
     expect(error).toBeInstanceOf(DatasetRequestError);
     expect(error).not.toBeInstanceOf(EvalPlannerConflictError);
   });
@@ -207,7 +214,7 @@ describe("eval planner client", () => {
   });
 
   it("refuses a plan id before fetching", async () => {
-    answer(200, PLAN);
+    answer(200, detail());
     await expect(fetchEvalPlan("../etc")).rejects.toThrow(/plan id/);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
