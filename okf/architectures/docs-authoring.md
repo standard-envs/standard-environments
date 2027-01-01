@@ -331,6 +331,8 @@ The CLI and Tasks guides cover sanitized State Pack uploads (STA-2092).
 The next paragraphs cover session-only plan and build saves, request IDs, pack selection and
 confirmation of the exact revision to delete (STA-2084).
 The EDD save paragraph covers the optional artifact ID, scaffold and port base (STA-2104).
+The EDD section's `tasks-edd-save-p` covers **Save to library** on a board: its options, the saved
+copy's link and pull command, **Retry save**, and what starts a new save (STA-2109).
 STA-2100 documents **Save to library** on the owner task page, **Open saved artifact**
 after success, and **Delete** or **Keep** for a matching manifest with a valid revision.
 It covers retry after an unconfirmed write, including closing and reopening the

@@ -11,19 +11,8 @@ import { previewEddScaffold, validateEddBoard } from "@/data/edd-client";
 import { EddPaperMarkdown } from "./edd-paper-markdown";
 import {
   copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL, eddErrorMessage, eddPreviewKeys,
-  formatBytes, humanToken, parseScaffoldPreview, parseValidation, toneForStatus,
+  formatBytes, humanToken, parsePortBase, parseScaffoldPreview, parseValidation, toneForStatus,
 } from "./edd-types";
-
-/** Parse an optional port base input (1024..64500), matching `edd-client.ts`. */
-function parsePortBase(raw: string): { value?: number; error?: string } {
-  const trimmed = raw.trim();
-  if (!trimmed) return {};
-  const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
-  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 64500) {
-    return { error: "Port base must be an integer between 1024 and 64500." };
-  }
-  return { value: parsed };
-}
 
 /** Validate & Scaffold Preview dialog using preview keys isolated from live board invalidation. */
 export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string; boardId: string; onClose: () => void }) {

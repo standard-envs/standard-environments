@@ -10,12 +10,14 @@ sources:
   - "services/api/src/ge_api/routers/refinement_edd.py"
   - "services/api/src/ge_api/services/refinement_service.py"
   - "services/api/src/ge_api/services/refinement_claim.py"
+  - "web/src/app/(app)/tasks/edd/edd-library.tsx"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/architectures/live-events.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-2071"
   - "https://linear.app/standard-environments/issue/STA-2104"
+  - "https://linear.app/standard-environments/issue/STA-2109"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -54,6 +56,9 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
 6. **Saved copies.** Use the [Eval library write routes](adr-0132-eval-library-artifacts.md)
    to save a board with or without its scaffold. The save uses the same board ID
    format and port range as the scaffold preview and requires the owner's browser session.
+   The service looks up a repeated `request_id` before it reads the board. The workspace
+   therefore repeats a request only after an unconfirmed outcome, and only while the save
+   options and the board's `updated_at` are unchanged. A save after an edit gets a new ID.
    The live sandbox monitor is outside this proxy.
 
 ## Consequences

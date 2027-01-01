@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "claude/sta-2109-edd-save-library"
+  at: "2027-01-01T09:10:00.166514Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then edited decision 6 again, against edd-library.tsx (saveOf, edit, submit), eval-artifact-write.ts, and the refinement service's save_edd_copy at trace-to-skill 09b4fd08, which replays before reading the board. Did not re-check decisions 1-5 against code."
+  details: "Said when the workspace repeats a save request and when an edit makes a new one."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-2109-edd-save-library"
+  at: "2027-01-01T09:10:01.871655Z"
+  kind: reread
+  status: pass
+  method: "Read the EDD entry after the edit against edd-workspace.tsx (missing, openId, board and the Save to library and link conditions), boardArtifact in edd-types.ts and EddSavedLink in edd-library.tsx. Did not re-check the other sections' entries."
+  details: "Added Save to library and the saved copy link to the EDD entry and its source."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-2109-edd-save-library"
+  at: "2027-01-01T09:10:03.452439Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1066-1083 after the edit against edd-library.tsx (saveOf, edit, submit, EddSavedLink) and eval-artifact-write.ts. Did not read the rest of the note."
+  details: "Added the EDD board save: options, retry, 404 re-read, cache updates and link."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2109-edd-save-library"
+  at: "2027-01-01T09:10:04.947494Z"
+  kind: reread
+  status: pass
+  method: "Read lines 330-342 after the edit against the tasks-edd-save-p block in docs_seed/tasks.json. Did not read the rest of the note."
+  details: "Named the new EDD save paragraph in the Hub guide."
