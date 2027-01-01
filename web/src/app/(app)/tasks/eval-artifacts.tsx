@@ -79,7 +79,10 @@ export function EvalArtifacts({
 }) {
   const [searchInput, setSearchInput] = useState("");
   const [q, setQ] = useState("");
-  const [deleted, setDeleted] = useState(false);
+  const [deleteNotice, setDeleteNotice] = useState<{ section: EvalArtifactSection | undefined; q: string }>();
+  if (deleteNotice && (selected || deleteNotice.section !== section || deleteNotice.q !== q)) {
+    setDeleteNotice(undefined);
+  }
   const filters = artifactFiltersOf(section, q);
   const filtered = Object.keys(filters).length > 0;
   const list = useInfiniteQuery({
@@ -191,7 +194,7 @@ export function EvalArtifacts({
         </div>
         <SectionPills section={section} counts={counts} onChange={onSectionChange} />
       </div>
-      {deleted ? <p role="status" className="text-xs text-ok">Artifact deleted.</p> : null}
+      {deleteNotice ? <p role="status" className="text-xs text-ok">Artifact deleted.</p> : null}
       {selected ? (
         <ArtifactDetail
           key={`${selected.section}/${selected.id}`}
@@ -199,7 +202,7 @@ export function EvalArtifacts({
           selected={selected}
           onClose={() => onSelect(undefined)}
           onDeleted={/** Report success at list level so it remains visible after closing the detail. */ () => {
-            setDeleted(true);
+            setDeleteNotice({ section, q });
             onDeleted(selected);
           }}
         />
@@ -509,10 +512,10 @@ function DeleteArtifactAction({
   const failure = remove.error ? artifactWriteFailure(remove.error) : undefined;
   const busy = remove.isPending || reloading;
 
-  /** Confirm the displayed revision or return to the open revision conflict. */
+  /** Confirm the displayed revision or resume recovery for a prior attempt. */
   function open() {
     setReloadFailed(false);
-    if (failure?.recovery === "reload") {
+    if (failure?.recovery) {
       setConfirmation(remove.variables);
     } else {
       remove.reset();
@@ -556,7 +559,7 @@ function DeleteArtifactAction({
 
   return (
     <>
-      <Button type="button" variant="danger" onClick={open}>Delete</Button>
+      <Button type="button" variant="danger-soft" onClick={open}>Delete</Button>
       <dialog
         ref={dialog}
         aria-labelledby={title}
@@ -582,7 +585,7 @@ function DeleteArtifactAction({
             </button>
           ) : null}
           {!failure || failure.recovery === "retry" ? (
-            <Button type="button" variant="danger" className="border-transparent bg-[var(--danger)] text-white" disabled={busy} onClick={confirm}>
+            <Button type="button" variant="danger" disabled={busy} onClick={confirm}>
               {remove.isPending ? "Deleting…" : failure ? "Retry delete" : "Delete"}
             </Button>
           ) : null}

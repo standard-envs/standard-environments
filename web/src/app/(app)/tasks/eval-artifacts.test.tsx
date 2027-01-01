@@ -643,7 +643,7 @@ it.each([
   expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
 });
 
-it("confirms the selected revision and retries the same delete before refreshing lists and closing the manifest", async () => {
+it("recovers a committed delete after closing and reopening the confirmation", async () => {
   let deleted = false;
   const requests: unknown[] = [];
   mockBackend((pathname) => {
@@ -659,8 +659,13 @@ it("confirms the selected revision and retries the same delete before refreshing
   }, (pathname, body) => {
     expect(pathname).toBe(`${PACK_PATH}/delete`);
     requests.push(body);
-    if (requests.length === 1) return { status: 503, body: { detail: UNAVAILABLE } };
-    deleted = true;
+    if (!deleted) {
+      deleted = true;
+      return { status: 503, body: { detail: UNAVAILABLE } };
+    }
+    if (JSON.stringify(body) !== JSON.stringify(requests[0])) {
+      return { status: 404, body: { detail: "Eval artifact not found" } };
+    }
     return { body: { section: "state-packs", id: "demo-pack", revision: REV_ONE } };
   });
 
@@ -689,9 +694,13 @@ it("confirms the selected revision and retries the same delete before refreshing
   const first = requests[0];
   expect(first).toEqual({ confirm: true, expected_version: REV_ONE, request_id: expect.stringMatching(/^[\da-f-]{36}$/) });
 
-  await user.click(screen.getByRole("button", { name: "Retry delete" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Keep" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await user.click(open);
+  const reopened = within(screen.getByRole("dialog"));
+  await user.click(reopened.getByRole("button", { name: /^(Retry delete|Delete)$/i }));
+  await waitFor(() => expect(requests).toEqual([first, first]));
   expect(await screen.findByText("Artifact deleted.")).toBeVisible();
-  expect(requests).toEqual([first, first]);
   expect(screen.queryByRole("region", { name: "Artifact detail" })).not.toBeInTheDocument();
   const remaining = new URLSearchParams(window.location.search);
   expect(remaining.has("artifact")).toBe(false);
@@ -700,6 +709,45 @@ it("confirms the selected revision and retries the same delete before refreshing
   expect(client.getQueryData(refinementKeys.evalArtifact(USER, "state-packs", "demo-pack"))).toBeUndefined();
   expect(await screen.findByText("No saved artifacts match.")).toBeVisible();
   expect(await screen.findByRole("button", { name: /State packs\s*0/ })).toBeVisible();
+});
+
+it.each(["selected artifact", "section", "search"] as const)("clears the delete notice when changing the %s", async (change) => {
+  let deleted = false;
+  const other = rawSummary({ id: "other-pack", name: "Other Pack" });
+  const calls = mockBackend((pathname, params) => {
+    if (pathname === PACK_PATH) return { body: rawPackManifest() };
+    if (pathname === "/refinement/eval-artifacts/state-packs/other-pack") {
+      return { body: rawPackManifest({ id: "other-pack", name: "Other Pack" }) };
+    }
+    if (pathname === "/refinement/eval-artifacts") {
+      const items = params.get("section") === "eval-plans" || params.has("q")
+        ? [] : deleted ? [other] : [rawSummary(), other];
+      return { body: rawListPage(items) };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  }, () => {
+    deleted = true;
+    return { body: { section: "state-packs", id: "demo-pack", revision: REV_ONE } };
+  });
+  const user = userEvent.setup();
+  renderLibrary(PACK_URL);
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+  expect(await screen.findByText("Artifact deleted.")).toBeVisible();
+
+  if (change === "selected artifact") {
+    await user.click(screen.getByRole("button", { name: /Other Pack/ }));
+    await screen.findByRole("heading", { name: "Other Pack" });
+    expect(screen.queryByText("Artifact deleted.")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+  } else if (change === "section") {
+    await user.click(screen.getByRole("button", { name: /Eval plans/ }));
+    await waitFor(() => expect(calls.some(({ params }) => params.get("section") === "eval-plans")).toBe(true));
+  } else {
+    await user.type(screen.getByRole("searchbox", { name: "Search saved artifacts" }), "other words{Enter}");
+    await waitFor(() => expect(calls.some(({ params }) => params.get("q") === "other words")).toBe(true));
+  }
+  expect(screen.queryByText("Artifact deleted.")).not.toBeInTheDocument();
 });
 
 it("keeps a lab owner's confirmed revision pinned through a live update and requires a new confirmation after reload", async () => {

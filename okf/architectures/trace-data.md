@@ -1045,11 +1045,13 @@ On every lane, the owner artifact manifest offers **Delete** once the read valid
 the selected section, ID and revision. The dialog displays a revision prefix and
 pins the full revision and request UUID. **Keep** closes the dialog. **Retry delete**
 resubmits the same request after a network failure, an unreadable success, a 408,
-429 or 5xx response. A revision conflict offers **Reload manifest** and requires
-fresh confirmation after that read succeeds. A failed reload keeps the conflict
+429 or 5xx response. Reopening the dialog on the still-open manifest keeps that
+retry available with its original UUID and revision. A revision conflict offers
+**Reload manifest** and requires fresh confirmation after that read succeeds. A failed reload keeps the conflict
 visible. Other refusals keep the selected manifest and dialog open. A successful
 delete evicts the manifest cache entry, invalidates the owner's saved lists and
 counts, clears the matching URL selection and shows **Artifact deleted.** (STA-2100).
+Selecting an artifact or changing the section or committed search clears the notice.
 The save and delete controls accept one submission at a time.
 
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
