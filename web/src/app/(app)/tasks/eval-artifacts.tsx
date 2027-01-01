@@ -1,6 +1,6 @@
 "use client";
 
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
 import { Chip } from "@/components/ui/chip";
@@ -528,11 +528,8 @@ function FilePreview({
   onReloadManifest: () => Promise<string | undefined>;
 }) {
   const preview = useQuery({
-    queryKey: entry
-      ? refinementKeys.evalArtifactFile(userId, section, id, revision, entry.path)
-      : ["refinement-eval-artifacts", userId, "file", "none"],
-    queryFn: ({ signal }) => fetchEvalArtifactFile(section, id, revision, entry!.path, signal),
-    enabled: entry !== undefined,
+    queryKey: refinementKeys.evalArtifactFile(userId, section, id, revision, entry?.path ?? null),
+    queryFn: entry ? ({ signal }) => fetchEvalArtifactFile(section, id, revision, entry.path, signal) : skipToken,
     staleTime: Infinity,
     retry: false,
   });
@@ -555,9 +552,7 @@ function FilePreview({
   }
 
   let body: ReactNode = null;
-  if (preview.isPending) {
-    body = <p role="status" className="p-4 font-mono text-[11px] text-faint">Loading file…</p>;
-  } else if (preview.isError) {
+  if (!preview.data && preview.isError) {
     const error = preview.error;
     const status = error instanceof DatasetRequestError ? error.status : undefined;
     if (status === 409 && error instanceof DatasetRequestError) {
@@ -598,6 +593,8 @@ function FilePreview({
         </div>
       );
     }
+  } else if (!preview.data) {
+    body = <p role="status" className="p-4 font-mono text-[11px] text-faint">Loading file…</p>;
   } else if (preview.data.binary) {
     body = (
       <p className="p-4 font-mono text-[11.5px] text-muted">
@@ -634,6 +631,11 @@ function FilePreview({
         <span className="min-w-0 break-all font-mono text-[11.5px] text-text">{entry.path}</span>
         <span className="font-mono text-[10.5px] text-faint">{formatBytes(entry.bytes)}</span>
       </div>
+      {preview.data && preview.isError ? (
+        <div className="border-b border-border-soft p-3">
+          <Failure text="Could not refresh this file preview." onRetry={() => void preview.refetch()} />
+        </div>
+      ) : null}
       {body}
     </section>
   );

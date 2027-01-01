@@ -1066,14 +1066,14 @@ export const refinementKeys = {
   /** One saved artifact manifest by section and id. */
   evalArtifact: (userId: string, section: EvalArtifactSection, id: string) =>
     ["refinement-eval-artifacts", userId, "detail", section, id] as const,
-  /** One saved artifact file preview pinned to a specific revision. */
+  /** A revision-pinned preview stays outside the list and manifest's live refresh. */
   evalArtifactFile: (
     userId: string,
     section: EvalArtifactSection,
     id: string,
     revision: string,
-    path: string,
-  ) => ["refinement-eval-artifacts", userId, "file", section, id, revision, path] as const,
+    path: string | null,
+  ) => ["refinement-eval-artifact-file", userId, section, id, revision, path] as const,
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
   /** Nested under `eval` so eval live notices refresh the resume offer with its parent. */
   evalResumeForm: (userId: string, evalId: string) => ["refinement-eval", userId, evalId, "resume-form"] as const,
@@ -2177,8 +2177,8 @@ export async function fetchEvalLibraryTask(taskId: string, signal?: AbortSignal)
 export const ARTIFACT_SECTIONS = ["eval-plans", "edd", "state-packs", "eval-builds"] as const;
 export type EvalArtifactSection = (typeof ARTIFACT_SECTIONS)[number];
 
-/** Safe artifact ID grammar shared with the API proxy and CLI. */
-export const ARTIFACT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,95}$/;
+/** URL-safe artifact ID grammar used by the API proxy. */
+export const ARTIFACT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
 
 const artifactSectionSchema = z.enum(ARTIFACT_SECTIONS);
 const artifactFileEntrySchema = z.object({

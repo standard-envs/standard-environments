@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { refinementKeys } from "@/data/refinement-client";
 import * as statusApi from "@/data/refinement-status-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
@@ -388,9 +389,9 @@ it("refetches the active preview on Reload manifest when the revision is unchang
   expect(await screen.findByText("recovered at same revision")).toBeVisible();
 });
 
-it("keeps loaded manifest and file preview visible when a live refetch fails", async () => {
+it("keeps the open manifest and pinned preview when a live manifest refresh fails", async () => {
   let manifestAnswer: Answer = { body: rawPackManifest() };
-  mockBackend((pathname) => {
+  const calls = mockBackend((pathname) => {
     if (pathname === "/refinement/eval-artifacts") {
       return { body: rawListPage([rawSummary()]) };
     }
@@ -428,6 +429,45 @@ it("keeps loaded manifest and file preview visible when a live refetch fails", a
   expect(await screen.findByText("Could not refresh this artifact.")).toBeVisible();
   expect(screen.getByText("kept preview")).toBeVisible();
   expect(screen.getByRole("region", { name: "Scenario files" })).toBeVisible();
+  expect(calls.filter(({ pathname }) => pathname.endsWith("/file"))).toHaveLength(1);
+});
+
+it("keeps loaded preview text after a failed explicit refetch and retries in place", async () => {
+  let previewUnavailable = false;
+  const path = "initial_state/board.json";
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") return { body: rawListPage([rawSummary()]) };
+    if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack") return { body: rawPackManifest() };
+    if (pathname === "/refinement/eval-artifacts/state-packs/demo-pack/file") {
+      return previewUnavailable
+        ? { status: 503, body: { detail: UNAVAILABLE } }
+        : {
+            body: {
+              section: "state-packs", id: "demo-pack", revision: REV_ONE, path,
+              size: 12, binary: false, truncated: false, withheld: false, text: "kept preview",
+            },
+          };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+  const user = userEvent.setup();
+  const { client } = renderLibrary("/tasks?section=eval-library&view=artifacts&artifact=state-packs/demo-pack");
+  await user.click(await screen.findByRole("button", { name: /initial_state\/board\.json/ }));
+  const preview = within(screen.getByRole("region", { name: `Preview ${path}` }));
+  expect(await preview.findByText("kept preview")).toBeVisible();
+
+  previewUnavailable = true;
+  const key = refinementKeys.evalArtifactFile(USER, "state-packs", "demo-pack", REV_ONE, path);
+  await act(async () => { await client.refetchQueries({ queryKey: key, exact: true }); });
+
+  const failure = await preview.findByRole("alert");
+  expect(preview.getByText("kept preview")).toBeVisible();
+  expect(failure).toHaveTextContent("Could not refresh this file preview.");
+
+  previewUnavailable = false;
+  await user.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(preview.queryByRole("alert")).not.toBeInTheDocument());
+  expect(preview.getByText("kept preview")).toBeVisible();
 });
 
 it("recovers from 503 and 404 errors and refreshes live on refinement_evals events", async () => {
@@ -467,6 +507,20 @@ it("ignores invalid artifact URL parameters safely", async () => {
   expect(await screen.findByText("No saved artifacts yet.")).toBeVisible();
   expect(calls).toHaveLength(1);
   expect(calls[0]?.params.get("section")).toBeNull();
+});
+
+it("shows the service refusal for a URL-safe artifact ID longer than 96 characters", async () => {
+  const id = "a".repeat(97);
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") return { body: rawListPage([]) };
+    if (pathname === `/refinement/eval-artifacts/edd/${id}`) {
+      return { status: 422, body: { detail: NOT_ACCEPTED } };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  renderLibrary(`/tasks?section=eval-library&view=artifacts&artifact=edd/${id}`);
+  expect(await screen.findByText("Could not load this artifact.")).toBeVisible();
 });
 
 it("keeps artifact IDs containing .. open when clicked and on deep links", async () => {

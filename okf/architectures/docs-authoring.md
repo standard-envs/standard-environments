@@ -317,8 +317,9 @@ by local date, search and project/status/publication/file filters, task links to
 Show more, empty/error/retry states and live refresh.
 The saved artifact paragraph (`tasks-eval-library-artifacts-p`, STA-2067, STA-2073) covers the
 Eval library **Saved artifacts** view (`view=artifacts`), section pills, search, Show more,
-manifest detail with separate pack tables, preview states, 409 Reload manifest, pinned
-`se eval pull` copy, live refresh, and the owner GET routes.
+manifest detail with separate pack tables, preview states, **Reload manifest** on an
+initial 409 or 404, **Retry** for a failed preview refresh, pinned `se eval pull` copy,
+live list and manifest refresh, and the owner GET routes.
 The next paragraphs cover session-only saves, request IDs, pack selection and
 confirmation of the exact revision to delete (STA-2084).
 The Make variation paragraph (`tasks-evals-variation-p`, STA-1897) covers source links,

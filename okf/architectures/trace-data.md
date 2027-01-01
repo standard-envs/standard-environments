@@ -1000,9 +1000,12 @@ Inside `/tasks?section=eval-library`, `EvalLibrary` (`eval-library.tsx`, STA-207
 `EvalArtifacts` (`eval-artifacts.tsx`) and `refinement-client.ts`. Section pills keep
 unfiltered counts while narrowed, manifest detail renders `files` and `scenario_files`
 separately for `state-packs` with a copyable `se eval pull <section> <id> --revision <revision>`
-command, inline previews render full API-returned text or `binary`/`truncated`/`withheld`
-states with **Reload manifest** on 409 or 404, and updates arrive via `refinement_evals:<user_id>`
-without polling. Save and Delete controls are omitted until write routes land.
+command, and inline previews render API-returned text or `binary`/`truncated`/`withheld`
+states with **Reload manifest** when an initial preview returns 409 or 404.
+`refinement_evals:<user_id>` refreshes the list and open manifest. The preview key includes
+the selected file's revision and sits outside that refresh. If an explicit preview refetch
+fails and leaves cached data, the preview stays visible with **Retry**.
+Save and Delete controls are omitted until write routes land.
 
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
