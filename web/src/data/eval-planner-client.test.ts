@@ -322,6 +322,7 @@ describe("eval planner client", () => {
   });
 
   it("refuses a scope preset the service does not have", async () => {
+    answer(200, detail());
     await expect(
       scopeEvalPlan("plan-1", {
         request_id: "22222222-2222-4222-8222-222222222222",
@@ -329,6 +330,7 @@ describe("eval planner client", () => {
         preset: "made-up" as "everything",
       }),
     ).rejects.toThrow();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(0);
   });
 
   it("converts a plan", async () => {
@@ -361,6 +363,7 @@ describe("eval planner client", () => {
   });
 
   it("refuses a check status the service does not store", async () => {
+    answer(200, detail());
     await expect(
       recordEvalPlanCheck("plan-1", {
         request_id: "44444444-4444-4444-8444-444444444444",
@@ -369,6 +372,7 @@ describe("eval planner client", () => {
         status: "done" as "verified",
       }),
     ).rejects.toThrow();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(0);
   });
 
   it("previews a brief with no body when no stage is given", async () => {
@@ -388,7 +392,9 @@ describe("eval planner client", () => {
   });
 
   it("refuses a brief stage the service cannot render", async () => {
+    answer(200, { format: 1, brief: {} });
     await expect(previewEvalPlanBrief("plan-1", { stage: "final" as "deep_scan" })).rejects.toThrow();
+    expect(vi.mocked(fetch).mock.calls.length).toBe(0);
   });
 
   it("previews the scaffold and the gym files", async () => {
