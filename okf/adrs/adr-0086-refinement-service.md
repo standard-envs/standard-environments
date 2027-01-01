@@ -109,6 +109,10 @@ service.
 whiteboard routes under `/refinement/edd`. Their reads and previews sign a claim that may not
 act, and a stored change tells the owner's eval pages
 ([ADR-0133](adr-0133-hosted-edd-whiteboard.md)).
+[STA-2072](https://linear.app/standard-environments/issue/STA-2072) adds the
+owner's Eval Planner catalog and draft proxy routes. Their signed reads cannot
+act; successful and uncertain draft presses notify the owner's evals subject. See
+[ADR-0134](adr-0134-hosted-eval-planner.md).
 
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.

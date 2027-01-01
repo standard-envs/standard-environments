@@ -113,6 +113,9 @@ STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as 
 
 STA-2071 (2027-01-01) adds ten operations tagged `refinement` under `/refinement/edd`. STA-2079 calls all ten from `web/src/data/edd-client.ts`, so the three GETs are `page-read` and the four mutations stay `write`. Three of the reads are POSTs that store nothing (`brief`, `validate`, `scaffold-preview`), so each has a `routes` mark, and the same call moves them to `page-read`.
 
+STA-2072 adds seven Eval Planner operations tagged `refinement`: four `api-read`
+routes and three `write` routes. No web data file calls them yet.
+
 STA-1898 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/evals/{eval_id}/resume-form` (`page-read`) and `POST /refinement/evals/{eval_id}/resume` (`write`). The form supplies the workflow and lane for the existing credentials read, and the write accepts optional credential IDs by role.
 
 STA-1402 (2026-12-23) adds two more `write` operations tagged `refinement`, called from the same file: `POST /refinement/workflows/{workflow_id}/master` and `.../replan`.

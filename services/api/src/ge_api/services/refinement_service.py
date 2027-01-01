@@ -127,6 +127,7 @@ class RefinementService:
         refusable: bool = False,
         body: dict[str, Any] | None = None,
         may_act: bool | None = None,
+        unprocessable: bool = False,
     ) -> dict[str, Any]:
         """Read signed records, using POST when the read takes a body.
         Missing records get 404; *refusable* passes a 409's sentence on."""
@@ -138,7 +139,12 @@ class RefinementService:
                 reply = await self._call(
                     "POST", path, headers, params=params, json=body
                 )
-            _refuse(reply, missing, *([httpx.codes.CONFLICT] if refusable else []))
+            codes = []
+            if refusable:
+                codes.append(httpx.codes.CONFLICT)
+            if unprocessable:
+                codes.append(httpx.codes.UNPROCESSABLE_ENTITY)
+            _refuse(reply, missing, *codes)
             return _records(reply)
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc) from None
@@ -228,11 +234,13 @@ class RefinementService:
         missing: str | None = None,
         team_problems: bool = False,
         method: Literal["POST", "PUT", "DELETE"] = "POST",
+        may_act: bool | None = None,
+        conflict_version: bool = False,
     ) -> dict[str, Any]:
         """The service's records after a press, a 402/409/422 sentence, *missing*
         as a 404, or 503. *changed* gets the rounds to tell, if done."""
         try:
-            headers = await self._headers(viewer_id, workflows)
+            headers = await self._headers(viewer_id, workflows, may_act=may_act)
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc, NOT_SENT) from None
         try:
@@ -260,6 +268,14 @@ class RefinementService:
         ):
             said = _refusal_body(reply)
             detail = _public_sentence(said.get("summary"))
+            if conflict_version and reply.status_code == httpx.codes.CONFLICT:
+                error = said.get("error")
+                if error in ("newer_version", "different_form"):
+                    conflict: dict[str, Any] = {"error": error, "summary": detail}
+                    version = said.get("version")
+                    if type(version) is int:
+                        conflict["version"] = version
+                    raise HTTPException(reply.status_code, conflict)
             if team_problems and reply.status_code == httpx.codes.UNPROCESSABLE_ENTITY:
                 raise HTTPException(reply.status_code, _team_refusal(said, detail))
             raise HTTPException(reply.status_code, detail)

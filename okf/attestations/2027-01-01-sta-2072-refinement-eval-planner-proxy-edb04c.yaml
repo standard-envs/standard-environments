@@ -1,0 +1,36 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-2072"
+  at: "2027-01-01T02:21:24.115422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for eval.planner and STA-2072; no matches. Did not reread their bodies; impact follows changed OpenAPI or live-events dependencies."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-2072"
+  at: "2027-01-01T02:21:24.115422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for eval.planner and STA-2072; no matches. Did not reread their bodies; impact follows changed OpenAPI or live-events dependencies."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-2072"
+  at: "2027-01-01T02:21:24.115422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for eval.planner and STA-2072; no matches. Did not reread their bodies; impact follows changed OpenAPI or live-events dependencies."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-2072"
+  at: "2027-01-01T02:21:24.115422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for eval.planner and STA-2072; no matches. Did not reread their bodies; impact follows changed OpenAPI or live-events dependencies."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-2072"
+  at: "2027-01-01T02:21:24.115422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for eval.planner and STA-2072; no matches. Did not reread their bodies; impact follows changed OpenAPI or live-events dependencies."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-2072"
+  at: "2027-01-01T02:21:24.115422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for eval.planner and STA-2072; no matches. Did not reread their bodies; impact follows changed OpenAPI or live-events dependencies."
