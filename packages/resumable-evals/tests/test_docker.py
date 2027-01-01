@@ -34,10 +34,15 @@ def docker_ok():
     )
 
 
-pytestmark = [
-    pytest.mark.docker,
-    pytest.mark.skipif(not docker_ok(), reason="Docker not available"),
-]
+pytestmark = pytest.mark.docker
+
+
+@pytest.fixture(scope="session", autouse=True)
+def docker_daemon():
+    """Skip this module's tests when no Docker daemon answers; checked once, when the
+    first of them runs, never while the module is imported."""
+    if not docker_ok():
+        pytest.skip("Docker not available")
 
 # Where the proxies listen. 127.0.0.1 works on macOS (Docker Desktop, colima);
 # on a Linux host, set this to the bridge gateway (e.g. 172.17.0.1).
