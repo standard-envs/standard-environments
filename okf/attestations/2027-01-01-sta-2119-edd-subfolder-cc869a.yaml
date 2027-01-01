@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "agy/sta-2119"
+  at: "2027-01-01T22:12:16.925032Z"
+  kind: reread
+  status: pass
+  method: "Compared the new Subfolder sentences in adr-0133 decision 6, docs-authoring.md, and tasks-edd-repos-p against edd-repos-panel.tsx, edd-client.ts:105-111,208-213, refinement_edd.py:89-98,301-344, and repo_tree_scan.py:126-140,277-293. Other sections were outside this read."
+  details: "Added optional Subfolder input (placeholder Repository root) beside Branch; trimmed nonblank values preserve nested slashes and inner spaces and blank values are omitted."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-2119"
+  at: "2027-01-01T22:12:16.925032Z"
+  kind: reread
+  status: pass
+  method: "Compared the new Subfolder sentences in adr-0133 decision 6, docs-authoring.md, and tasks-edd-repos-p against edd-repos-panel.tsx, edd-client.ts:105-111,208-213, refinement_edd.py:89-98,301-344, and repo_tree_scan.py:126-140,277-293. Other sections were outside this read."
+  details: "Added optional Subfolder input (placeholder Repository root) beside Branch; trimmed nonblank values preserve nested slashes and inner spaces and blank values are omitted."
