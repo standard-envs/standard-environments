@@ -233,15 +233,21 @@ run "staging_excludes_similar_names_and_saved_files" {
   assert {
     condition = (
       jsondecode(google_storage_bucket_iam_policy.files.policy_data).bindings[2].condition.expression
-      == "resource.name.startsWith('projects/_/buckets/other-project-refinement/objects/${local.pack_upload_prefix}')"
-      && one(google_storage_bucket.files.lifecycle_rule[0].condition).matches_prefix == tolist([local.pack_upload_prefix])
-      && startswith("state-pack-uploads/role/upload/digest", local.pack_upload_prefix)
-      && !startswith("state-pack-uploads-old/file", local.pack_upload_prefix)
-      && !startswith("state-pack-uploads", local.pack_upload_prefix)
-      && !startswith("role/state-pack-uploads/file", local.pack_upload_prefix)
-      && !startswith("role/state-packs/blob", local.pack_upload_prefix)
+      == "resource.name.startsWith('projects/_/buckets/other-project-refinement/objects/state-pack-uploads/')"
+      && one(google_storage_bucket.files.lifecycle_rule[0].condition).matches_prefix == tolist(["state-pack-uploads/"])
     )
     error_message = "Signing and deletion must agree on the exact top-level staging folder in each project's bucket."
+  }
+
+  assert {
+    condition = alltrue([for path, staged in {
+      "state-pack-uploads/role/upload/digest" = true
+      "state-pack-uploads-old/file"           = false
+      "state-pack-uploads"                    = false
+      "role/state-pack-uploads/file"          = false
+      "role/state-packs/blob"                 = false
+    } : startswith(path, one(google_storage_bucket.files.lifecycle_rule[0].condition).matches_prefix[0]) == staged])
+    error_message = "The planned deletion prefix must exclude similar names, nested folders and saved packs."
   }
 }
 
