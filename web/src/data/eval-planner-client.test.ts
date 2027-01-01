@@ -206,7 +206,12 @@ describe("eval planner client", () => {
       expected_version: 4,
     }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(EvalPlannerConflictError);
-    expect((error as EvalPlannerConflictError).conflict.version).toBe(7);
+    expect((error as EvalPlannerConflictError).conflict).toMatchObject({
+      error: "newer_version",
+      summary: "stale",
+      version: 7,
+      extra: "x",
+    });
   });
 
   it("keeps a string 409 as a plain DatasetRequestError", async () => {

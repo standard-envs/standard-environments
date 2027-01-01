@@ -50,6 +50,7 @@ export class EvalPlannerConflictError extends DatasetRequestError {
   }
 }
 
+/** A signal for one planner request. */
 export interface EvalPlannerOptions {
   signal?: AbortSignal;
 }
@@ -108,6 +109,7 @@ export const evalPlanSummarySchema = z
   .passthrough();
 export type EvalPlanSummary = z.infer<typeof evalPlanSummarySchema>;
 
+/** The plan list envelope. */
 export const evalPlansResponseSchema = z
   .object({ format: z.literal(1), plans: z.array(evalPlanSummarySchema) })
   .passthrough();
@@ -161,6 +163,7 @@ export const createEvalPlanInputSchema = z
   .strict();
 export type CreateEvalPlanInput = z.infer<typeof createEvalPlanInputSchema>;
 
+/** A confirmed deletion of the version the owner read. */
 export const deleteEvalPlanInputSchema = z
   .object({
     request_id: z.string(),
@@ -170,6 +173,7 @@ export const deleteEvalPlanInputSchema = z
   .strict();
 export type DeleteEvalPlanInput = z.infer<typeof deleteEvalPlanInputSchema>;
 
+/** The service's record of a deletion. */
 export const deleteEvalPlanResponseSchema = z
   .object({ format: z.literal(1), deleted: z.string() })
   .passthrough();
