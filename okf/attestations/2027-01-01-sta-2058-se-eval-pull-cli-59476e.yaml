@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "grok/sta-2058-se-eval-pull-cli"
+  at: "2027-01-01T01:07:02.546461Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI client section (lines 61-104) against cli/src/ge_cli/_eval.py and _task_archive.py. The rest of the note was not re-read."
+  details: "se eval pull reuses the task archive extractor and checks the manifest file set, hashes and modes before publishing."
