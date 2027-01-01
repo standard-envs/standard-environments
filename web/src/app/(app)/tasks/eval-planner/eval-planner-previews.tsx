@@ -17,8 +17,8 @@ import {
   type EvalPlannerOptions,
 } from "@/data/eval-planner-client";
 
-/** A preview rereads on mount and never on focus or reconnect, which change nothing on the server. */
-const ON_DEMAND = { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, refetchOnMount: "always" } as const;
+/** A preview rereads when its key changes or the viewer asks, never on a mode switch, focus or reconnect. */
+const ON_DEMAND = { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, staleTime: Infinity } as const;
 
 /** The three read-only views, in selector order. */
 const MODES = ["brief", "scaffold", "gym"] as const;

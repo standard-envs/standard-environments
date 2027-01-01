@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -28,6 +28,12 @@ import { EvalPlannerPreviews } from "./eval-planner-previews";
 function frame(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return <QueryClientProvider client={client}>{node}</QueryClientProvider>;
+}
+
+/** A provider that stays put across rerenders, so the cache survives a prop change. */
+function StableFrame({ children }: { children: ReactNode }) {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
 const BRIEF = { format: 1 as const, brief: { plan_id: "plan-1", stage: "scaffold_gaps", skill: "skills/x/SKILL.md", markdown: "# Gaps\n\nbody" } };
@@ -90,12 +96,18 @@ describe("EvalPlannerPreviews", () => {
     expect(await screen.findByRole("heading", { name: "Next" })).toBeInTheDocument();
   });
 
-  it("rereads the preview when the plan version changes", async () => {
-    const { rerender } = render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" planVersion={3} />));
+  it("rereads the preview when the plan version changes and keeps it across a mode switch", async () => {
+    const { rerender } = render(<EvalPlannerPreviews userId="u1" planId="plan-1" planVersion={3} />, { wrapper: StableFrame });
     expect(await screen.findByText("body")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Scaffold preview" }));
+    expect(await screen.findByRole("button", { name: "a.txt 2 B" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Brief" }));
+    expect(screen.getByText("body")).toBeInTheDocument();
+    expect(brief).toHaveBeenCalledTimes(1);
     brief.mockResolvedValueOnce({ ...BRIEF, brief: { ...BRIEF.brief, markdown: "# Version 4" } });
-    rerender(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" planVersion={4} />));
+    rerender(<EvalPlannerPreviews userId="u1" planId="plan-1" planVersion={4} />);
     expect(await screen.findByRole("heading", { name: "Version 4" })).toBeInTheDocument();
+    expect(brief).toHaveBeenCalledTimes(2);
   });
 
   it("refuses an invalid plan id before any request", () => {
