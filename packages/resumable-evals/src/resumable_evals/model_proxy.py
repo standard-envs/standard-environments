@@ -401,6 +401,7 @@ class ModelProxy:
                     path, headers, raw, body, arrived, time.monotonic() < deadline
                 )
             ) is None:
+                # polling-allowed: blocking ModelProxy.messages notify_all wakes it
                 self._lock.wait(max(0.0, deadline - time.monotonic()))
             self._last_sent = time.monotonic()
             self._lock.notify_all()

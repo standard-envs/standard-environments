@@ -347,6 +347,7 @@ class Episode:
                     reason = reason or f"attempt timeout after {self.attempt_timeout}s"
                     break
                 waits.append(left)
+            # polling-allowed: blocking Episode._attempt events set wake; one deadline
             wake.wait(min(waits) if waits else None)
         _kill(proc)  # the harness, if a check above ended it, and stray children
         proc.wait()
