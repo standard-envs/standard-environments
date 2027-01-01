@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python-is-pytho
  && rm -rf /var/lib/apt/lists/*
 COPY --from=libfaketime /src/src/libfaketime.so.1 /usr/local/lib/libfaketime.so.1
 COPY --from=libfaketime /randpin/librandpin.so /usr/local/lib/librandpin.so
-RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
+RUN npm install -g @anthropic-ai/claude-code@2.1.319 && npm cache clean --force
 COPY counter_mcp_server.py /opt/eval/
 RUN mkdir -p /work/app_data
 WORKDIR /work

@@ -87,3 +87,23 @@ def test_a_container_gets_its_clock_and_random_dir_without_a_host_temp_folder(
     assert members["resumable-evals/random"].isdir()
     assert members["resumable-evals/random"].mode == 0o777
     assert {m.uid for m in members.values()} == {0}
+
+
+def test_writes_into_a_running_container_run_as_root(monkeypatch):
+    """The clock and put files go into root's staged directory whatever the image's
+    USER, so a non-root image can still have its clock pinned."""
+    execs = []
+
+    def docker(*args, check=True, input=None):
+        """Keep each ``docker exec``; report the container as running."""
+        if args[0] == "exec":
+            execs.append(args)
+        return "true\n" if args[0] == "inspect" else ""
+
+    monkeypatch.setattr(environments, "_docker", docker)
+    env = environments.DockerEnvironment("img", "test-user")
+    rt = env.start({})
+    env._write_clock("1700000000.0 1.0\n")
+    rt.put("w.py", "print()")
+    assert len(execs) == 2
+    assert all(a[:4] == ("exec", "-i", "-u", "0") for a in execs)

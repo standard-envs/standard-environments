@@ -43,6 +43,8 @@ def wait_pids(deadline: float, groups: list[tuple[int, list[int]]]) -> bool:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
+        # Review, shown invalid: poll() takes a float of milliseconds on every Python
+        # the waiter supports (checked on 3.9 and 3.15), so no int() is needed.
         for fd, _ in poller.poll(remaining * 1000):
             poller.unregister(fd)
             os.close(fd)

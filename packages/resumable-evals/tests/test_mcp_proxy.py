@@ -199,3 +199,18 @@ def test_the_client_sees_eof_when_its_server_exits(tmp_path):
     finally:
         client.close()
         listener.stop()
+
+
+def test_a_tool_call_is_recorded_at_the_agent_step_it_belongs_to(tmp_path):
+    """Two calls from one model step share that step, not a per-server count."""
+    (tmp_path / "data").mkdir()
+    calls = [*init(), tool(1, "incr"), tool(2, "incr")]
+    proxy = StdioProxy(
+        Recording(tmp_path / "mcp.jsonl"),
+        [sys.executable, str(SERVER), str(tmp_path / "data")],
+        io.BytesIO(b"".join(json.dumps(m).encode() + b"\n" for m in calls)),
+        io.BytesIO(),
+        step=lambda: 7,
+    )
+    proxy.run()
+    assert [e.step for e in Recording(tmp_path / "mcp.jsonl").of_kind("tool")] == [7, 7]

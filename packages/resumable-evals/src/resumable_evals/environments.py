@@ -248,7 +248,17 @@ class DockerEnvironment:
         def put(name: str, content: str) -> str:
             """Copy ``content`` into the container; return its path inside."""
             path = f"{os.path.dirname(CONTAINER_CLOCK)}/{name}"
-            _docker("exec", "-i", self.name, "sh", "-c", f"cat > {path}", input=content)
+            _docker(
+                "exec",
+                "-i",
+                "-u",
+                "0",
+                self.name,
+                "sh",
+                "-c",
+                f"cat > {path}",
+                input=content,
+            )
             return path
 
         return Runtime(
@@ -271,6 +281,8 @@ class DockerEnvironment:
             _docker(
                 "exec",
                 "-i",
+                "-u",
+                "0",  # the staged directory is root's, whatever the image's USER
                 self.name,
                 "sh",
                 "-c",

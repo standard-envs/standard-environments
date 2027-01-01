@@ -79,10 +79,13 @@ class StdioProxy:
         env: dict[str, str] | None = None,
         cwd: str | None = None,
         on_diverge: Callable[[], None] | None = None,
+        step: Callable[[], int] | None = None,
     ):
-        """Start the server; ``client_in`` and ``client_out`` are the harness's side."""
+        """Start the server; ``client_in`` and ``client_out`` are the harness's side.
+        ``step`` gives the agent step a call belongs to; without it, calls count."""
         self.recording = recording
         self.on_diverge = on_diverge  # called once a divergence is saved
+        self.step = step
         self.cursor = RebuildCursor(recording)
         self.client_in = client_in
         self.client_out = client_out
@@ -235,7 +238,8 @@ class StdioProxy:
                 self._diverge(call, d, response)
                 return
         else:
-            self.recording.append(self._tool_count, "tool", request, response)
+            step = self.step() if self.step else self._tool_count
+            self.recording.append(step, "tool", request, response)
             self._tool_count += 1
         self._to_client(line)
 
@@ -286,10 +290,12 @@ class McpListener:
         server: tuple[list[str], dict[str, str], str | None],
         bind: str,
         on_diverge: Callable[[], None] | None = None,
+        step: Callable[[], int] | None = None,
     ):
         """Listen on ``bind`` for the relay; the server starts once it connects."""
         self.recording_path = recording_path
         self.on_diverge = on_diverge
+        self.step = step
         self.server = server
         self.sock = socket.create_server((bind, 0))
         self.port: int = self.sock.getsockname()[1]
@@ -321,6 +327,7 @@ class McpListener:
                 env,
                 cwd,
                 self.on_diverge,
+                self.step,
             )
             self._serving = threading.Thread(target=self._serve, daemon=True)
             self._serving.start()

@@ -1,3 +1,4 @@
+import importlib.metadata
 import json
 import subprocess
 import sys
@@ -52,3 +53,38 @@ def test_the_example_counter_server_keeps_its_count_in_the_state_dir(tmp_path):
     texts = [r["result"]["content"][0]["text"] for r in replies[2:]]
     assert texts == ["2", "3", "hi"]
     assert (tmp_path / "counter").read_text() == "3"
+
+
+def test_the_package_version_is_the_installed_distributions():
+    """``__version__`` says what ``pyproject.toml`` published."""
+    import resumable_evals
+
+    assert resumable_evals.__version__ == importlib.metadata.version("resumable-evals")
+
+
+def test_the_example_counter_server_answers_an_unknown_tool_and_goes_on(tmp_path):
+    """An unknown tool gets MCP's -32602 error, the next call is still served, and
+    each tool's schema names the argument it reads."""
+    calls = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "nope"}},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "echo", "arguments": {"text": "still here"}},
+        },
+    ]
+    done = subprocess.run(
+        [sys.executable, str(COUNTER), str(tmp_path)],
+        input="".join(json.dumps(c) + "\n" for c in calls),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    listed, unknown, echoed = [json.loads(line) for line in done.stdout.splitlines()]
+    schemas = {t["name"]: t["inputSchema"] for t in listed["result"]["tools"]}
+    assert set(schemas["incr"]["properties"]) == {"by"}
+    assert set(schemas["echo"]["properties"]) == {"text"}
+    assert unknown["error"]["code"] == -32602
+    assert echoed["result"]["content"][0]["text"] == "still here"

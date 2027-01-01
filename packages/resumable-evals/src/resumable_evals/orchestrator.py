@@ -272,7 +272,10 @@ class Episode:
         httpd = proxy.serve(self.environment.proxy_bind)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
-        listeners = self._start_mcp(rt, boot_env | self.env, wake.set)
+        # A tool call comes from the model reply recorded last, so it is that step.
+        listeners = self._start_mcp(
+            rt, boot_env | self.env, wake.set, lambda: max(proxy.steps - 1, 0)
+        )
         subst = {
             "workdir": rt.workdir,
             "mcp_config": self._put_mcp_config(rt, listeners),
@@ -545,7 +548,11 @@ class Episode:
         return p.stdout.splitlines() if p.returncode == 0 else []
 
     def _start_mcp(
-        self, rt: Runtime, env: dict[str, str], on_diverge: Callable[[], None]
+        self,
+        rt: Runtime,
+        env: dict[str, str],
+        on_diverge: Callable[[], None],
+        step: Callable[[], int],
     ) -> dict[str, McpListener]:
         """An MCP proxy per server, here on the host, waiting for the harness's
         relay."""
@@ -555,6 +562,7 @@ class Episode:
                 rt.command([_expand(a, {"workdir": rt.workdir}) for a in argv], env),
                 self.environment.proxy_bind,
                 on_diverge,
+                step,
             )
             for name, argv in self.mcp_servers.items()
         }

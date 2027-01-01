@@ -43,23 +43,26 @@ if subprocess.run(["pg_isready", "-h", "127.0.0.1", "-q"]).returncode != 0:
 sql("CREATE TABLE IF NOT EXISTS orders (id serial PRIMARY KEY, status text NOT NULL)")
 
 
-placed: queue.Queue[str] = queue.Queue()  # ids of new orders, for the worker
+# New orders and when they were placed (monotonic), for the worker.
+placed: queue.Queue[tuple[str, float]] = queue.Queue()
+reporting = threading.Lock()  # the server and the worker both report
 
 
 def report_pending():
     """Write the pending count to /work/pending in one rename, so a watcher sees it
     whole."""
-    n = sql("SELECT count(*) FROM orders WHERE status = 'pending'")
-    with open("/work/pending.tmp", "w") as f:
-        f.write(n)
-    os.rename("/work/pending.tmp", "/work/pending")
+    with reporting:
+        n = sql("SELECT count(*) FROM orders WHERE status = 'pending'")
+        with open("/work/pending.tmp", "w") as f:
+            f.write(n)
+        os.rename("/work/pending.tmp", "/work/pending")
 
 
 def worker():
     """Ship each order a second after it is placed, unless it was cancelled first."""
     while True:
-        order = placed.get()
-        time.sleep(1)  # the work itself
+        order, at = placed.get()
+        time.sleep(max(0.0, at + 1 - time.monotonic()))  # the work itself
         sql(
             f"UPDATE orders SET status = 'shipped' WHERE id = {order} AND status = "
             "'pending'"
@@ -94,19 +97,20 @@ for line in sys.stdin:
         }
     elif method == "tools/call" and msg["params"]["name"] == "order":
         n = sql("INSERT INTO orders (status) VALUES ('pending') RETURNING id")
+        placed.put((n, time.monotonic()))
         report_pending()
-        placed.put(n)
         result = {"content": [{"type": "text", "text": f"order {n} placed"}]}
     elif method == "tools/call":
-        n, status = sql("SELECT id, status FROM orders ORDER BY id DESC LIMIT 1").split(
-            "|"
-        )
-        if status == "shipped":
-            text = f"order {n} already shipped"
-        else:
-            sql(f"UPDATE orders SET status = 'cancelled' WHERE id = {n}")
+        n = sql("SELECT id FROM orders ORDER BY id DESC LIMIT 1")
+        # One conditional write, so the worker cannot ship it between a read and this.
+        if sql(
+            f"UPDATE orders SET status = 'cancelled' WHERE id = {n} AND status = "
+            "'pending' RETURNING id"
+        ):
             report_pending()
             text = f"order {n} cancelled"
+        else:
+            text = f"order {n} already shipped"
         result = {"content": [{"type": "text", "text": text}]}
     else:
         result = {}

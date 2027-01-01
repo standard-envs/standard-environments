@@ -35,23 +35,33 @@ for line in sys.stdin:
             "serverInfo": {"name": "fake", "version": "0"},
         }
     elif method == "tools/list":
-        schema = {"type": "object", "properties": {}}
+        by = {"by": {"type": "integer", "description": "How much to add (1)."}}
+        text = {"text": {"type": "string", "description": "The text to return."}}
         result = {
             "tools": [
                 {
                     "name": "incr",
                     "description": "Increment the counter and return its new value.",
-                    "inputSchema": schema,
+                    "inputSchema": {"type": "object", "properties": by},
                 },
                 {
                     "name": "echo",
                     "description": "Return the given text.",
-                    "inputSchema": schema,
+                    "inputSchema": {"type": "object", "properties": text},
                 },
             ]
         }
     elif method == "tools/call":
-        result = call(msg["params"]["name"], msg["params"].get("arguments", {}))
+        try:
+            result = call(msg["params"]["name"], msg["params"].get("arguments", {}))
+        except ValueError as unknown:
+            # MCP's answer to an unknown tool; the server keeps serving.
+            error = {"code": -32602, "message": f"Unknown tool: {unknown}"}
+            sys.stdout.write(
+                json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": error}) + "\n"
+            )
+            sys.stdout.flush()
+            continue
     else:
         result = {}
     sys.stdout.write(
