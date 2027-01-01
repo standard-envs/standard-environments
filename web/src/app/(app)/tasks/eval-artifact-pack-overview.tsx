@@ -10,9 +10,9 @@ import {
 } from "@/data/refinement-client";
 import { formatViewerTimestamp } from "@/lib/utils";
 
-/** Show a timestamp, or an em dash when the manifest omitted it. */
+/** Show a timestamp, or an em dash when it is missing or not a real date. */
 function shownTime(value: string | undefined): string {
-  return value ? formatViewerTimestamp(value) : "—";
+  return value && Number.isFinite(Date.parse(value)) ? formatViewerTimestamp(value) : "—";
 }
 
 /** One labeled fact inside a pack overview tile. */
@@ -33,6 +33,7 @@ function PrivacyRow({ overview }: { overview: StatePackOverview }) {
       {privacy.sanitized === true ? <Chip tone="ok">Sanitized</Chip> : null}
       {privacy.sanitized === false ? <Chip tone="warn">Unsanitized</Chip> : null}
       {privacy.tier ? <Chip tone="neutral">{privacy.tier}</Chip> : null}
+      {privacy.excludedCount !== undefined ? <Chip tone="neutral">Excluded: {privacy.excludedCount}</Chip> : null}
       {privacy.redacted === true ? <Chip tone="ok">Redacted</Chip> : null}
       {privacy.containsDbDump === true ? <Chip tone="warn">Contains database dump</Chip> : null}
       {readiness ? (
@@ -45,6 +46,9 @@ function PrivacyRow({ overview }: { overview: StatePackOverview }) {
 
 /** Opening metadata the hosted projection stores beside the file tables. */
 function OpeningTile({ overview }: { overview: StatePackOverview }) {
+  const source = overview.sourceKind
+    ? `${overview.sourceKind}${overview.sourceId ? ` ${overview.sourceId}` : ""}`
+    : "—";
   return (
     <Tile aria-label="Opening">
       <h3 className="border-b border-border-soft px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-faint">
@@ -58,10 +62,7 @@ function OpeningTile({ overview }: { overview: StatePackOverview }) {
         <Fact label="Base SHA" value={overview.baseSha ?? "—"} />
         <Fact label="Captured" value={shownTime(overview.capturedAt)} />
         <Fact label="Created" value={shownTime(overview.createdAt)} />
-        <Fact
-          label="Source"
-          value={overview.sourceKind ? `${overview.sourceKind}${overview.sourceId ? ` ${overview.sourceId}` : ""}` : "—"}
-        />
+        <Fact label="Source" value={source} />
       </dl>
     </Tile>
   );

@@ -63,7 +63,8 @@ function rawPackManifest(over: Record<string, unknown> = {}) {
     name: "Demo Pack",
     description: "Captured initial state",
     source: { kind: "state_pack", id: "demo-pack", gym: "shop", work_repo: "example/shop", base_sha: "abc1234" },
-    privacy: { tier: "shared", sanitized: true, contains_db_dump: false },
+    privacy: { tier: "shared", sanitized: true, contains_db_dump: false, excluded_count: 2 },
+    created_at: "not-a-date",
     revision: REV_ONE,
     file_count: 3,
     total_bytes: 2048,
@@ -323,6 +324,8 @@ it("shows separate files and scenario_files tables, previews text/binary/truncat
   expect(within(overview).getByText("example/shop")).toBeVisible();
   expect(within(overview).getByText("main")).toBeVisible();
   expect(within(overview).getByText("abc1234")).toBeVisible();
+  expect(within(overview).getByText("Excluded: 2")).toBeVisible();
+  expect(within(overview).queryByText("not-a-date")).not.toBeInTheDocument();
   const issues = within(overview).getByText("Issues").closest("div");
   expect(issues?.textContent).toContain("4");
 
