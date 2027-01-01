@@ -61,38 +61,20 @@ export function UserProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
 
   const displayName = profileName || identity.displayName || identity.email || "Account";
   const subtitle = identity.email || (isDevelopment !== false ? roleLabel(identity.role) : undefined);
-  const visibleExtraItems = EXTRA_USER_MENU_ITEMS.filter(/** Hide items outside the viewer's audience. */ (item) =>
-    sectionVisibleTo(item.audience ?? "all", capabilities),
-  );
+  const visibleExtraItems = EXTRA_USER_MENU_ITEMS.filter(/** Hide items outside the viewer's audience. */ (item) => sectionVisibleTo(item.audience ?? "all", capabilities));
 
   /** Sync theme state from DOM whenever the popover opens. */
-  function handleOpenChange(next: boolean): void {
-    if (next) setTheme(readTheme());
-    setOpen(next);
-  }
-
+  function handleOpenChange(next: boolean): void { if (next) setTheme(readTheme()); setOpen(next); }
   /** Close the popover and optional enclosing mobile drawer after selecting an action. */
-  function closeAll(): void {
-    setOpen(false);
-    onNavigate?.();
-  }
-
+  function closeAll(): void { setOpen(false); onNavigate?.(); }
   /** Switch between light and dark themes and persist the selection. */
-  function selectTheme(next: "light" | "dark"): void {
-    setTheme(next);
-    applyTheme(next);
-  }
-
+  function selectTheme(next: "light" | "dark"): void { setTheme(next); applyTheme(next); }
   /** Clear private caches and invoke sign-out before unmounting the popover form. */
-  async function handleSignOut(): Promise<void> {
-    clearDocsRecovery();
-    clearBenchmarkSession(queryClient);
-    await signOutAccount();
-    closeAll();
-  }
+  async function handleSignOut(): Promise<void> { clearDocsRecovery(); clearBenchmarkSession(queryClient); await signOutAccount(); closeAll(); }
 
   return (
     <Popover isOpen={open} onOpenChange={handleOpenChange}>
+      {/* HeroUI v3 Popover wraps React Aria DialogTrigger, wiring a direct HeroButton child without Popover.Trigger (which nests role="button"). */}
       <HeroButton variant="ghost" data-user-menu-trigger className="flex h-auto w-full items-center justify-between gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-elev data-[pressed=true]:scale-100">
         <span className="flex min-w-0 flex-1 items-center gap-2.5">
           <Avatar size="sm" aria-hidden="true" className="shrink-0">
@@ -121,7 +103,7 @@ export function UserProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
           </Link>
           {visibleExtraItems.map(/** Render each optional deployment menu link after Settings. */ (item) => (
             <Link key={item.id} href={item.href} onClick={closeAll} className={MENU_ITEM_CLASS}>
-              <span className="flex min-w-0 items-center gap-2.5">{item.icon}<span className="truncate">{item.label}</span></span>
+              <span className="flex shrink-0 items-center gap-2.5">{item.icon}<span className="truncate">{item.label}</span></span>
               {item.detail ? <span className="truncate text-[11px] text-faint empty:hidden">{item.detail}</span> : null}
             </Link>
           ))}
@@ -131,12 +113,8 @@ export function UserProfileMenu({ onNavigate }: { onNavigate?: () => void }) {
               <span>Theme</span>
             </span>
             <div role="group" aria-label="Theme" className="inline-flex items-center gap-0.5 rounded-full border border-border bg-elev p-0.5">
-              <button type="button" aria-label="Light theme" aria-pressed={theme === "light"} onClick={/** Switch to light mode. */ () => selectTheme("light")} className={cn("grid h-6 w-6 place-items-center rounded-full transition-colors", theme === "light" ? "bg-panel text-accent shadow-xs" : "text-faint hover:text-text")}>
-                <Sun size={12} aria-hidden="true" />
-              </button>
-              <button type="button" aria-label="Dark theme" aria-pressed={theme === "dark"} onClick={/** Switch to dark mode. */ () => selectTheme("dark")} className={cn("grid h-6 w-6 place-items-center rounded-full transition-colors", theme === "dark" ? "bg-panel text-accent shadow-xs" : "text-faint hover:text-text")}>
-                <Moon size={12} aria-hidden="true" />
-              </button>
+              <button type="button" aria-label="Light theme" aria-pressed={theme === "light"} onClick={/** Switch to light mode. */ () => selectTheme("light")} className={cn("grid h-6 w-6 place-items-center rounded-full transition-colors", theme === "light" ? "bg-panel text-accent shadow-xs" : "text-faint hover:text-text")}><Sun size={12} aria-hidden="true" /></button>
+              <button type="button" aria-label="Dark theme" aria-pressed={theme === "dark"} onClick={/** Switch to dark mode. */ () => selectTheme("dark")} className={cn("grid h-6 w-6 place-items-center rounded-full transition-colors", theme === "dark" ? "bg-panel text-accent shadow-xs" : "text-faint hover:text-text")}><Moon size={12} aria-hidden="true" /></button>
             </div>
           </div>
           <button type="button" aria-label={docs.open ? "Close documentation" : "Open documentation"} aria-expanded={docs.open} onClick={/** Toggle the documentation dock. */ () => { closeAll(); docs.setOpen(!docs.open); }} className={MENU_ITEM_CLASS}>

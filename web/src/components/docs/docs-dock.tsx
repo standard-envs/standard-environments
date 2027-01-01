@@ -5,7 +5,7 @@ import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 import { DOCS_MODAL_QUERY, useDocs } from "@/lib/docs-context";
 import { docsRouteTarget } from "@/lib/docs-targets";
-import { trapTab } from "@/lib/modal-focus";
+import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 import { usePathname } from "next/navigation";
 import surface from "./docs-surface.module.css";
 
@@ -29,18 +29,6 @@ export function useDocsNarrow() { return useSyncExternalStore(subscribeWidth, na
 /** Identify editor routes where the reader dock must stay hidden. */
 export function isDocsEditorRoute(pathname: string) { return pathname.startsWith("/docs/") && pathname.endsWith("/edit"); }
 
-/** Return focus to a visible docs trigger, falling back to the user profile or mobile nav trigger. */
-function restoreDocsFocus(): void {
-  let fallback: HTMLElement | null = null;
-  for (const selector of ["[data-docs-trigger]", "[data-user-menu-trigger]", "[data-mobile-nav-trigger]"]) {
-    for (const node of document.querySelectorAll<HTMLElement>(selector)) {
-      fallback ??= node;
-      if (!node.closest("[hidden]") && getComputedStyle(node).display !== "none" && node.getClientRects().length > 0) { node.focus(); return; }
-    }
-  }
-  fallback?.focus();
-}
-
 /** A persistent app pane and a lazy right-side reader with independent scroll ownership. */
 export function DocsDock({ children }: { children: ReactNode }) {
   const docs = useDocs();
@@ -58,7 +46,7 @@ export function DocsDock({ children }: { children: ReactNode }) {
   const modal = narrow;
   useEffect(/** Manage focus when the documentation dock opens or closes. */ () => {
     if (visible && modal) panel.current?.focus();
-    else if (!visible && restoreFocus.current) { restoreFocus.current = false; restoreDocsFocus(); }
+    else if (!visible && restoreFocus.current) { restoreFocus.current = false; restoreVisibleFocus(null, ["[data-docs-trigger]", "[data-user-menu-trigger]", "[data-mobile-nav-trigger]"]); }
   }, [visible, modal]);
   /** Dismiss the reader and put keyboard focus back on a persistent shell trigger. */
   function close() {

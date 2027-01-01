@@ -193,11 +193,16 @@ describe("AppSidebar navigation", () => {
           </DocsProvider>
         </AnalyticsConsentProvider>,
       );
-      await user.click(screen.getByRole("button", { name: "Open navigation" }));
+      const openNav = screen.getByRole("button", { name: "Open navigation" });
+      await user.click(openNav);
       const drawer = screen.getByRole("dialog", { name: "Navigation" });
       await user.click(within(drawer).getByRole("button", { name: "Analytics choices" }));
       expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Allow analytics" })).toBeVisible();
+      const allowButton = screen.getByRole("button", { name: "Allow analytics" });
+      expect(allowButton).toBeVisible();
+      await user.click(allowButton);
+      expect(screen.queryByRole("region", { name: "Analytics choices" })).not.toBeInTheDocument();
+      expect(openNav).toHaveFocus();
     } finally {
       document.cookie = "se_consent=; Max-Age=0; Path=/";
     }

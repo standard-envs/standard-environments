@@ -7,24 +7,11 @@ import { sectionVisibleTo } from "@/app/(app)/settings/settings-sections";
 import { TASKS_SECTIONS, tasksSectionHref } from "@/app/(app)/tasks/tasks-sections";
 import { ROLES } from "@/contracts";
 import { useIdentity } from "@/lib/identity";
-import { trapTab } from "@/lib/modal-focus";
+import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
 const PALETTE_EVENT = "ge:palette";
-
-/** Return focus to *saved* when still connected and visible, else a persistent shell trigger. */
-function restorePaletteFocus(saved: HTMLElement | null): void {
-  if (saved?.isConnected && !saved.closest("[hidden]") && getComputedStyle(saved).display !== "none") { saved.focus(); return; }
-  let fallback: HTMLElement | null = null;
-  for (const selector of ["[data-user-menu-trigger]", "[data-mobile-nav-trigger]"]) {
-    for (const node of document.querySelectorAll<HTMLElement>(selector)) {
-      fallback ??= node;
-      if (!node.closest("[hidden]") && getComputedStyle(node).display !== "none" && node.getClientRects().length > 0) { node.focus(); return; }
-    }
-  }
-  fallback?.focus();
-}
 
 /** Opens the palette from a click. Keyboard users get ⌘K directly. */
 export function openCommandPalette() {
@@ -129,7 +116,7 @@ export function CommandPalette() {
       return;
     }
     if (returnFocus.current) {
-      restorePaletteFocus(returnFocus.current);
+      restoreVisibleFocus(returnFocus.current);
       returnFocus.current = null;
     }
   }, [open]);
