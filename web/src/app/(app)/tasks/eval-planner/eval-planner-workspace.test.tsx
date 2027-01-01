@@ -212,20 +212,34 @@ it("keeps draft reads and subscription off when refinement is disabled", async (
   expect(streamSubjects()).not.toContain(NOTICE);
 });
 
-/** Settle the visible list and selected draft in each state from the page timing inventory. */
-it.each(markCases("tasks-eval-planner"))("sends $marks page_load with $state", async ({ state, marks }) => {
+/** Check page timing against the rendered draft list and active view. */
+it.each(markCases("tasks-eval-planner"))("sends $marks page_load with $state", { timeout: 2000 }, async ({ state, marks }) => {
   const pending = () => new Promise<Response>(() => undefined);
   const failed = () => Response.json({}, { status: 503 });
+  const unavailable = "Refinement is unavailable. Try again later.";
+  const summary = "/eval-planner/catalog";
+  const search = summary + "/search";
+  const plan = PLANS + "/shop";
+  const empty = () => Response.json({
+    format: 1, search: { offset: 0, limit: 60, has_more: false, total_matches: 0, items: [] },
+  });
   const states = new Map<string, [string, () => Response | Promise<Response>, string]>([
-    ["drafts pending", ["", pending, "Loading drafts…"]],
-    ["drafts failed", ["", failed, "Refinement is unavailable. Try again later."]],
-    ["empty drafts", ["", () => Response.json({ format: 1, plans: [] }), "No drafts yet."]],
-    ["draft pending", ["&plan=shop", pending, "Loading draft…"]],
-    ["draft missing", ["&plan=shop", () => Response.json({}, { status: 404 }), "Draft not found."]],
-    ["draft loaded", ["&plan=shop", () => Response.json(detail()), "Retry billing"]],
+    ["drafts pending", [PLANS, pending, "Loading drafts…"]],
+    ["drafts failed", [PLANS, failed, unavailable]],
+    ["empty drafts", [PLANS, () => Response.json({ format: 1, plans: [] }), "No drafts yet."]],
+    ["catalog summary pending", [summary, pending, "cart"]],
+    ["catalog summary failed", [summary, failed, unavailable]],
+    ["catalog search pending", [search, pending, "Loading catalog…"]],
+    ["catalog search failed", [search, failed, unavailable]],
+    ["catalog empty", [search, empty, "No catalog entries match."]],
+    ["draft pending", [plan, pending, "Loading draft…"]],
+    ["draft missing", [plan, () => Response.json({}, { status: 404 }), "Draft not found."]],
+    ["draft loaded", [plan, () => Response.json(detail()), "Retry billing"]],
   ]);
-  const [search, answer, message] = states.get(state)!;
-  open(search, { ["GET " + PLANS + (search ? "/shop" : "")]: answer });
+  const [path, answer, message] = states.get(state)!;
+  open(path === plan ? "&plan=shop" : "", { ["GET " + path]: answer });
+  if (path !== PLANS) expect(await screen.findByRole("combobox", { name: "Draft" })).toBeVisible();
+  if (path === PLANS || path === summary) expect(await screen.findByText("cart")).toBeVisible();
   expect(await screen.findByText(message)).toBeVisible();
   expect(loads()).toHaveLength(marks);
 });
@@ -481,4 +495,38 @@ it("keeps an uncertain create separate from a different name and a refused reque
   press("Create draft");
   expect(await screen.findByRole("heading", { name: "Checkout" })).toBeVisible();
   expect(writes[3]).toEqual(writes[0]);
+});
+
+it("waits for the current filter when drafts arrive during a catalog search", { timeout: 2000 }, async () => {
+  const list = Promise.withResolvers<Response>();
+  const search = Promise.withResolvers<Response>();
+  const { routes } = open("", { ["GET " + PLANS]: () => list.promise });
+  expect(await screen.findByText("cart")).toBeVisible();
+  routes.set("GET /eval-planner/catalog/search", () => search.promise);
+  press("Simulation");
+  expect(await screen.findByText("Updating catalog…")).toBeVisible();
+  list.resolve(Response.json({ format: 1, plans: [] }));
+  expect(await screen.findByText("No drafts yet.")).toBeVisible();
+  expect(loads()).toHaveLength(0);
+
+  search.resolve(Response.json({
+    format: 1, search: { offset: 0, limit: 60, has_more: false, total_matches: 0, items: [] },
+  }));
+  expect(await screen.findByText("No catalog entries match.")).toBeVisible();
+  expect(loads()).toHaveLength(1);
+});
+
+it("marks retained catalog content when draft loading outlasts a failed refresh", { timeout: 2000 }, async () => {
+  const list = Promise.withResolvers<Response>();
+  const { routes, client } = open("", { ["GET " + PLANS]: () => list.promise });
+  expect(await screen.findByText("cart")).toBeVisible();
+  routes.set("GET /eval-planner/catalog/search", () => Response.json({}, { status: 503 }));
+  await client.refetchQueries({ queryKey: ["eval-planner-catalog-search", USER] });
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(loads()).toHaveLength(0);
+
+  list.resolve(Response.json({ format: 1, plans: [] }));
+  expect(await screen.findByText("No drafts yet.")).toBeVisible();
+  expect(screen.getByText("cart")).toBeVisible();
+  expect(loads()).toHaveLength(1);
 });

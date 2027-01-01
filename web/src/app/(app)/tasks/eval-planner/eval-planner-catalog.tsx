@@ -13,6 +13,7 @@ import {
   fetchEvalPlannerCatalog,
   searchEvalPlannerCatalog,
 } from "@/data/eval-planner-client";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn } from "@/lib/utils";
 
 const PAGE_LIMIT = 60;
@@ -216,13 +217,13 @@ function catalogAlerts(catalog: UseQueryResult, results: UseInfiniteQueryResult)
 export function EvalPlannerCatalog({ userId }: { userId: string }) {
   return (
     <RefinementAvailability userId={userId}>
-      <ConfiguredCatalogBrowser userId={userId} />
+      <ConfiguredCatalogBrowser userId={userId} listReady={false} />
     </RefinementAvailability>
   );
 }
 
 /** Render catalog counts and search results inside the caller's refinement availability check. */
-export function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
+export function ConfiguredCatalogBrowser({ userId, listReady }: { userId: string; listReady: boolean }) {
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const catalog = useQuery({
     queryKey: ["eval-planner-catalog", userId],
@@ -255,6 +256,12 @@ export function ConfiguredCatalogBrowser({ userId }: { userId: string }) {
     },
     placeholderData: (previous) => previous,
   });
+
+  useMarkContent(
+    listReady && !results.isPlaceholderData &&
+    queryView(catalog, { keepsData: true }) === "content" &&
+    queryView(results, { keepsData: true }) === "content",
+  );
 
   const { topAlert, nextPageAlert } = catalogAlerts(catalog, results);
   const pages = results.data?.pages ?? [];

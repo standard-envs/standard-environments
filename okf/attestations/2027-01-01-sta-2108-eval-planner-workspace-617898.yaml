@@ -59,3 +59,10 @@
   status: pass
   method: "Checked the Planner page load passage against useMarkContent, queryView and the tasks-eval-planner mark cases. Did not review other pages."
   details: "Specified when the draft list and selected draft mark content."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-2108-eval-planner-workspace"
+  at: "2027-01-01T10:41:32.519068Z"
+  kind: reread
+  status: pass
+  method: "Checked Planner timing against Workspace, ConfiguredCatalogBrowser, queryView, useMarkContent and the timing inventory. Did not review other pages."
+  details: "App Library waits for drafts, summary and current results. Plan waits for the draft list and any selected draft."

@@ -104,7 +104,8 @@ function Workspace({ userId }: { userId: string }) {
   const plans = accessFailure(list.error) ? undefined : list.data?.plans;
   const missing = id !== null && (!selected || draft.data === null);
   const detail = selected && !missing && !accessFailure(draft.error) ? draft.data : undefined;
-  useMarkContent(queryView(list, { keepsData: !accessFailure(list.error) }) === "content" && (view === "catalog" || id === null || !!detail));
+  const listReady = queryView(list, { keepsData: !accessFailure(list.error) }) === "content";
+  useMarkContent(view === "plan" && listReady && (id === null || !!detail));
 
   const [creating, setCreating] = useState(false);
   const pendingCreates = useRef(new Map<string, CreateEvalPlanInput>());
@@ -227,7 +228,7 @@ function Workspace({ userId }: { userId: string }) {
         {list.isError && <Failure text={message(list.error)} onRetry={() => void list.refetch()} />}
         {creating && <NewDraft request={requestDraft} onCreate={created} onClose={() => setCreating(false)} />}
       </div>
-      {view === "catalog" && <ConfiguredCatalogBrowser userId={userId} />}
+      {view === "catalog" && <ConfiguredCatalogBrowser userId={userId} listReady={listReady} />}
       {view === "plan" && id === null && !!plans?.length && <p className="text-sm text-muted">Choose a draft to inspect it.</p>}
       {view === "plan" && missing && <Failure text="Draft not found." />}
       {view === "plan" && selected && draft.isPending && <p role="status" className="text-sm text-muted">Loading draft…</p>}
