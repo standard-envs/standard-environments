@@ -343,9 +343,9 @@ it("drops the old owner's create inputs and ignores its late receipt", async () 
   submit(create);
   refresh("other-user");
   await act(async () => reply.resolve(Response.json(detail(1))));
+  expect(location.search).not.toContain("plan=shop");
   expect(await screen.findByLabelText("Draft name")).toHaveValue("");
   expect(screen.queryByText("Default branch")).toBeNull();
-  expect(location.search).not.toContain("plan=shop");
   expect(client.getQueryData(["eval-planner", owner, "draft", "shop"])).toBeUndefined();
 }, 2000);
 
