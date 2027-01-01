@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 
 import { Tile, TileGrid } from "@/components/ui/tile-grid";
@@ -45,33 +45,34 @@ export function EvalPlannerTraces({
   selectedSessionId,
   onSelect,
 }: EvalPlannerTracesProps) {
+  const workflowKey = workflowId ?? "";
+  const [prevWorkflowKey, setPrevWorkflowKey] = useState(workflowKey);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
+  if (prevWorkflowKey !== workflowKey) {
+    setPrevWorkflowKey(workflowKey);
+    setDraft("");
+    setQuery("");
+  }
 
   const parsed = evalPlannerTracesParamsSchema.safeParse({
-    workflow_id: workflowId ?? "",
+    workflow_id: workflowKey,
     q: query || undefined,
   });
 
-  const [kept, setKept] = useState<{ key: string; rows: readonly unknown[] }>({ key: "", rows: [] });
   const filters = parsed.success ? parsed.data : null;
-  const keptKey = `${userId}\u0000${workflowId ?? ""}\u0000${query}`;
   const traces = useQuery({
-    queryKey: ["eval-planner-traces", userId, workflowId ?? "", query],
-    queryFn: async ({ signal }) => {
-      if (!filters) throw new Error("trace search is disabled without a workflow");
-      const page = await searchEvalPlannerTraces(filters, { signal });
-      setKept({ key: keptKey, rows: page.sessions });
-      return page;
-    },
-    enabled: filters !== null,
+    queryKey: ["eval-planner-traces", userId, workflowKey, query],
+    queryFn: filters
+      ? /** Fetch recorded sessions for the validated workflow. */ ({ signal }) =>
+          searchEvalPlannerTraces(filters, { signal })
+      : skipToken,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
 
-  const keptRows = kept.key === keptKey ? kept.rows : [];
-  const rows = traces.data ? traces.data.sessions : keptRows;
+  const rows = traces.data?.sessions ?? [];
   const sessions = rows.flatMap((row) => {
     const session = parseSession(row);
     return session ? [session] : [];
@@ -117,23 +118,29 @@ export function EvalPlannerTraces({
         ) : null}
       </form>
       {alert}
-      {parsed.success ? null : <p className="text-sm">Choose a workflow to see its recorded sessions.</p>}
+      {parsed.success ? null : <p className="text-sm text-faint">Choose a workflow to see its recorded sessions.</p>}
+      {traces.isPending && traces.fetchStatus !== "idle" ? (
+        <p role="status" className="font-mono text-[11px] text-faint">Loading recorded sessions…</p>
+      ) : null}
       {parsed.success && traces.isSuccess && sessions.length === 0 ? (
-        <p className="text-sm">No recorded sessions.</p>
+        <p className="text-sm text-faint">No recorded sessions.</p>
       ) : null}
       <TileGrid>
-        {sessions.map((session, index) => (
-          <Tile key={`${session.id}\u0000${index}`}>
-            <button
-              type="button"
-              aria-pressed={session.id === selectedSessionId}
-              onClick={() => onSelect(session.id)}
-              className="text-left"
-            >
-              {session.title}
-            </button>
-          </Tile>
-        ))}
+        {sessions.map((session, index) => {
+          const selected = session.id === selectedSessionId;
+          return (
+            <Tile key={`${session.id}\u0000${index}`}>
+              <button
+                type="button"
+                aria-pressed={selected}
+                onClick={() => onSelect(session.id)}
+                className={selected ? "text-left font-medium text-accent" : "text-left text-text"}
+              >
+                {session.title}
+              </button>
+            </Tile>
+          );
+        })}
       </TileGrid>
       {selectedSessionId ? (
         <button type="button" className="button-secondary" onClick={() => onSelect(null)}>

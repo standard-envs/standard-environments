@@ -9,6 +9,7 @@ import * as client from "@/data/eval-planner-client";
 import { EvalPlannerTraces } from "./eval-planner-traces";
 
 const WORKFLOW = "11111111-1111-4111-8111-111111111111";
+const WORKFLOW_B = "22222222-2222-4222-8222-222222222222";
 const UNAVAILABLE = "Refinement is unavailable. Try again later.";
 
 /** Render the picker inside a fresh query client. */
@@ -44,8 +45,10 @@ it("makes no request when the workflow id is blank or not a guid", async () => {
   );
   const { rerender } = render(wrap("  "));
   expect(await screen.findByText("Choose a workflow to see its recorded sessions.")).toBeTruthy();
+  expect(screen.queryByRole("status")).toBeNull();
   rerender(wrap("not-a-guid"));
   expect(screen.getByText("Choose a workflow to see its recorded sessions.")).toBeTruthy();
+  expect(screen.queryByRole("status")).toBeNull();
   expect(search).not.toHaveBeenCalled();
   rerender(wrap(WORKFLOW));
   expect(await screen.findByText("No recorded sessions.")).toBeTruthy();
@@ -75,8 +78,10 @@ it("clears the committed search", async () => {
     () => new Promise((resolve) => { resolveNext = resolve; }),
   );
   page();
+  expect(await screen.findByRole("status")).toHaveTextContent("Loading recorded sessions…");
   await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
   resolveNext(sessions([]));
+  await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   await userEvent.type(screen.getByLabelText("Search recorded sessions"), "lane");
   await userEvent.click(screen.getByRole("button", { name: "Search" }));
   await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
@@ -112,10 +117,43 @@ it("keeps the same search's rows on a failed refresh and retries a 503", async (
 });
 
 it("selects a session and clears the selection", async () => {
-  vi.spyOn(client, "searchEvalPlannerTraces").mockResolvedValue(sessions([{ id: "s1", title: "Pick me" }]));
+  vi.spyOn(client, "searchEvalPlannerTraces").mockResolvedValue(
+    sessions([{ id: "s1", title: "Pick me" }, { id: "s2", title: "Other" }]),
+  );
   const { onSelect } = page({ selectedSessionId: "s1" });
-  await userEvent.click(await screen.findByRole("button", { name: "Pick me" }));
+  const selected = await screen.findByRole("button", { name: "Pick me" });
+  const other = screen.getByRole("button", { name: "Other" });
+  expect(selected).toHaveAttribute("aria-pressed", "true");
+  expect(selected).toHaveClass("text-accent", "font-medium");
+  expect(other).toHaveAttribute("aria-pressed", "false");
+  expect(other).toHaveClass("text-text");
+  expect(other).not.toHaveClass("text-accent");
+  await userEvent.click(selected);
   expect(onSelect).toHaveBeenCalledWith("s1");
   await userEvent.click(screen.getByRole("button", { name: "Clear selection" }));
   expect(onSelect).toHaveBeenCalledWith(null);
+});
+
+it("resets the search draft and committed query when workflowId changes", async () => {
+  const search = vi.spyOn(client, "searchEvalPlannerTraces").mockResolvedValue(sessions([]));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Render the picker with the given workflow id. */
+  const wrap = (workflowId: string) => (
+    <QueryClientProvider client={queryClient}>
+      <EvalPlannerTraces userId="user-1" workflowId={workflowId} onSelect={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(wrap(WORKFLOW));
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
+
+  await userEvent.type(screen.getByLabelText("Search recorded sessions"), "lane");
+  await userEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+  expect(search.mock.calls[1]?.[0]).toMatchObject({ workflow_id: WORKFLOW, q: "lane" });
+
+  rerender(wrap(WORKFLOW_B));
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(3));
+  expect(screen.getByLabelText("Search recorded sessions")).toHaveValue("");
+  expect(search.mock.calls[2]?.[0].workflow_id).toBe(WORKFLOW_B);
+  expect(search.mock.calls[2]?.[0].q).toBeUndefined();
 });
