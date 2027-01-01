@@ -122,6 +122,9 @@ and three `write` routes. STA-2091 calls all seven from
 STA-2095 adds trace search and three stateless preview POSTs as `api-read`,
 plus scope, convert and checks as `write`. The preview marks are in
 `web/scripts/rest-inventory.marks.json`.
+STA-2098 calls all seven from `web/src/data/eval-planner-client.ts`, so the
+trace search and the three previews are `page-read` and scope, convert and
+checks stay `write`.
 
 STA-2098 calls seven more from the same file: `GET /refinement/eval-planner/traces`
 and POST `/scope`, `/convert`, `/checks`, `/brief`, `/scaffold-preview` and
