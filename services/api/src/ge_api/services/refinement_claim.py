@@ -34,10 +34,14 @@ WORKFLOWS_PER_CLAIM = 200
 
 @dataclass(frozen=True)
 class OwnedWorkflows:
-    """Workflows of one owner, no more than one claim carries."""
+    """Workflows of one owner, no more than one claim carries.
+
+    *may_act* narrows an owner's claim to read-only. It never grants action.
+    """
 
     owner_id: str
     workflow_ids: tuple[UUID, ...]
+    may_act: bool | None = None
 
 
 def for_claims(rows: Iterable[tuple[str, UUID]]) -> list[OwnedWorkflows]:
@@ -71,6 +75,11 @@ def key_id(key: Ed25519PublicKey) -> str:
 def sign(viewer_id: str, workflows: OwnedWorkflows, key: Ed25519PrivateKey) -> str:
     """A new claim that *viewer_id* may see *workflows*, and act if they own them."""
     now = int(time.time())
+    # A caller can only narrow an owner's claim. A viewer who is not the owner
+    # stays read-only whatever the caller asks.
+    effective_may_act = (viewer_id == workflows.owner_id) and (
+        True if workflows.may_act is None else workflows.may_act
+    )
     claim = {
         "iss": ISSUER,
         "aud": AUDIENCE,
@@ -78,7 +87,7 @@ def sign(viewer_id: str, workflows: OwnedWorkflows, key: Ed25519PrivateKey) -> s
         "sub": viewer_id,
         "owner": workflows.owner_id,
         "workflows": [str(workflow_id) for workflow_id in workflows.workflow_ids],
-        "may_act": viewer_id == workflows.owner_id,
+        "may_act": effective_may_act,
         "iat": now,
         "exp": now + CLAIM_SECONDS,
         "jti": str(uuid4()),

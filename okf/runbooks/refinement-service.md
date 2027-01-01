@@ -40,7 +40,9 @@ depends_on: []
 
 The app calls one private service ([ADR-0086](../adrs/adr-0086-refinement-service.md)).
 Each read carries a claim the app signs: who is looking, at whose workflows, and whether
-they may act. The service holds only the public half of the app's key. The control worker
+they may act. A caller can only narrow that to read-only for the owner
+([ADR-0133](../adrs/adr-0133-hosted-edd-whiteboard.md)); it cannot grant action to anyone
+else. The service holds only the public half of the app's key. The control worker
 also [tells the service when a run has ended](#when-a-run-ended-event-doesnt-arrive), as
 another Google account and with no claim.
 

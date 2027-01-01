@@ -204,6 +204,7 @@ class RefinementService:
         unhurried: bool = False,
         missing: str | None = None,
         team_problems: bool = False,
+        method: Literal["POST", "PUT", "DELETE"] = "POST",
     ) -> dict[str, Any]:
         """The service's records after a press, a 402/409/422 sentence, *missing*
         as a 404, or 503. *changed* gets the rounds to tell, if done."""
@@ -213,7 +214,7 @@ class RefinementService:
             raise _unavailable(workflows, exc, NOT_SENT) from None
         try:
             reply = await self._call(
-                "POST", path, headers, unhurried=unhurried, json=body
+                method, path, headers, unhurried=unhurried, json=body
             )
         except _NoAnswer as exc:
             # It may have been done. If this notice fails too, the 503 turns 500, which
