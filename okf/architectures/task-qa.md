@@ -225,12 +225,12 @@ Public benchmarks have no equivalent repository-details panel or Task QA tab, so
 resize control is private-only.
 The conversation is one terminal window in the mono family on the app's theme tokens,
 so it follows light and dark. It has a 1px border with 12px corners, sits 12px inside its
-pane, has a screen one step darker than the page in dark mode, and has a title bar naming the
+pane, has the page's own near-black as its screen in dark mode and white in light mode, and has a title bar naming the
 plugin and the conversation (`TerminalTitle` in `conversation.tsx`). The start view before a conversation exists is the
 same window. Each message is a bordered bubble (`.turn`, `.userMessage` and `.assistantMessage`
-in `conversation.module.css`). The person's message is on the right on a sky tint, after a
+in `conversation.module.css`). The person's message is on the right on a blue tint, after a
 `>` prompt. The agent's answer is on the left in a neutral bubble, under the plugin's name in
-the model color. The composer is a box with a 1px border, and the border turns sky on focus.
+the model color. The composer is a box with a 1px border, and the border turns blue on focus.
 Task QA and the Benchmark builder share this view.
 The transcript is one centered column between the header and the composer. Each answer
 keeps its sources in a collapsed `Sources · N` disclosure with its feedback buttons, so

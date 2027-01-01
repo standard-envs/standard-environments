@@ -354,7 +354,7 @@ export function CombinedTaskReport({
   const remainingAttempts = unit.attempts.length - visibleAttempts.length;
   const nextCount = Math.min(ATTEMPT_PAGE, remainingAttempts);
   return (
-    <div ref={containerRef} className="paper paper-report report rounded-xl border px-6 py-6">
+    <div ref={containerRef} data-theme="light" className="paper paper-report report rounded-xl border px-6 py-6">
       {evidenceNotice ? (
         <p role="note" className="mb-4 rounded-lg border border-border bg-panel px-3 py-2 text-xs text-muted">
           {evidenceNotice}

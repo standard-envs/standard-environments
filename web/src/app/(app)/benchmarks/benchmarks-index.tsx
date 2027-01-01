@@ -253,13 +253,13 @@ function BenchmarkCard({
     ...(benchmark.derived ? [{ id: "derived", label: "derived", tone: "warn" as const }] : []),
   ];
   return (
-    <Tile className="group relative overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55">
+    <Tile className="group relative overflow-hidden transition-all hover:border-accent/55">
       {/* STA-290 (2026-12-02): compact cards, so the title, source line and description clip;
           each keeps its full text in its title. */}
       <Link
         prefetch={rankedHit ? false : undefined}
         href={`/benchmarks/${encodeURIComponent(benchmark.id)}`}
-        className="flex flex-1 flex-col gap-1 p-3 pl-4 hover:bg-elev"
+        className="flex flex-1 flex-col gap-1 p-3 hover:bg-elev"
       >
       <div className="flex items-start justify-between gap-2">
         <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-[14px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent" title={heading}>

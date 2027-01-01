@@ -35,15 +35,15 @@
 }
 
 .link {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
   font-weight: 500;
   text-decoration: underline;
-  text-decoration-color: color-mix(in oklch, var(--accent) 35%, transparent);
+  text-decoration-color: color-mix(in oklch, var(--accent-soft-foreground) 35%, transparent);
   text-underline-offset: 3px;
 }
 
 .link:hover {
-  text-decoration-color: var(--accent);
+  text-decoration-color: var(--accent-soft-foreground);
 }
 
 .inlineCode {
@@ -94,7 +94,7 @@
 }
 
 .callout {
-  --tone: oklch(0.5 0.13 245);
+  --tone: var(--accent-soft-foreground);
   display: flex;
   gap: 0.625rem;
   padding: 0.75rem 0.875rem;
@@ -104,15 +104,15 @@
 }
 
 .callout[data-kind="tip"] {
-  --tone: oklch(0.5 0.13 150);
+  --tone: var(--ok);
 }
 
 .callout[data-kind="warning"] {
-  --tone: oklch(0.62 0.13 75);
+  --tone: var(--warn);
 }
 
 .callout[data-kind="danger"] {
-  --tone: oklch(0.52 0.18 27);
+  --tone: var(--err);
 }
 
 .calloutIcon {

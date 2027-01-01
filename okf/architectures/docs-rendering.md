@@ -146,7 +146,7 @@ passage. Generated selections always carry `docsBlock`; an empty value means
 a whole guide. Direct whole-guide URLs without a fragment gain that empty marker
 before a later workspace fragment is written, so closing Docs preserves output links. App navigation retains a selected guide in the URL,
 including same-route filter changes. Legacy fragment passages are carried into fallback URLs as docsBlock. The reader uses its
-own white paper palette (`docs-surface.module.css`) in both app themes and receives published live updates. Page rows and section
+own white page in both app themes (a nested `data-theme="light"`, turned white by `docs-surface.module.css`) and receives published live updates. Page rows and section
 rows keep one left edge, with the expand control after the label. A target's `audience` (`write`, `admin` or `owner`) matches the
 settings section it opens, so a reader never gets a control for a section they cannot see.
 `DOCS_TARGETS` omits links to Settings sections absent from the build, including links

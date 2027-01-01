@@ -1,5 +1,5 @@
 import { bad, fmt, say, type Model } from "./board-model";
-import { darkest, inkOn, isDark, SECTOR_HUES, SECTOR_SECOND_STEPS, SECTOR_STEP_ORDER, type Theme } from "./board-theme";
+import { inkOn, isDark, SECTOR_HUES, SECTOR_SECOND_STEPS, SECTOR_STEP_ORDER, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
@@ -456,8 +456,8 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   // share and all. A shrunk ring also has no room along its curve, so there the names stand in a column at the box's edge.
   const narrow = width / 2 - RING_NAME - RING_LEAD < size * RING_EDGE[1], stacked = [0, 0];
   let passed = 0;
-  // A share printed on its slice takes whichever of the text colour and the darker of the page and panel reads better
-  // on it, as the landing ring does; the dark page is darker than its panel, the light page lighter.
+  // A share printed on its slice takes whichever of the text, page and panel colours reads best on it: the white
+  // panel where a light mark is needed in the light theme, the near-black page where a dark one is in the dark theme.
   const data = slices.map(/** One slice: named beside the ring where the name fits its side, else with its share on it. */ (s) => {
     const side = passed + s.tasks / 2 < total / 2 ? 0 : 1, name = drawnText(s.name);
     const lines = wrapped(`${name} ${share(s.tasks)}`, room, 11, v.T.font, 600);
@@ -470,7 +470,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
         label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), distanceToLabelLine: 2, color: v.T.ink, width: room, overflow: "none",
           formatter: () => lines.join("\n") } };
     }
-    return { ...slice, label: { show: (s.tasks / total) * 360 >= least, color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) } };
+    return { ...slice, label: { show: (s.tasks / total) * 360 >= least, color: inkOn(s.color, [v.T.panel, v.T.bg, v.T.ink], v.T.panel) } };
   });
   /** A slice's hover card: the sector, what it means, then its tasks and share. */
   const card = (p: Params) => {

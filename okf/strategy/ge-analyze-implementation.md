@@ -568,8 +568,8 @@ execution's task: the pass count over recorded outcomes,
 each execution's reward, the commonest cause, and each execution's outcome and findings
 above the task's own report from its `analysis_path`), Recommendations, the master
 analysis and Capability group analysis (each `sections/<group>/analysis.md`, open when the
-report has one group, read only once open) under ruled headings; its tables have pale-blue header rows and striped rows,
-and fenced code keeps the dark editor surface. The full report page uses the same
+report has one group, read only once open) under ruled headings; its tables have gray header rows and striped rows,
+and fenced code keeps a dark editor surface. The full report page uses the same
 sheet. Below the sheet, a collapsed "Report files" panel holds the full report page's own
 file tree and viewer (`AnalysisReport` in `analysis-report.tsx`, shared by both); it reads
 no file until it is expanded, then opens on the results table (the sheet already shows the
@@ -585,8 +585,8 @@ one task entry, with trailing typed-fields JSON blocks collapsed behind a `Typed
 button (STA-119, works on stored reports without regeneration). In Model groups,
 the benchmark's SE Analyze workspace keeps that panel's expansion and file selection for
 the same row, evidence and report when it rereads a renamed sibling.
-Metrics cards and charts are `.paper` too: white in both themes, inside a mat
-one step lighter than the page. Chart series take the pastel `--chart-1..7` palette
+Paper is white in both themes, edged with a hairline: each `.paper` element sets
+`data-theme="light"` (ADR-0131). Chart series take the pastel `--chart-1..7` palette
 (aqua, teal, light green, rose, peach, violet, amber), chosen to stay distinct under
 deuteranopia; green and red still mark pass and fail. A pick holds until SE Analyze is
 launched again, which clears it so the new report shows. Criterion performance and Tool activity scroll within a

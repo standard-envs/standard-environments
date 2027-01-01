@@ -204,7 +204,7 @@ export function WorkflowSharing({
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
+      className="fixed inset-0 z-50 grid place-items-center bg-scrim p-6"
       onKeyDown={(event) => {
         trapTab(event, dialog.current);
         if (event.key === "Escape") onClose();

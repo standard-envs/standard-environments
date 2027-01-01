@@ -565,7 +565,7 @@ function CustomBenchmarkDetailView({
             aria-label="Benchmark views"
             data-docs-target="custom-benchmark-tabs"
             tabIndex={-1}
-            className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border-soft bg-panel/55 px-4 py-2 backdrop-blur"
+            className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border-soft bg-panel px-4 py-2"
           >
             {(
               [

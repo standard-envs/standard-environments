@@ -1,0 +1,140 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:18.069941Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed passages against the code: the Desktop readability paragraph, status text line and Harbor checks overlay sentence in UI lab consoles against globals.css, theme-contrast.test.ts and harbor-checks.tsx; the ring label ink in Analyze board against chart-primitives.ts and board-theme.ts; the white page sentence in Docs rendering against docs-surface.module.css; the terminal window paragraph in Task QA against conversation.module.css; the fork Update overlay sentences in Custom benchmarks against fork-update.tsx; the data-theme sentence in Motion graphics against motion/src/root.tsx; the report table and paper sentences in the SE Analyze note against globals.css. The rest of these notes was not reread."
+  details: "STA-2059 moved the app's colors to HeroUI v3's neutral light and dark values, removed the header blur and made the report tables gray."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:18.069941Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed passages against the code: the Desktop readability paragraph, status text line and Harbor checks overlay sentence in UI lab consoles against globals.css, theme-contrast.test.ts and harbor-checks.tsx; the ring label ink in Analyze board against chart-primitives.ts and board-theme.ts; the white page sentence in Docs rendering against docs-surface.module.css; the terminal window paragraph in Task QA against conversation.module.css; the fork Update overlay sentences in Custom benchmarks against fork-update.tsx; the data-theme sentence in Motion graphics against motion/src/root.tsx; the report table and paper sentences in the SE Analyze note against globals.css. The rest of these notes was not reread."
+  details: "STA-2059 moved the app's colors to HeroUI v3's neutral light and dark values, removed the header blur and made the report tables gray."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:18.069941Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed passages against the code: the Desktop readability paragraph, status text line and Harbor checks overlay sentence in UI lab consoles against globals.css, theme-contrast.test.ts and harbor-checks.tsx; the ring label ink in Analyze board against chart-primitives.ts and board-theme.ts; the white page sentence in Docs rendering against docs-surface.module.css; the terminal window paragraph in Task QA against conversation.module.css; the fork Update overlay sentences in Custom benchmarks against fork-update.tsx; the data-theme sentence in Motion graphics against motion/src/root.tsx; the report table and paper sentences in the SE Analyze note against globals.css. The rest of these notes was not reread."
+  details: "STA-2059 moved the app's colors to HeroUI v3's neutral light and dark values, removed the header blur and made the report tables gray."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:18.069941Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed passages against the code: the Desktop readability paragraph, status text line and Harbor checks overlay sentence in UI lab consoles against globals.css, theme-contrast.test.ts and harbor-checks.tsx; the ring label ink in Analyze board against chart-primitives.ts and board-theme.ts; the white page sentence in Docs rendering against docs-surface.module.css; the terminal window paragraph in Task QA against conversation.module.css; the fork Update overlay sentences in Custom benchmarks against fork-update.tsx; the data-theme sentence in Motion graphics against motion/src/root.tsx; the report table and paper sentences in the SE Analyze note against globals.css. The rest of these notes was not reread."
+  details: "STA-2059 moved the app's colors to HeroUI v3's neutral light and dark values, removed the header blur and made the report tables gray."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:18.069941Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed passages against the code: the Desktop readability paragraph, status text line and Harbor checks overlay sentence in UI lab consoles against globals.css, theme-contrast.test.ts and harbor-checks.tsx; the ring label ink in Analyze board against chart-primitives.ts and board-theme.ts; the white page sentence in Docs rendering against docs-surface.module.css; the terminal window paragraph in Task QA against conversation.module.css; the fork Update overlay sentences in Custom benchmarks against fork-update.tsx; the data-theme sentence in Motion graphics against motion/src/root.tsx; the report table and paper sentences in the SE Analyze note against globals.css. The rest of these notes was not reread."
+  details: "STA-2059 moved the app's colors to HeroUI v3's neutral light and dark values, removed the header blur and made the report tables gray."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:18.069941Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed passages against the code: the Desktop readability paragraph, status text line and Harbor checks overlay sentence in UI lab consoles against globals.css, theme-contrast.test.ts and harbor-checks.tsx; the ring label ink in Analyze board against chart-primitives.ts and board-theme.ts; the white page sentence in Docs rendering against docs-surface.module.css; the terminal window paragraph in Task QA against conversation.module.css; the fork Update overlay sentences in Custom benchmarks against fork-update.tsx; the data-theme sentence in Motion graphics against motion/src/root.tsx; the report table and paper sentences in the SE Analyze note against globals.css. The rest of these notes was not reread."
+  details: "STA-2059 moved the app's colors to HeroUI v3's neutral light and dark values, removed the header blur and made the report tables gray."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:18.069941Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed passages against the code: the Desktop readability paragraph, status text line and Harbor checks overlay sentence in UI lab consoles against globals.css, theme-contrast.test.ts and harbor-checks.tsx; the ring label ink in Analyze board against chart-primitives.ts and board-theme.ts; the white page sentence in Docs rendering against docs-surface.module.css; the terminal window paragraph in Task QA against conversation.module.css; the fork Update overlay sentences in Custom benchmarks against fork-update.tsx; the data-theme sentence in Motion graphics against motion/src/root.tsx; the report table and paper sentences in the SE Analyze note against globals.css. The rest of these notes was not reread."
+  details: "STA-2059 moved the app's colors to HeroUI v3's neutral light and dark values, removed the header blur and made the report tables gray."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/adrs/adr-0026-leaderboard-column-visibility.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/adrs/adr-0038-share-suggestions-from-organization.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/adrs/adr-0069-benchmark-training-export.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-2059-heroui-tokens"
+  at: "2027-01-01T01:35:21.799590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for color, palette, gradient, glow, blur, scrim, tint, paper, slate and sky wording. No match describes a color or surface this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2059 changed theme colors, modal scrims and a paper marker in files these notes cover, with no change to behavior."

@@ -524,7 +524,7 @@ function BulkInstructionBar({
         </button>
       </h3>
       {expanded ? (
-        <div className="paper mt-2 rounded-xl border p-3">
+        <div data-theme="light" className="paper mt-2 rounded-xl border p-3">
           <fieldset className="flex flex-wrap items-end gap-3" disabled={apply.isPending}>
             <label className="flex min-w-64 flex-1 flex-col gap-1">
               Replace this text
