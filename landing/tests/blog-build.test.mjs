@@ -260,6 +260,11 @@ describe("article and lab note pages", () => {
     assert.match(html, /<div class="tableWrap" role="region" aria-label="Scrollable table" tabindex="0">\s*<table/);
     assert.match(html, /<div class="codeBlock">\s*<pre[^>]*class="astro-code/);
     assert.match(html, /data-copy hidden>Copy<\/button>/);
+    const { document } = parseHTML(html);
+    const blocks = [...document.querySelectorAll(".codeBlock")];
+    // The shell fence is a terminal; the toml fence is a file and stays a plain block.
+    assert.deepEqual(blocks.map((block) => [block.querySelector("pre")?.getAttribute("data-language"), block.classList.contains("terminal")]), [["sh", true], ["toml", false]]);
+    for (const block of blocks) assert.equal(block.querySelector("button[data-copy]")?.textContent, "Copy", "the copy hook left a block");
   });
 
   test("a lab note has its own page and canonical URL, and no table of contents", () => {

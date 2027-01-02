@@ -10,5 +10,5 @@ const { repo, commands } = Astro.props;
 <section class="reproduce" aria-labelledby="reproduce-heading">
   <h2 id="reproduce-heading">Reproduce it</h2>
   <p>Code and data: <a href={repo}>{repo.replace(/^https:\/\//, "")}</a></p>
-  {commands.length > 0 && <pre><code>{commands.join("\n")}</code></pre>}
+  {commands.length > 0 && <div class="codeBlock terminal"><pre><code>{commands.join("\n")}</code></pre></div>}
 </section>
