@@ -1,0 +1,48 @@
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T00:48:27.569059Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed State Pack controls with refinement.py:1968\u20132132 and 2419\u20132422, refinement_service.py:335\u2013373 and 538\u2013563, and the merged companion contract at aa5080ab18c4. Reviewed the auth, raw body, refusal and replay conditions. Unrelated sections and deployed storage were outside this read."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T00:48:27.569059Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed State Pack controls with refinement.py:1968\u20132132 and 2419\u20132422, refinement_service.py:335\u2013373 and 538\u2013563, and the merged companion contract at aa5080ab18c4. Reviewed the auth, raw body, refusal and replay conditions. Unrelated sections and deployed storage were outside this read."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T00:48:27.569059Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed State Pack controls with refinement.py:1968\u20132132 and 2419\u20132422, refinement_service.py:335\u2013373 and 538\u2013563, and the merged companion contract at aa5080ab18c4. Reviewed the auth, raw body, refusal and replay conditions. Unrelated sections and deployed storage were outside this read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T00:48:29.060959Z"
+  kind: reread
+  status: pass
+  method: "Read the write classification rules at rest-inventory.md:23\u201335 and the four new OpenAPI and REST inventory operations. Other route groups were outside this read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T00:48:30.545390Z"
+  kind: reread
+  status: pass
+  method: "Compared the direct upload clause with Tasks seed block tasks-eval-library-pack-direct-p and the route definitions at refinement.py:2045\u20132132. Other guides were outside this read."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T00:48:32.041861Z"
+  kind: reread
+  status: pass
+  method: "Compared the direct finalize clause with the callback at refinement.py:2091\u20132111 and 2419\u20132422, service notification predicates at refinement_service.py:348\u2013373, and the refinement_evals notifier at live_changes.py:394\u2013416. Other live subjects were outside this read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T00:48:33.584456Z"
+  kind: reread
+  status: pass
+  method: "Compared the direct controls paragraph with api-transport.ts:161\u2013162,175\u2013201,221\u2013251,417\u2013450 and the unchanged proxy matcher. Live WorkOS and other uploads were outside this read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T00:48:35.114540Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for State Pack controls, live-events.md, proxy.test.ts and the bridge path. This note depends on the shared event and proxy test files. The in-app documentation persistence body was not re-read."

@@ -158,6 +158,8 @@ async function forwardIdentifiedRequest(
   if (path.some((part) => !part || part === "." || part === ".." || part.includes("\\"))) {
     return error(400, "Invalid API path");
   }
+  const packUpload = request.method === "POST" && STATE_PACK_UPLOAD_CONTROL.test(path.join("/"));
+  const bodyLimit = packUpload ? MAX_SESSION_LIST_BYTES : maxBodyBytes;
   const url = new URL(`/${path.map(encodeURIComponent).join("/")}`, configuration.upstream);
   url.search = new URL(request.url).search;
   const headers = new Headers(authHeader ? [authHeader] : []);
@@ -172,7 +174,7 @@ async function forwardIdentifiedRequest(
     headers.set("x-ge-page", asking.page);
     if (asking.view) headers.set("x-ge-view", asking.view);
   }
-  if (Number(request.headers.get("content-length")) > maxBodyBytes) return error(413, "Request body is too large");
+  if (Number(request.headers.get("content-length")) > bodyLimit) return error(413, "Request body is too large");
   let exceeded = false;
   let received = 0;
   const headerDeadline = new AbortController();
@@ -186,7 +188,7 @@ async function forwardIdentifiedRequest(
   const body = request.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       received += chunk.byteLength;
-      if (received > maxBodyBytes) { exceeded = true; controller.error(new Error("Request too large")); }
+      if (received > bodyLimit) { exceeded = true; controller.error(new Error("Request too large")); }
       else controller.enqueue(chunk);
     },
     flush() {
@@ -224,6 +226,10 @@ async function forwardIdentifiedRequest(
       if (value) outgoing.set(name, value);
     }
     outgoing.append("Server-Timing", `upstream;dur=${upstreamMs.toFixed(2)}`);
+    // Keep target read failures inside the redacted error path.
+    if (packUpload && path.at(-1) === "target" && upstream.body) {
+      return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: outgoing });
+    }
     const response = new Response(upstream.body, { status: upstream.status, headers: outgoing });
     // Review findings shown invalid: all proxied bodies use the shutdown closer because untimed
     // cli-proxy and API streams can hold server.close() past Docker's 10 s kill; erroring non-SSE
@@ -236,8 +242,11 @@ async function forwardIdentifiedRequest(
   } catch (cause) {
     if (exceeded) return error(413, "Request body is too large");
     // A client that walked away is not an outage; only log when the upstream failed us.
-    if (!request.signal.aborted && !lifetimeSignal?.aborted) console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(configuration.upstream).hostname);
+    if (!request.signal.aborted && !lifetimeSignal?.aborted) {
+      if (packUpload) console.error("GE API bridge could not complete a State Pack upload control request");
+      else console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
+    }
+    const loopback = !packUpload && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(configuration.upstream).hostname);
     return error(502, loopback ? `${SITE_SHORT_NAME} API is unavailable at ${configuration.upstream}` : `${SITE_SHORT_NAME} API is unavailable`);
   } finally {
     clearTimeout(headerTimer);
@@ -405,6 +414,7 @@ export function presentedApiKey(request: Request): string | null {
  *  analyses, archives, docs videos, sandbox setups, and carry-in files). */
 const UNLIMITED_POST_UPLOAD_ROUTES = [/^bundles$/, /^bundles\/start-sheet$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/, /^sandboxes\/[^/]+\/carry-in$/];
 
+const STATE_PACK_UPLOAD_CONTROL = /^refinement\/eval-artifacts\/state-packs\/[^/]+\/uploads(?:\/[^/]+\/(?:target|finalize|cancel))?$/;
 const STATE_ARCHIVE_UPLOAD = /^refinement\/eval-artifacts\/(?:state-packs|state-items)\/[^/]+\/save$/;
 // STA-2092 (2027-01-01): the key bridge rejected 1 MiB + 1 byte. In a local test
 // the service accepted 2,098,732 gzip bytes and rejected 16,783,290 with 413.
@@ -436,7 +446,7 @@ function isUpload(request: Request, path: string[]): boolean {
 /** Mirrors MAX_BUNDLE_DECOMPRESSED_BYTES in packages/ge-core/src/ge_core/bundle.py: one file's cap. */
 const MAX_SESSION_FILE_BYTES = 2 * 1024 ** 3;
 
-/** Mirrors _LIST_BYTES in cli/src/ge_cli/_push.py: an upload session's file list, which the API parses whole. */
+/** Mirrors task session file lists and the State Pack control JSON limit. */
 const MAX_SESSION_LIST_BYTES = 1024 * 1024;
 
 /** Mirrors MAX_IMAGE_REQUEST_BYTES in services/api/src/ge_api/routers/docs.py. */

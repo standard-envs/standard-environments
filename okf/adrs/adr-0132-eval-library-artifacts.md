@@ -27,6 +27,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2104"
   - "https://linear.app/standard-environments/issue/STA-2124"
   - "https://linear.app/standard-environments/issue/STA-2132"
+  - "https://linear.app/standard-environments/issue/STA-2133"
 ---
 
 # ADR-0132: Read and manage Eval library artifacts through the owner's account
@@ -66,7 +67,12 @@ A key mapped to a workflow cannot write to the owner's library. Stream the
 gzip tar through the app so the CLI can use its existing login. The service
 checks the archive before storage. For larger packs, keep the same owner
 checks and [stage files directly in Cloud Storage](adr-0136-direct-state-pack-uploads.md)
-before publishing the saved copy.
+before publishing the saved copy. Keep the control requests on the same
+owner-authenticated API, with a 1 MiB budget for the original JSON. The
+companion validates the JSON. The signed target response uses
+`Cache-Control: no-store`. A newly committed finalize triggers the owner's
+Eval notice. An ambiguous finalize also triggers a refresh to recover from
+a lost reply.
 
 Save owner-reviewed manual text fixtures in the separate `state-items` section.
 Require a browser session for saves and use the same 16 MiB compressed streaming

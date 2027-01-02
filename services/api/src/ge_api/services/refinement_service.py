@@ -31,6 +31,23 @@ ARTIFACT_CONFLICTS = (
     "artifact_in_use",
     "revision_changed",
 )
+_PACK_UPLOAD_REFUSALS = {
+    401: ("claim_refused", "claim_expired"),
+    403: ("owner_only",),
+    404: ("not_found",),
+    409: (
+        "request_conflict",
+        "artifact_conflict",
+        "artifact_unavailable",
+        "artifact_in_use",
+        "upload_expired",
+        "upload_incomplete",
+    ),
+    413: ("archive_too_large",),
+    422: ("bad_request",),
+    503: ("unavailable",),
+}
+_PACK_DIGEST = re.compile(r"[0-9a-f]{64}")
 NO_SUCH_LOGS = "Refinement logs not found"
 BAD_LOG_SELECTOR = "Invalid refinement logs selector"
 #: For a press no claim could be made for. The page shows it word for word.
@@ -315,6 +332,43 @@ class RefinementService:
                 await changed([])
             raise _unavailable(workflows, exc) from None
 
+    async def write_pack_upload(
+        self,
+        owner: OwnedWorkflows,
+        path: str,
+        body: bytes,
+        *,
+        changed: Callable[[], Awaitable[None]] | None = None,
+    ) -> dict[str, Any]:
+        """Forward control JSON and notify on commit or an ambiguous finalize."""
+        try:
+            headers = await self._headers(owner.owner_id, owner)
+        except _NoAnswer as exc:
+            raise _unavailable(owner, exc, NOT_SENT) from None
+        headers["Content-Type"] = "application/json"
+        try:
+            reply = await self._call(
+                "POST", path, headers, unhurried=changed is not None, content=body
+            )
+        except _NoAnswer as exc:
+            if changed is not None:
+                await changed()
+            raise _unavailable(owner, exc) from None
+
+        notified = changed is not None and (
+            reply.headers.get(_CHANGED) == "evals"
+            or reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR
+        )
+        if notified and changed is not None:
+            await changed()
+        _refuse_pack_upload(reply)
+        try:
+            return _records(reply)
+        except _NoAnswer as exc:
+            if changed is not None and not notified and reply.status_code == 200:
+                await changed()
+            raise _unavailable(owner, exc) from None
+
     async def read_each(
         self, viewer_id: str, parts: Sequence[OwnedWorkflows], path: str
     ) -> list[dict[str, Any]]:
@@ -479,6 +533,36 @@ def _artifact_refusal(reply: httpx.Response) -> None:
         httpx.codes.CONFLICT,
         httpx.codes.UNPROCESSABLE_ENTITY,
     )
+
+
+def _refuse_pack_upload(reply: httpx.Response) -> None:
+    """Pass known codes and validated recovery pairs without exposing service text."""
+    codes = _PACK_UPLOAD_REFUSALS.get(reply.status_code)
+    if not codes:
+        return
+    said = _refusal_body(reply)
+    code = said.get("error")
+    if code not in codes:
+        return
+    if code == "upload_incomplete":
+        needed = said.get("needed")
+        if isinstance(needed, list):
+            raise HTTPException(
+                reply.status_code,
+                {
+                    "error": code,
+                    "needed": [
+                        {"sha256": row["sha256"], "bytes": row["bytes"]}
+                        for row in needed
+                        if isinstance(row, dict)
+                        and isinstance(row.get("sha256"), str)
+                        and _PACK_DIGEST.fullmatch(row["sha256"])
+                        and type(row.get("bytes")) is int
+                        and row["bytes"] >= 0
+                    ],
+                },
+            )
+    raise HTTPException(reply.status_code, code)
 
 
 def _records(reply: httpx.Response) -> dict[str, Any]:

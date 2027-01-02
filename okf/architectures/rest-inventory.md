@@ -119,6 +119,11 @@ STA-2124 adds `POST /refinement/eval-artifacts/state-items/{item_id}/save` as a
 STA-2132 calls `POST /refinement/eval-artifacts/state-items/{item_id}/save` from
 `web/src/data/state-items-client.ts` (`saveStateItems`).
 
+STA-2133 adds four `write` POSTs under
+`/refinement/eval-artifacts/state-packs/{pack_id}/uploads` for opening, targeting,
+finalizing and cancelling a direct upload. The inventory covers the GE controls.
+The client sends the file PUT to Cloud Storage.
+
 STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as a `refinement` page read from `web/src/data/refinement-client.ts` (`page-read`).
 
 STA-2071 (2027-01-01) adds ten operations tagged `refinement` under `/refinement/edd`. STA-2079 calls all ten from `web/src/data/edd-client.ts`, so the three GETs are `page-read` and the four mutations stay `write`. Three of the reads are POSTs that store nothing (`brief`, `validate`, `scaffold-preview`), so each has a `routes` mark, and the same call moves them to `page-read`.

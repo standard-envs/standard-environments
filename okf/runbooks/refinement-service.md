@@ -109,6 +109,16 @@ Saving and deleting also require the corresponding [write routes](../architectur
 under `/v1/eval-artifacts`. After an unreadable receipt, check the owner's library
 before retrying the same request with its original UUID.
 
+Direct State Pack uploads require the four companion controls under
+`/v1/eval-artifacts/state-packs/{pack_id}/uploads` and the
+[staging configuration](#state-pack-staging). The app sends the original
+control JSON with the acting owner's claim. An unavailable signer gives
+`503 unavailable` on open and target. Check the deployed service and signer
+settings before retrying. After a lost finalize reply, retry with the same
+upload and request IDs. A new commit invalidates the owner's Eval library,
+and GE also invalidates it when a finalize outcome is ambiguous. An ordinary
+receipt replay does not invalidate the library again.
+
 Make variation (STA-1897) needs the service's `GET /v1/eval-library/{source}/variation`
 and `variation_of` support on `POST /v1/evals` (STA-1885). If the seed read fails, the eval
 page omits Make variation and the form reports the variation as unavailable.
