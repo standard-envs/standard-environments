@@ -419,14 +419,15 @@ it("expands a collapsed parent guide when its child guide becomes selected and h
   }));
   const view = mount();
   fireEvent.click(await screen.findByRole("button", { name: "Collapse Guide" }));
+  expect(screen.getByRole("button", { name: "Expand Guide" })).toHaveClass("h-6", "w-6");
   expect(screen.queryByRole("link", { name: "Child guide" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText("Toggleable section", { selector: "h3" }));
+  fireEvent.click(screen.getByText("Toggleable section", { selector: "h2" }));
   expect(state.select).not.toHaveBeenCalled();
   const selection = vi.spyOn(window, "getSelection").mockReturnValue({ isCollapsed: false } as Selection);
-  fireEvent.click(screen.getByText("Plain section", { selector: "h3" }));
+  fireEvent.click(screen.getByText("Plain section", { selector: "h2" }));
   expect(state.select).not.toHaveBeenCalled();
   selection.mockReturnValue({ isCollapsed: true } as Selection);
-  fireEvent.click(screen.getByText("Plain section", { selector: "h3" }));
+  fireEvent.click(screen.getByText("Plain section", { selector: "h2" }));
   expect(state.select).toHaveBeenCalledWith("guide", "plain-sec");
   selection.mockRestore();
   state.blockId = "plain-sec";

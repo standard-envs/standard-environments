@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { AnalyticsChoicesButton } from "@/components/analytics-consent";
 import surfaceStyles from "@/components/docs/docs-surface.module.css";
+import { buttonVariants } from "@/components/ui/button";
 import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { loadPublicDocsCatalog, PUBLIC_SETUP_SLUG, type PublicDocsTreeNode } from "@/lib/public-docs";
 import { LANDING_ORIGIN, PRIVACY_URL, SITE_NAME, TERMS_URL } from "@/lib/site";
@@ -54,7 +55,7 @@ export default function PublicDocsLayout({ children }: { children: ReactNode }) 
             )}
             <a
               href={APP_DOCS_HREF}
-              className="rounded-md border border-[var(--border)] bg-[var(--panel)] px-3 py-1.5 font-medium text-[var(--text)] hover:border-[var(--accent)] hover:text-accent"
+              className={buttonVariants({ variant: "default" })}
             >
               Open in the app
             </a>
@@ -79,11 +80,6 @@ export default function PublicDocsLayout({ children }: { children: ReactNode }) 
               <a href="/docs" className="block rounded px-2 py-1 text-sm font-semibold text-[var(--text)] hover:bg-[var(--elev)] hover:text-accent">
                 Overview
               </a>
-              {setupGuide && (
-                <a href={`/docs/${setupGuide.slug}`} className="block rounded px-2 py-1 text-sm font-medium text-accent hover:bg-[var(--elev)]">
-                  Quickstart (setup)
-                </a>
-              )}
             </div>
             <GuideNavList nodes={catalog.tree} />
           </nav>

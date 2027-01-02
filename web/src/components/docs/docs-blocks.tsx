@@ -10,7 +10,7 @@ import { DocsCode, DocsCodeTabs, docsCodeLabel } from "./docs-code";
 import { DocsDiagram } from "./docs-diagram";
 import styles from "./docs-blocks.module.css";
 
-const colors: Record<string, string> = { gray: "#787774", brown: "#9f6b53", red: "#c73631", orange: "#bc6b21", yellow: "#a98116", green: "#337b54", blue: "#2874ad", purple: "#8053a8", pink: "#b54b82" };
+const colors: Record<string, string> = { gray: "#666562", brown: "#8e5c45", red: "#c73631", orange: "#9c4e08", yellow: "#856400", green: "#337b54", blue: "#2874ad", purple: "#8053a8", pink: "#b54b82" };
 
 /** A quote given one of these backgrounds is a callout; any other quote stays a quote. */
 const CALLOUTS: Record<string, { label: string; Icon: LucideIcon }> = {
@@ -181,7 +181,25 @@ function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[
 
 /** Options the block list hands one block because of its neighbours. */
 type BlockPlacement = { listNumber?: number; step?: boolean; codeHeader?: ReactNode };
-type BlockContext = { onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; revealBlockId?: string };
+type BlockContext = { onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; revealBlockId?: string; headingBase: number };
+
+/** Find the smallest authored heading level across a guide so rendered headings never skip h2. */
+function minHeadingLevel(blocks: DocsBlock[]): number {
+  let min = Infinity;
+  /** Walk blocks recursively to record the lowest authored heading level. */
+  const walk = (list: DocsBlock[]) => {
+    for (const block of list) {
+      if (block.type === "heading") {
+        const raw = Number(block.props?.level ?? 1);
+        const level = Number.isFinite(raw) && raw >= 1 ? raw : 1;
+        if (level < min) min = level;
+      }
+      if (block.children?.length) walk(block.children);
+    }
+  };
+  walk(blocks);
+  return Number.isFinite(min) ? min : 1;
+}
 
 /** Read the stored source of a code block. */
 function codeSource(block: DocsBlock): string {
@@ -195,14 +213,16 @@ function isCodeWindow(block: DocsBlock): boolean {
 
 /** Render a single read-only block using its persisted ID as its deep-link anchor. */
 function Block({ block, context, placement = {} }: { block: DocsBlock; context: BlockContext; placement?: BlockPlacement }) {
-  const { onBlockClick, selectedBlockId, idPrefix, revealBlockId } = context;
+  const { onBlockClick, selectedBlockId, idPrefix } = context;
   const { listNumber, step, codeHeader } = placement;
   const content = Array.isArray(block.content) ? inlineContent(block.content) : null;
   const callout = block.type === "quote" ? CALLOUTS[String(block.props?.backgroundColor)] : undefined;
   let body: ReactNode;
   if (block.type === "heading") {
-    const level = Number(block.props?.level ?? 1);
-    body = level === 1 ? <h2 className={styles.h1}>{content}</h2> : level === 2 ? <h3 className={styles.h2}>{content}</h3> : <h4 className={styles.h3}>{content}</h4>;
+    const raw = Number(block.props?.level ?? 1);
+    const level = Number.isFinite(raw) && raw >= 1 ? raw : 1;
+    const tagLevel = Math.min(4, Math.max(2, 2 + (level - context.headingBase)));
+    body = tagLevel === 2 ? <h2 className={styles.h2}>{content}</h2> : tagLevel === 3 ? <h3 className={styles.h3}>{content}</h3> : <h4 className={styles.h3}>{content}</h4>;
   } else if (block.type === "image") {
     const src = docsImageUrl(block.props?.url);
     const width = Number(block.props?.previewWidth);
@@ -237,10 +257,10 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
   const alignment = block.props?.textAlignment;
   const backgroundColor = callout ? undefined : colors[String(block.props?.backgroundColor)];
   const blockStyle = { textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined } as const;
-  const childContext = <DocsBlocks blocks={block.children ?? []} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} revealBlockId={revealBlockId} />;
+  const childContext = <BlockList blocks={block.children ?? []} context={context} />;
   const contentOnInner = ["bulletListItem", "numberedListItem", "checkListItem", "image", "video", "table", "codeBlock"].includes(block.type) || Boolean(callout);
   return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} data-block-type={block.type} className={`group/doc-block relative scroll-mt-20 rounded pr-7 ${selectedBlockId === block.id ? styles.selected : ""}`}>
-    {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={/** Open discussion for this block. */ () => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
+    {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100 [@media(hover:none)]:opacity-70" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={/** Open discussion for this block. */ () => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
     {block.type === "heading" && block.props?.isToggleable === true && block.children?.length ? <details open>
       <summary className="cursor-pointer"><div data-doc-block-content={block.id} style={blockStyle}>{body}</div></summary>
       <div className="ml-5">{childContext}</div>
@@ -251,9 +271,9 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
   </div>;
 }
 
-/** Read-only rendering shared by published pages, previews, and revision history. */
-export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "", revealBlockId, renderAfterTable }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string; revealBlockId?: string; renderAfterTable?: (blockId: string) => ReactNode }) {
-  const context: BlockContext = { onBlockClick, selectedBlockId, idPrefix, revealBlockId };
+/** Render a list of blocks with a shared heading baseline and optional top-level table extension. */
+function BlockList({ blocks, context, renderAfterTable }: { blocks: DocsBlock[]; context: BlockContext; renderAfterTable?: (blockId: string) => ReactNode }) {
+  const { revealBlockId } = context;
   const rendered: ReactNode[] = [];
   let index = 0;
   while (index < blocks.length) {
@@ -290,4 +310,10 @@ export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "
     }
   }
   return <div className={`docs-blocks whitespace-pre-wrap ${styles.blocks}`}>{rendered}</div>;
+}
+
+/** Read-only rendering shared by published pages, previews, and revision history. */
+export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "", revealBlockId, renderAfterTable }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string; revealBlockId?: string; renderAfterTable?: (blockId: string) => ReactNode }) {
+  const headingBase = minHeadingLevel(blocks);
+  return <BlockList blocks={blocks} context={{ onBlockClick, selectedBlockId, idPrefix, revealBlockId, headingBase }} renderAfterTable={renderAfterTable} />;
 }

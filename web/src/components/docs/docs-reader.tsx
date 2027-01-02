@@ -137,7 +137,7 @@ function DocsOutline({ pageSlug, activeBlockId, blocks, sectionHref, onSelect }:
         return <li key={block.id}>
           <div className="flex items-center gap-0.5">
             <a className={`min-w-0 flex-1 block rounded px-2 py-1 ${depth > 0 ? "text-[11.5px]" : "text-xs"} hover:bg-elev hover:text-accent ${activeBlockId === block.id ? "bg-elev text-accent font-medium" : "text-muted"}`} href={sectionHref(pageSlug, block.id)} onClick={/** Select this section without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (children.length > 0 && !secOpen) toggle(block.id); onSelect(pageSlug, block.id); } }}>{label}</a>
-            {children.length > 0 && <button type="button" aria-expanded={secOpen} aria-label={`${secOpen ? "Collapse" : "Expand"} ${label}`} className="shrink-0 rounded p-0.5 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this section's nested subsections. */ () => toggle(block.id)}>{secOpen ? <ChevronDown aria-hidden="true" size={12} /> : <ChevronRight aria-hidden="true" size={12} />}</button>}
+            {children.length > 0 && <button type="button" aria-expanded={secOpen} aria-label={`${secOpen ? "Collapse" : "Expand"} ${label}`} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this section's nested subsections. */ () => toggle(block.id)}>{secOpen ? <ChevronDown aria-hidden="true" size={12} /> : <ChevronRight aria-hidden="true" size={12} />}</button>}
           </div>
           {children.length > 0 && secOpen && renderNodes(children, depth + 1)}
         </li>;
@@ -176,7 +176,7 @@ function DocsTree({ pages, selected, activeBlockId, blocks, sectionHref, onSelec
           return <li key={page.id}>
             <div className="flex items-center gap-0.5">
               <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={isSelected ? "page" : undefined} className={`min-w-0 flex-1 block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${isSelected ? "bg-elev text-accent" : "text-muted"}`} onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (hasChildren && !isOpen) toggle(page.id); onSelect(page.slug); } }}>{page.title}</Link>
-              {hasChildren && <button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${page.title}`} className="shrink-0 rounded p-1 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this parent page's nested subpages. */ () => toggle(page.id)}>{isOpen ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}</button>}
+              {hasChildren && <button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${page.title}`} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this parent page's nested subpages. */ () => toggle(page.id)}>{isOpen ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}</button>}
             </div>
             {hasOutline && isOpen && <DocsOutline pageSlug={page.slug} activeBlockId={activeBlockId} blocks={blocks} sectionHref={sectionHref} onSelect={onSelect} />}
             {hasChildPages && isOpen && subtree(page.id, new Set([...ancestors, page.id]))}

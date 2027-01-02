@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
+import { Button } from "@/components/ui/button";
 import { DOCS_MODAL_QUERY, useDocs } from "@/lib/docs-context";
 import { docsRouteTarget } from "@/lib/docs-targets";
 import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
@@ -67,10 +68,10 @@ export function DocsDock({ children }: { children: ReactNode }) {
           <div className={`${surface.toolbar} flex shrink-0 flex-wrap items-center gap-2 border-b border-border p-2 text-xs`}>
             <strong className="mr-auto">Documentation</strong>
             <label className="flex items-center gap-2"><input type="checkbox" checked={docs.follow} onChange={/** Update the follow setting. */ (event) => docs.setFollow(event.target.checked)} />Scroll to selection</label>
-            <button type="button" aria-label="Close documentation" onClick={close}>Close</button>
+            <Button type="button" size="sm" variant="ghost" aria-label="Close documentation" onClick={close}>Close</Button>
           </div>
           {docs.appNotice && <p role="status" className="border-b border-border p-3 text-sm text-muted">{docs.appNotice}</p>}
-          <div data-docs-scroll className="min-h-0 flex-1 overflow-y-auto"><Reader slug={docs.selectedSlug} /></div>
+          <div data-docs-scroll className="min-h-0 flex-1 overflow-y-auto [container-type:size]"><Reader slug={docs.selectedSlug} /></div>
         </>}
       </aside>
     </div>

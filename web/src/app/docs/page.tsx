@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { buttonVariants } from "@/components/ui/button";
 import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { authConfiguration } from "@/lib/auth-config";
 import { loadPublicDocsCatalog, PUBLIC_SETUP_SLUG } from "@/lib/public-docs";
@@ -50,16 +51,16 @@ export default function PublicDocsIndexPage() {
       {setupGuide && (
         <section aria-labelledby="docs-start-here" className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
           <p className="text-xs font-semibold uppercase tracking-wide text-accent">Start here</p>
-          <h2 id="docs-start-here" className="mt-1 text-xl font-semibold text-[var(--text)]">
+          <h2 id="docs-start-here" className="mt-1 text-balance text-xl font-semibold text-[var(--text)]">
             <a href={`/docs/${setupGuide.slug}`} className="hover:text-accent hover:underline">
               {setupGuide.title}: install, connect, first run
             </a>
           </h2>
-          <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">{setupGuide.description}</p>
+          <p className="mt-2 text-pretty text-sm leading-relaxed text-[var(--muted)]">{setupGuide.description}</p>
           <div className="mt-4 flex flex-wrap items-center gap-4 text-sm">
             <a
               href={`/docs/${setupGuide.slug}`}
-              className="rounded-md bg-[var(--accent)] px-3.5 py-2 font-medium text-[var(--accent-fg)] hover:opacity-95"
+              className={buttonVariants({ variant: "primary" })}
             >
               Read Quickstart
             </a>
@@ -82,7 +83,7 @@ export default function PublicDocsIndexPage() {
                   {node.guide.title}
                 </a>
               </h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">{node.guide.description}</p>
+              <p className="mt-1.5 text-pretty text-sm leading-relaxed text-[var(--muted)]">{node.guide.description}</p>
               {node.children.length > 0 && (
                 <ul className="mt-3 space-y-1 border-t border-[var(--border-soft)] pt-2.5 text-sm">
                   {node.children.map(/** Render one nested guide link inside its section card. */ (child) => (
