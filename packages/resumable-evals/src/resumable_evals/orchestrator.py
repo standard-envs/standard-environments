@@ -439,7 +439,7 @@ class Episode:
         return record
 
     def _probe(self, rt: Runtime, env: dict[str, str]) -> dict[str, Any]:
-        """Run every state probe inside the environment. Small outputs are kept
+        """Run every state probe inside the environment. Each output is kept whole
         for divergence reports; the comparison uses exit status and hash."""
         out: dict[str, Any] = {}
         for name, argv in self.state_probes.items():
