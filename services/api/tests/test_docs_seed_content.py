@@ -644,6 +644,21 @@ def test_benchmarks_guide_explains_empty_standard_task_qa():
     )
 
 
+def test_benchmarks_guide_explains_task_qa_controls():
+    """The Task QA section explains feedback buttons, Width popover, and Escape."""
+    controls = _inline(_block("benchmarks", "benchmarks-task-qa-controls")["content"])
+    assert (
+        "Useful and Needs work feedback buttons directly beneath the response"
+        in controls
+    )
+    assert (
+        "Width in the header to open the Panel width slider "
+        "(360px to 1000px in 20px steps"
+    ) in controls
+    assert "Press Escape to close the Width popover or an open disclosure" in controls
+    assert "returns focus to the trigger button" in controls
+
+
 def test_benchmarks_guide_says_what_releases_a_held_round():
     """Complete this round keeps its round until Cancel or Done, whatever the launch's
     outcome, and a withdrawal, Building recovery and SE Analyze round removal follow."""
