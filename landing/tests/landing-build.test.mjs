@@ -48,6 +48,15 @@ test("the CLI reference is built and indexed as a public page", () => {
   const appOrigin = workerVars().APP_ORIGIN;
   assert.equal(document.querySelector('header nav a[href$="/docs"]')?.textContent, "Docs");
   assert.equal(document.querySelector('footer nav a[href$="/docs"]')?.textContent, "Docs");
+  // A shell command to run sits on a dark terminal block; a command named in prose stays prose.
+  const blocks = [...document.querySelectorAll(".codeBlock")];
+  assert.deepEqual(blocks.map((block) => block.classList.contains("terminal")), [true, true, true]);
+  assert.deepEqual(blocks.map((block) => block.querySelector("pre code")?.textContent), [
+    "uv tool install --upgrade standardenvs",
+    "pip install --upgrade standardenvs",
+    "se auth --url 'https://<your-platform-host>/api/ge'",
+  ]);
+  assert.equal([...document.querySelectorAll(".prose code")].some((node) => node.textContent === "se --help" && !node.closest(".terminal")), true, "an inline command is marked as a terminal");
   assert.equal(document.querySelector(`main a[href="${appOrigin}/docs/quickstart"]`)?.textContent, "setup guide");
   const appLinks = [...document.querySelectorAll(`a[href^="${appOrigin}/"]`)];
   assert.deepEqual([...new Set(appLinks.map((link) => link.getAttribute("href")))], [`${appOrigin}/docs`, `${appOrigin}/docs/quickstart`]);

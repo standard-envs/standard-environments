@@ -99,6 +99,11 @@
 
 .codeBlock { position: relative; margin-top: 1.4em; }
 .codeBlock pre { margin: 0; padding: 16px 18px; overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--code-bg) !important; font: 12.5px/1.65 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 2; }
+/* A command to run stays black in both themes, so it stays distinct on a dark card too. */
+.terminal pre { background: #060607 !important; color: #fcfcfc; }
+.terminal .astro-code, .terminal .astro-code span { color: var(--shiki-dark); }
+.terminal .copyCode { border-color: #3f3f46; background: #060607; color: #fcfcfc; }
+.terminal .copyCode:hover { border-color: #fcfcfc; color: #fcfcfc; }
 .astro-code, .astro-code span { color: var(--shiki-light); }
 :root[data-theme="dark"] .astro-code, :root[data-theme="dark"] .astro-code span { color: var(--shiki-dark); }
 .copyCode { position: absolute; top: 8px; right: 8px; padding: 4px 10px; border: 1px solid var(--frame); border-radius: 6px; background: var(--bg); color: var(--fg); font: 11px/1.4 inherit; font-family: inherit; cursor: pointer; }
@@ -223,7 +228,6 @@
 .revisions time { color: var(--lime); font-variant-numeric: tabular-nums; }
 .reproduce p { margin-top: 10px; }
 .reproduce a { color: var(--blue); text-decoration: underline; }
-.reproduce pre { margin-top: 12px; padding: 14px 16px; overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--code-bg); font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .seriesNav p { color: var(--muted); }
 .seriesNav strong { color: var(--fg); font-weight: 650; }
 .seriesNav ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 12px; margin: 14px 0 0; padding: 0; list-style: none; }
