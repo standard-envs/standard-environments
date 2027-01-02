@@ -1417,3 +1417,41 @@ it("keeps a chosen situation when the session is removed", async () => {
   press("Remove Old session");
   await waitFor(() => expect(screen.getByLabelText("Situation")).toHaveDisplayValue("Keep current (Rex Delivery)"));
 });
+
+it.each([
+  ["scope change", SCOPE, "plan", "Apply scope"],
+  ["recompute", CONVERT, "convert", "Recompute conversion"],
+])("holds the next %s at a refused version until the newer draft is read", async (_case, path, view, action) => {
+  const { routes, writes } = openScoped(view, { ["POST " + path]: () => {
+    routes.set("GET " + PLANS + "/shop", () => Response.json({}, { status: 503 }));
+    return Response.json({ detail: { error: "newer_version", summary: "", version: 4 } }, { status: 409 });
+  } });
+  /** Change the goal, which makes the next Apply a new request. */
+  const edit = (value: string) => path === SCOPE && fireEvent.change(screen.getByLabelText("Goal"), { target: { value } });
+  await screen.findByRole("button", { name: action });
+  edit("Refund twice");
+  press(action);
+  await screen.findByText("This draft has a newer version. Reload it to review your changes.");
+  await screen.findByText("Refinement is unavailable. Try again later.");
+  expect(screen.getByRole("button", { name: action })).toBeDisabled();
+  edit("Refund once");
+  expect(screen.getByRole("button", { name: action })).toBeDisabled();
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(4)));
+  press("Reload latest");
+  await waitFor(() => expect(screen.getByRole("button", { name: action })).toBeEnabled());
+  press(action);
+  await waitFor(() => expect(writes.map(({ body }) => body.expected_version)).toEqual([3, 4]));
+});
+
+it("holds Apply scope after an unexpected component version until the draft is read", async () => {
+  const { routes, writes } = openScoped("catalog");
+  fireEvent.click(await screen.findByRole("button", { name: "Add to plan Slack" }));
+  routes.set("POST " + UPDATE, () => {
+    routes.set("GET " + PLANS + "/shop", () => Response.json({}, { status: 503 }));
+    return Response.json(scoped(6, [sentApp(writes)]));
+  });
+  press("Apply scope");
+  await screen.findByText("This draft changed while it was being saved. Reload it to review your changes.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Reload latest" })).toBeEnabled());
+  expect(screen.getByRole("button", { name: "Apply scope" })).toBeDisabled();
+});

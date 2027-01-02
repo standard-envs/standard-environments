@@ -197,9 +197,13 @@ export function graphWith(plan: EvalPlan, apps: readonly StagedApp[]): EvalPlanU
   };
 }
 
-/** Send the changed fields alone, so the service keeps or infers the rest; a goal sent again is inferred from again. */
+/**
+ * Send the changed fields alone, so the service keeps or infers the rest; a goal sent again is inferred from again.
+ * A null session clears the saved one, as a blank ID does.
+ */
 export function scopeRequest(edits: ScopeEdits, version: number, savedGoal: string): ScopeEvalPlanInput {
   const { session, choices, preset, capabilities, separateDb, resetLocks } = edits;
+  // The choice stays beside a staged session: the service infers the same tracks, and it still counts if the session is removed.
   const goal = edits.goal ?? (edits.infer && savedGoal);
   return {
     ...newPress(version),

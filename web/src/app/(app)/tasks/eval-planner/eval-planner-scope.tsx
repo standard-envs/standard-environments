@@ -19,7 +19,7 @@ import {
   type NodeChoice, type ScopeAction, type ScopeEdits, type ScopeItem, type ScopeNode,
 } from "./eval-planner-scope-input";
 import {
-  failureMessage, newPress, plannerWriteFailure, receiptFor, uncertain, UnexpectedVersionError, type DraftWrites,
+  failureMessage, newPress, outdated, plannerWriteFailure, receiptFor, uncertain, UnexpectedVersionError, type DraftWrites,
 } from "./eval-planner-writes";
 
 /** A drag carries this type alone, and its value only names a drag this page started. */
@@ -56,12 +56,14 @@ export function useEvalPlannerScope({ detail, writes, reread }: {
     setNotice({ plan: plan.id, text });
   }
 
-  /** Apply one change; an edit drops the retry, because it is no longer the same request. */
+  /** Apply one change; an edit drops the retry, but not a refusal that still needs a newer version read. */
   function change(action: ScopeAction) {
     setDrafts((old) => {
-      const next = scopeReducer(old.get(plan.id)?.edits ?? noEdits(version), action);
+      const last = old.get(plan.id);
+      const next = scopeReducer(last?.edits ?? noEdits(version), action);
+      const failure = outdated(last?.failure?.error, next.version) ? last?.failure : undefined;
       const drafts = new Map(old);
-      if (hasUnapplied(next)) drafts.set(plan.id, { edits: next });
+      if (hasUnapplied(next)) drafts.set(plan.id, { edits: next, failure });
       else drafts.delete(plan.id);
       return drafts;
     });
@@ -115,7 +117,7 @@ export function useEvalPlannerScope({ detail, writes, reread }: {
           const receipt = receiptFor(plan.id, await updateEvalPlan(plan.id, update));
           const nodes = new Set(savedScope(receipt.plan).nodes.map((node) => node.id));
           if (receipt.version !== update.expected_version + 1 || !edits.apps.every((app) => nodes.has(app.nodeId))) {
-            throw new UnexpectedVersionError();
+            throw new UnexpectedVersionError(receipt.version);
           }
           writes.install(receipt);
           base = receipt.version;
@@ -159,7 +161,7 @@ export function useEvalPlannerScope({ detail, writes, reread }: {
     applying: action === "scope",
     changes: countEdits(edits),
     unapplied: hasUnapplied(edits),
-    stale: !writing && !replay && edits.version !== version,
+    stale: !writing && !replay && (edits.version !== version || outdated(stored?.failure?.error, edits.version)),
     blocked: !replay && edits.apps.length > 0 && graphWith(plan, edits.apps) === null,
     failure: stored?.failure,
     add, apply, reload, discard,
@@ -355,7 +357,7 @@ export function ScopeEditor({ userId, scope }: { userId: string; scope: EvalPlan
   const canInfer = !infers && goal.trim() !== "";
   const current = presets.find((preset) => preset.id === saved.preset)?.title ?? DERIVED_PRESETS.get(saved.preset) ?? saved.preset;
   let keep = current ? `Keep current (${current})` : "Keep current";
-  // Shown once no goal or session is left to infer from: the service then replaces inferred tracks with its default.
+  // Offered only while `infers` is false, so no goal is left either: the service then replaces inferred tracks with its default.
   if (edits.session === null && saved.preset === "trace_or_goal") {
     keep = `Reset to ${presets.find((preset) => preset.id === "smart_default")?.title ?? "default"}`;
   }

@@ -17,7 +17,18 @@ export function plannerKeys(userId: string) {
 }
 
 /** A receipt that is not the version right after the one this write was sent against. */
-export class UnexpectedVersionError extends Error {}
+export class UnexpectedVersionError extends Error {
+  /** Keep the version the reply named, so a page can wait until it reads it. */
+  constructor(readonly version: number) {
+    super("The reply names an unexpected version.");
+  }
+}
+
+/** Whether a refusal named a newer version than this one, even if that version could not be read yet. */
+export function outdated(error: unknown, version: number): boolean {
+  if (error instanceof EvalPlannerConflictError) return (error.conflict.version ?? 0) > version;
+  return error instanceof UnexpectedVersionError && error.version > version;
+}
 
 /** Show a service refusal without leaking a transport or parsing error. */
 export function failureMessage(error: unknown): string {

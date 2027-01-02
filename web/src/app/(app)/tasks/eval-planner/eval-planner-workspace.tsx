@@ -32,7 +32,7 @@ import { ScopeEditor, ScopeSource, ScopeTray, useEvalPlannerScope, WriteFailure 
 import { isApp } from "./eval-planner-scope-input";
 import { EvalPlannerSeeds } from "./eval-planner-seeds";
 import { EvalPlannerTraces, type TraceSession } from "./eval-planner-traces";
-import { failureMessage as message, newPress, plannerKeys, receiptFor, uncertain, useDraftWrites } from "./eval-planner-writes";
+import { failureMessage as message, newPress, outdated, plannerKeys, receiptFor, uncertain, useDraftWrites } from "./eval-planner-writes";
 
 const views = [
   ["catalog", "App Library"], ["plan", "Plan"], ["traces", "Traces"],
@@ -307,7 +307,7 @@ function Workspace({ userId }: { userId: string }) {
       )}
       {view === "convert" && detail && (
         <EvalPlannerConversion key={detail.plan.id} plan={detail.plan} busy={writes.pending.get(detail.plan.id) === "convert"}
-          held={held || unapplied} onRecompute={() => recompute(detail)} />
+          held={held || unapplied || outdated(recomputed?.error, detail.version)} onRecompute={() => recompute(detail)} />
       )}
       {view === "seeds" && detail && <EvalPlannerSeeds plan={detail.plan} onOpenSeedBrief={() => {
         setSeedBrief(detail.plan.id);

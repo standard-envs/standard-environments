@@ -82,3 +82,17 @@
   status: pass
   method: "Reread the drag, Apply scope and one-write-at-a-time paragraphs against the Situation field after its label for a removed session changed. Did not reread the rest of the ADR this time."
   details: "The ADR does not describe the field's labels; no text changed."
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-02T01:07:27.131588Z"
+  kind: reread
+  status: pass
+  method: "Reread the one-write-at-a-time paragraph against the scope hook, the recompute hold and the refusal version check. Did not reread the rest of the ADR this time."
+  details: "Said that kept scope changes and a new recompute wait until the newer version a refusal named is read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-02T01:07:28.606652Z"
+  kind: reread
+  status: pass
+  method: "Reread the Hub guide and Eval planner passages against the changed recovery paragraph and the session_id sentence of the Tasks guide file. Did not reread the rest of the note this time."
+  details: "Both passages still describe their sections; no text changed."
