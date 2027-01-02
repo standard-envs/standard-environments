@@ -1172,6 +1172,40 @@ describe("EddWorkspace", () => {
     expect(screen.queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
   });
 
+  it("avoids colliding fallback edge IDs with existing explicit edge-n IDs on save", async () => {
+    const user = userEvent.setup();
+    const collidingBoard = sampleBoard({
+      graph: {
+        nodes: [
+          { id: "agent-1", label: "Checkout Agent", kind: "agent", runtime_mode: "planned" },
+          { id: "stripe-db", label: "Billing DB", kind: "data_store", runtime_mode: "seeded_sandbox" },
+        ],
+        edges: [
+          { source: "agent-1", target: "stripe-db", kind: "reads_writes", label: "idless first" },
+          { id: "edge-0", source: "stripe-db", target: "agent-1", kind: "calls_tool", label: "explicit zero" },
+        ],
+      },
+    });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(collidingBoard);
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
+      ...collidingBoard, ...next,
+    }));
+
+    renderWorkspace({ view: "board" });
+    const edgesRegion = await screen.findByRole("region", { name: "Board edges" });
+    const firstLabel = within(edgesRegion).getByDisplayValue("idless first");
+    await user.clear(firstLabel);
+    await user.type(firstLabel, "idless renamed");
+    await user.click(screen.getByRole("button", { name: "Save board" }));
+
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const savedEdges = (updateSpy.mock.calls[0]![1].graph as { edges: Array<Record<string, unknown>> }).edges;
+    expect(savedEdges).toEqual([
+      expect.objectContaining({ id: "edge-1", label: "idless renamed" }),
+      expect.objectContaining({ id: "edge-0", label: "explicit zero" }),
+    ]);
+  });
+
   it("preserves a retargeted edge when saving a node deletion from Seed First", async () => {
     const user = userEvent.setup();
     const threeNodeBoard = () => sampleBoard({

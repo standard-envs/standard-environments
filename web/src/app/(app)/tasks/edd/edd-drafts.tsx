@@ -5,7 +5,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { Failure } from "@/components/workflow-refinement";
 import type { EddBoard, EddBoardUpdateInput } from "@/data/edd-client";
 
-import { asRecord, asString, DEFAULT_PATH_RESULT, eddErrorMessage } from "./edd-types";
+import { asRecord, DEFAULT_PATH_RESULT, eddErrorMessage, resolveRawEdgeIds } from "./edd-types";
 
 /** Edits by record id, holding only changed fields. `null` deletes; a patch with its own `id` adds a record. */
 export type EddEdits = Record<string, Record<string, unknown> | null>;
@@ -64,17 +64,15 @@ function applyEdits(raw: unknown, edits: EddEdits): unknown[] {
   return [...kept, ...Object.values(edits).filter((edit) => edit && typeof edit.id === "string" && !present.has(edit.id))];
 }
 
-/** Lay *edits* over raw graph edges using the same fallback `edge-${i}` identity as `boardEdges`. */
+/** Lay *edits* over raw graph edges using the same unique fallback identity as `boardEdges`. */
 function applyEdgeEdits(raw: unknown, edits: EddEdits): unknown[] {
+  const entries = Array.isArray(raw) ? raw : [];
+  const ids = resolveRawEdgeIds(entries);
   const present = new Set<string>();
-  let validIndex = 0;
-  const kept = (Array.isArray(raw) ? raw : []).flatMap((entry: unknown) => {
+  const kept = entries.flatMap((entry: unknown, i: number) => {
+    const id = ids[i];
     const record = asRecord(entry);
-    if (!record || typeof record.source !== "string" || typeof record.target !== "string") {
-      return [entry];
-    }
-    const id = asString(record.id, `edge-${validIndex}`);
-    validIndex += 1;
+    if (!id || !record) return [entry];
     present.add(id);
     if (!Object.hasOwn(edits, id)) {
       return [id !== record.id ? { ...record, id } : entry];
@@ -167,16 +165,15 @@ function prunePathsForDeletedNodes(rawPaths: unknown, deleted: ReadonlySet<strin
   return changed ? next : undefined;
 }
 
-/** Drop graph edges attached to any node in *deleted*, preserving passthrough entries and fallback IDs. */
+/** Drop graph edges attached to any node in *deleted*, preserving passthrough entries and unique fallback IDs. */
 function pruneEdgesForDeletedNodes(edges: unknown[], deleted: ReadonlySet<string>): unknown[] {
   if (deleted.size === 0) return edges;
-  let validIndex = 0;
-  return edges.flatMap((entry) => {
+  const ids = resolveRawEdgeIds(edges);
+  return edges.flatMap((entry, i) => {
+    const id = ids[i];
     const edge = asRecord(entry);
-    if (!edge || typeof edge.source !== "string" || typeof edge.target !== "string") return [entry];
-    const id = asString(edge.id, `edge-${validIndex}`);
-    validIndex += 1;
-    if (deleted.has(edge.source) || deleted.has(edge.target)) return [];
+    if (!id || !edge) return [entry];
+    if (deleted.has(String(edge.source)) || deleted.has(String(edge.target))) return [];
     return [id !== edge.id ? { ...edge, id } : entry];
   });
 }

@@ -210,12 +210,41 @@ export function boardNodes(board: EddBoard): EddNodeRecord[] {
     }));
 }
 
+/** Assign unique fallback `edge-${n}` IDs to valid id-less edges without colliding with explicit IDs. */
+export function resolveRawEdgeIds(raw: unknown): Array<string | null> {
+  const entries = Array.isArray(raw) ? raw : [];
+  const used = new Set<string>();
+  for (const entry of entries) {
+    const record = asRecord(entry);
+    if (!record || typeof record.source !== "string" || typeof record.target !== "string") continue;
+    if (typeof record.id === "string" && record.id.length > 0) used.add(record.id);
+  }
+  let fallbackIndex = 0;
+  return entries.map((entry) => {
+    const record = asRecord(entry);
+    if (!record || typeof record.source !== "string" || typeof record.target !== "string") return null;
+    if (typeof record.id === "string" && record.id.length > 0) return record.id;
+    while (used.has(`edge-${fallbackIndex}`)) fallbackIndex += 1;
+    const id = `edge-${fallbackIndex}`;
+    used.add(id);
+    fallbackIndex += 1;
+    return id;
+  });
+}
+
 /** Extract graph edges from a passthrough EDD board document. */
 export function boardEdges(board: EddBoard): EddEdgeRecord[] {
   const edges = asRecord(board.graph)?.edges;
   if (!Array.isArray(edges)) return [];
-  return edges.map(asRecord).filter((e): e is Record<string, unknown> => Boolean(e && typeof e.source === "string" && typeof e.target === "string"))
-    .map((e, i) => ({ ...e, id: asString(e.id, `edge-${i}`), source: String(e.source), target: String(e.target), kind: asString(e.kind), label: asString(e.label) }));
+  const ids = resolveRawEdgeIds(edges);
+  const result: EddEdgeRecord[] = [];
+  for (let i = 0; i < edges.length; i += 1) {
+    const id = ids[i];
+    const e = asRecord(edges[i]);
+    if (!id || !e) continue;
+    result.push({ ...e, id, source: String(e.source), target: String(e.target), kind: asString(e.kind), label: asString(e.label) });
+  }
+  return result;
 }
 
 /** Extract scenario paths from a passthrough EDD board document. */
