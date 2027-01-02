@@ -17,8 +17,7 @@ _SPEC.loader.exec_module(ADAPTER)
 
 
 def seed(path: Path) -> None:
-    """Clear the service and load the board in *path*, read first so a bad file
-    clears nothing."""
+    """Replace the service's whole board with the one in *path*."""
     try:
         board = json.loads(path.read_bytes())
     except (OSError, ValueError):
@@ -28,7 +27,8 @@ def seed(path: Path) -> None:
     headers = {}
     if os.environ.get("TWIN_ADMIN_TOKEN"):
         headers["X-Admin-Token"] = ADAPTER.setting("TWIN_ADMIN_TOKEN")
-    ADAPTER.request("/admin/reset", headers, {})
+    # Pome clears and loads in one transaction here. /admin/reset first would leave its
+    # default board, and that board's public admin token, when it refuses the seed.
     ADAPTER.request("/admin/seed", headers, board)
 
 
@@ -36,7 +36,7 @@ def main(arguments: list[str] | None = None) -> int:
     """Run `seed FILE` or `state`; a refusal goes to stderr with exit status 1."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("seed", help="reset and load FILE").add_argument(
+    commands.add_parser("seed", help="replace the board with FILE").add_argument(
         "file", type=Path
     )
     commands.add_parser("state", help="print the state as JSON")

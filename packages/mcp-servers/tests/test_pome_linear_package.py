@@ -415,7 +415,7 @@ def test_package_names_no_workflow_path_ticket_or_commit():
 
 
 def test_seed_reset_restores_a_board_and_reads_state(monkeypatch, tmp_path, capsys):
-    """Seeding resets first as admin; reading state uses the grader's token."""
+    """Seeding is one admin call, which Pome undoes if it refuses the seed."""
     monkeypatch.setenv("POME_LINEAR_URL", "http://pome-linear:3337")
     monkeypatch.setenv("TWIN_ADMIN_TOKEN", "admin")
     monkeypatch.setenv("POME_LINEAR_TOKEN", "grader")
@@ -430,10 +430,10 @@ def test_seed_reset_restores_a_board_and_reads_state(monkeypatch, tmp_path, caps
     assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"ok": True}
     base = "http://pome-linear:3337"
     sent = [(url.removeprefix(base), body) for url, _headers, body in pome.requests]
-    assert sent == [("/admin/reset", {}), ("/admin/seed", seed), ("/_pome/state", None)]
+    assert sent == [("/admin/seed", seed), ("/_pome/state", None)]
     headers = [headers for _url, headers, _body in pome.requests]
-    assert [h.get("X-admin-token") for h in headers] == ["admin", "admin", None]
-    assert headers[2]["Authorization"] == "Bearer grader"
+    assert [h.get("X-admin-token") for h in headers] == ["admin", None]
+    assert headers[1]["Authorization"] == "Bearer grader"
 
 
 def test_seed_reset_reads_the_seed_before_it_clears_anything(

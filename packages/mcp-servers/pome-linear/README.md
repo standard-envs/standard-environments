@@ -60,8 +60,9 @@ Keep the seed file outside this folder: `se mcp push` uploads everything here, a
 does not recognise `lin_` tokens.
 
 `seed` uses `POME_LINEAR_URL` and `TWIN_ADMIN_TOKEN`; `state` uses `POME_LINEAR_URL` and a
-`POME_LINEAR_TOKEN`. If `seed` fails, do not start the trial: the service may hold Pome's
-default board. A reset keeps the request log at `/_pome/events`; restart the service to clear it.
+`POME_LINEAR_TOKEN`. `seed` replaces the whole board. If Pome refuses the file, the old board
+stays, so do not start the trial. The request log at `/_pome/events` also stays; restart the
+service to clear it.
 
 ## Connect an agent
 

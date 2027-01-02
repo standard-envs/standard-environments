@@ -263,6 +263,7 @@ def service_url() -> str:
         raise AdapterError("POME_LINEAR_URL is not a valid URL") from None
     # urllib decodes %2E in a host, so an escaped name would pass the check below.
     # Review, shown invalid: "Unicode dots pass too". setting() refuses non-ASCII.
+    # Also "trusted hosts only": whoever sets this URL sets the token and that list too.
     if parts.scheme not in ("http", "https") or not host or set("@%") & {*parts.netloc}:
         raise AdapterError("POME_LINEAR_URL must look like http://host:port")
     if f".{host}".endswith(f".{PRODUCTION_HOST}"):
