@@ -3,7 +3,7 @@
 import { Button as HeroButton, Popover } from "@heroui/react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { qaRequest, qaContextRequest, qaEvidenceGroups, qaEvidenceSelection, type QaContext, type QaEvidenceSelection, type QaIssueStart, type QaSession } from "@/data/task-qa-client";
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
@@ -101,6 +101,23 @@ export function TaskQaWorkspace({
     setWidthOpen(false);
     restoreFocus.current = true;
     setOpen(false);
+  }
+
+  /** Handle Escape inside the floating drawer without discarding text drafts or skipping open disclosures. */
+  function handleFloatingKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== "Escape" || widthOpen || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.target instanceof HTMLElement) {
+      if (event.target.matches('textarea, input:not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]), [contenteditable="true"]')) return;
+      const openDetails = event.target.closest("details[open]");
+      if (openDetails) {
+        event.stopPropagation();
+        openDetails.removeAttribute("open");
+        openDetails.querySelector<HTMLElement>(":scope > summary")?.focus();
+        return;
+      }
+    }
+    event.stopPropagation();
+    closeDrawer();
   }
 
   useEffect(/** Move focus into the floating drawer on open and restore trigger focus on close. */ () => {
@@ -305,15 +322,10 @@ export function TaskQaWorkspace({
           role={inline ? undefined : "dialog"}
           aria-label={title}
           tabIndex={inline ? undefined : -1}
-          onKeyDown={inline ? undefined : /** Close the floating drawer on Escape when no nested popover owns it. */ (event) => {
-            if (event.key === "Escape" && !widthOpen && !event.defaultPrevented) {
-              event.stopPropagation();
-              closeDrawer();
-            }
-          }}
+          onKeyDown={inline ? undefined : handleFloatingKeyDown}
           className={inline
             ? "flex h-full min-h-0 w-full flex-col bg-panel"
-            : "fixed bottom-0 right-0 top-12 z-40 flex max-w-full flex-col border-l border-border-soft bg-panel shadow-2xl md:top-0"}
+            : "fixed bottom-0 right-0 top-12 z-40 flex max-w-full flex-col border-l border-border-soft bg-panel shadow-2xl outline-none md:top-0"}
           style={inline ? undefined : {
             width: expanded ? "min(1100px, 100vw)" : `min(${width}px, 100vw)`,
           }}

@@ -1032,6 +1032,30 @@ it("keeps the Panel width range slider out of the floating header and adjusts wi
   expect(trigger).toHaveFocus();
 });
 
+/** Escape preserves active composer drafts and closes open Export menus before closing the drawer. */
+it("keeps the floating drawer open on Escape from the composer and closes an open Export menu first", async () => {
+  row = { ...row, turns: [] };
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByRole("dialog", { name: "Task QA" });
+
+  const input = await screen.findByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Unsent draft");
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("dialog", { name: "Task QA" })).toBeInTheDocument();
+  expect(input).toHaveValue("Unsent draft");
+
+  const exportSummary = screen.getByText("Export", { selector: "summary" });
+  await user.click(exportSummary);
+  const exportLink = await screen.findByRole("link", { name: /^Export conversation/ });
+  exportLink.focus();
+  await user.keyboard("{Escape}");
+  expect(exportSummary.closest("details")?.open).toBe(false);
+  expect(exportSummary).toHaveFocus();
+  expect(screen.getByRole("dialog", { name: "Task QA" })).toBeInTheDocument();
+});
+
 /** Retry buttons in workspace and conversation use the shared pill Button primitive. */
 it("uses shared Button styling on benchmark-task retry and prompt-selection retry actions", async () => {
   localStorage.setItem("ge.task-qa:admin:benchmark", "session");
