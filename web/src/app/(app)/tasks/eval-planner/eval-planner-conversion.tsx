@@ -129,7 +129,7 @@ function parseCandidate(row: unknown): ConversionCandidate | null {
   const id = asText(row.id), name = asText(row.name);
   if (!id && !name) return null;
   return {
-    id: id || name, name: name || id, tier: asText(row.tier), suite: asText(row.suite),
+    id, name, tier: asText(row.tier), suite: asText(row.suite),
     path: asText(row.path), quality_rating: asText(row.quality_rating), fit_note: asText(row.fit_note), description: asText(row.description),
   };
 }
@@ -193,6 +193,7 @@ function parseConversion(raw: unknown) {
 }
 
 /** Build a minimal graph patch pinning `match_name` without `match_path` or dropping rows. */
+// Review note: T2S planner_records.merge_graph dumps with exclude_unset=True and merges by id, so omitted node fields stay intact.
 export function graphWithMatchOverride(plan: EvalPlan, nodeId: string, matchName: string): EvalPlanUpdateInput["graph"] | null {
   if (!isRecord(plan.graph) || !Array.isArray(plan.graph.nodes) || !Array.isArray(plan.graph.edges)) return null;
   const nodes: Array<Record<string, unknown>> = [], nodeIds = new Set<string>();
@@ -294,21 +295,21 @@ function CandidateCompare({ item, onSelectCandidate, disabled }: {
   return (
     <div className="mt-2 grid gap-1.5 border-t border-border-soft pt-2">
       {item.candidates.map((cand, index) => {
-        const isSelected = item.match_name === cand.id || item.match_name === cand.name;
+        const isSelected = Boolean(cand.id) && item.match_name === cand.id;
         const [qTone, qLabel] = QUALITY_BADGE.get(cand.quality_rating) ?? QUALITY_BADGE.get("partial")!;
         const detail = cand.fit_note || cand.description;
         return (
-          <div key={`${cand.id}:${index}`}
+          <div key={`${cand.id || cand.name}:${index}`}
             className={cn("flex min-w-0 items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[12px]", isSelected ? "bg-accent-dim/50" : "bg-elev")}>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
-                <strong className="font-mono text-text">{cand.id}</strong>
+                <strong className="font-mono text-text">{cand.id || cand.name}</strong>
                 <Chip tone={qTone}>{qLabel}</Chip>
                 {cand.suite || cand.tier ? <Chip tone="neutral">{cand.suite || cand.tier}</Chip> : null}
               </div>
               {detail ? <p className="mt-0.5 break-words text-muted">{detail}</p> : null}
             </div>
-            {onSelectCandidate && cand.tier !== "provenance_only" ? (
+            {onSelectCandidate && cand.id && cand.tier !== "provenance_only" ? (
               <Button type="button" variant={isSelected ? "primary" : "default"} size="sm" className="shrink-0"
                 disabled={disabled || isSelected} onClick={() => onSelectCandidate(item.node_id, cand)}>
                 {isSelected ? <><Check size={11} /> Selected</> : "Use this"}
@@ -366,8 +367,7 @@ export function EvalPlannerConversion({
   onOpenScope, onOpenSeeds, onApplyScope, onOverrideMatch, planVersion, writes, onReload,
 }: EvalPlannerConversionProps) {
   const [writeError, setWriteError] = useState<WriteErrorState | null>(null);
-  const activeError = writeError && writeError.planId === plan.id && (planVersion === undefined || writeError.expectedVersion >= planVersion)
-    ? writeError : null;
+  const activeError = writeError && writeError.planId === plan.id ? writeError : null;
   const stale = Boolean(activeError && planVersion !== undefined && outdated(activeError.error, planVersion));
   const pending = writes?.pending.has(plan.id) ?? false;
   const locked = busy || held || pending || stale;
@@ -486,6 +486,7 @@ export function EvalPlannerConversion({
   const containers = conversion.items.filter((i) => CONTAINER_RESOLUTIONS.has(i.resolution));
   const failureInfo = activeError ? plannerWriteFailure(activeError.error) : null;
   const canReload = failureInfo?.recovery === "reload" && Boolean(onReload || writes);
+  const canRetry = Boolean(activeError?.retry && failureInfo?.recovery === "retry" && !stale && (planVersion === undefined || planVersion <= activeError.expectedVersion));
 
   return (
     <section aria-label="Eval Planner conversion" className="grid min-w-0 gap-4">
@@ -511,8 +512,9 @@ export function EvalPlannerConversion({
       {activeError ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-err-dim px-3 py-2 text-[12.5px] text-err">
           <span>{activeError.customMessage ?? failureInfo?.message ?? ""}</span>
-          {activeError.retry && failureInfo?.recovery !== "reload" ? <Button type="button" variant="secondary" size="sm" disabled={pending} onClick={handleRetry}>Retry</Button> : null}
+          {canRetry ? <Button type="button" variant="secondary" size="sm" disabled={pending} onClick={handleRetry}>Retry</Button> : null}
           {canReload ? <Button type="button" variant="secondary" size="sm" onClick={() => { setWriteError(null); if (onReload) onReload(); else writes?.refresh(plan.id); }}>Reload draft</Button> : null}
+          <Button type="button" variant="ghost" size="sm" onClick={() => setWriteError(null)}>Dismiss</Button>
         </div>
       ) : null}
       {conversion.excluded_count > 0 ? (

@@ -601,3 +601,62 @@ it("keeps unreadable gap data out of the conversion tables unless the action fla
   const reusedTable = screen.getByRole("table", { name: "Reused Local Emulators & Gym Components" });
   expect(within(reusedTable).getByText("cache")).toBeVisible();
 });
+
+it("hides Retry on 422 refusals, keeps convert-failed alerts visible after refresh bumps version, and matches candidates by id only", async () => {
+  const user = userEvent.setup();
+  const plan = samplePlan(
+    sampleConversion({
+      items: [
+        conversionItem({
+          node_id: "mimo-slack",
+          label: "Slack Notifications",
+          match_name: "slack-1",
+          needs_agent_action: true,
+          candidates: [
+            { id: "slack-1", name: "Slack", tier: "sim_tool" },
+            { id: "slack-2", name: "slack-1", tier: "app_library" },
+            { id: "", name: "slack-1", tier: "sim_tool" },
+          ],
+        }),
+      ],
+    }),
+    sampleGraph(),
+  );
+  const scopeSpy = vi
+    .spyOn(client, "scopeEvalPlan")
+    .mockRejectedValueOnce(new DatasetRequestError("Invalid override", 422));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={plan} planVersion={3} />
+    </QueryClientProvider>,
+  );
+
+  // Only candidate with matching `id === "slack-1"` is selected; name collisions stay selectable or hidden.
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getAllByRole("button", { name: /Selected/ })).toHaveLength(1);
+  expect(within(gapsTable).getAllByRole("button", { name: "Use this" })).toHaveLength(1);
+
+  // HTTP 422 refusal offers Dismiss but never Retry.
+  await user.click(within(gapsTable).getByRole("button", { name: "Off" }));
+  expect(scopeSpy).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText("Invalid override")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText("Invalid override")).not.toBeInTheDocument();
+
+  // Partial failure stays visible when refresh bumps planVersion above expectedVersion, hiding stale Retry.
+  vi.spyOn(client, "updateEvalPlan").mockResolvedValueOnce(receipt(plan, 4));
+  vi.spyOn(client, "convertEvalPlan").mockRejectedValueOnce(new DatasetRequestError("Down", 503));
+  await user.click(within(gapsTable).getByRole("button", { name: "Use this" }));
+  expect(await screen.findByText(/Override saved, but gaps are out of date/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  rerender(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={plan} planVersion={5} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText(/Override saved, but gaps are out of date/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+});
