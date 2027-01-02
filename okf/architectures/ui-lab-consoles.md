@@ -488,6 +488,8 @@ against its immutable layer manifest, and reads only that file's content-address
 GCS object. The API caps previews at 2 MiB, verifies size and SHA-256, and accepts
 UTF-8 text only; directories, binary files, missing blobs, and corrupt content
 return explicit failures. No bucket listing or bundle materialization participates.
+The tree and preview share the theme's panel fill. Compact tree rows have no
+divider between entries and keep a divider under the header.
 Both task tree and file routes copy the authorized immutable manifest digest, then
 close their read-only request session before storage reads or decoder admission.
 Queued decodes therefore hold no database checkout. Shared service callers retain
