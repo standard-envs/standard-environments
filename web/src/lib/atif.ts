@@ -1040,6 +1040,7 @@ function foldEvents(events: readonly AtifV2Event[]): AtifV2Step[] {
     const { step, action, response_id: response } = event;
     const owner = action ? byAction.get(action.action_id) : undefined;
     if (action && owner) {
+      // Review, shown invalid: R2 appends event ids to the action, not the step (SDK consolidation.py:945,1249-1271).
       foldAction(owner, action, event, true);
       if (owner === current) observed = true;
       continue;
@@ -1054,6 +1055,7 @@ function foldEvents(events: readonly AtifV2Event[]): AtifV2Step[] {
         !["source", "step_id", "event_ids"].includes(key) && value != null && !(Array.isArray(value) && value.length === 0));
       if (said.every(([key]) => key === "metrics" || key === "stop_reason")) {
         // Usage that arrives late belongs to the last agent turn, and opens none of its own.
+        // Review, shown invalid: dropping orphan usage matches SDK R9 (consolidation.py:1350-1375).
         target = current?.fields.source === "agent" ? current : drafts.findLast((draft) => draft.fields.source === "agent");
         if (said.length === 0 || !target) continue;
       }
@@ -1086,13 +1088,21 @@ function foldEvents(events: readonly AtifV2Event[]): AtifV2Step[] {
 function resolveCompactionRanges(steps: readonly AtifV2Step[], headers: ReadonlySet<string>, aliases: ReadonlyMap<string, string | null>): AtifV2Step[] {
   const byEvent = new Map<string, number>();
   for (const step of steps) {
-    for (const id of asList(step.event_ids)) byEvent.set(id, measured(step.step_id) ?? 0);
+    const stepId = measured(step.step_id) ?? 0;
+    for (const id of asList(step.event_ids)) byEvent.set(id, stepId);
+    for (const action of asList(step.actions)) {
+      for (const id of asList(action.event_ids)) byEvent.set(id, stepId);
+    }
   }
   /** Step id for compaction reference *id*, or null when neither a step nor a pre-step header matches. */
   const stepOf = (id: string | null | undefined): number | null => {
     if (id == null) return null;
-    const resolved = aliases.has(id) ? aliases.get(id) : id;
-    return byEvent.get(id) ?? (resolved != null && headers.has(resolved) ? 1 : null);
+    const direct = byEvent.get(id);
+    if (direct != null) return direct;
+    if (headers.has(id)) return 1;
+    const resolved = aliases.get(id);
+    if (resolved == null) return null;
+    return byEvent.get(resolved) ?? (headers.has(resolved) ? 1 : null);
   };
   return steps.map((step) => {
     const comp = step.compaction;
@@ -1325,7 +1335,10 @@ function readV2(body: string) {
     draft.sessionId ??= sessionId;
     const patch = type === "trajectory" ? payload : asObject(event?.trajectory);
     if (patch) {
-      if (event && draft.tree.nodes.size === 0) draft.headerEventIds.add(event.event_id);
+      if (event) {
+        draft.tree.aliases.set(event.event_id, draft.tree.head);
+        if (draft.tree.nodes.size === 0) draft.headerEventIds.add(event.event_id);
+      }
       mergePatch(draft.record, patch);
     } else if (event) addEvent(draft.tree, event);
     else draft.steps.push(payload as unknown as AtifV2Step);
@@ -1357,6 +1370,7 @@ export function normalizeAtif(text: string): NormalizedAtif {
   const { found, v1 } = readHead(body);
   if (found.format === null) throw new Error(found.reason);
   const document = v1 as unknown as AtifTrajectory | undefined;
+  if (found.format === "v1" && !document) throw new Error("The file is not a single JSON object.");
   return {
     ...found,
     ...(document ? { sessions: [], trajectories: [upgradeTrajectory(document)], extensions: [], unreadLines: [] } : readV2(body)),

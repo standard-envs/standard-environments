@@ -1154,17 +1154,31 @@ describe("normalizeAtif on a v2 event stream", () => {
     expect(steps[1].metrics).toBeNull();
   });
 
-  it("resolves compaction step ranges from header and step events without overwriting explicit ids", () => {
+  it("resolves compaction step ranges from header, alias, action, and step events without overwriting explicit ids", () => {
     const { steps } = read(
       { trajectory: { agent: { name: "a" } } },
       { step: { source: "user", content: [{ text: "go" }] } },
-      say("first"),
-      { step: { source: "system", compaction: { trigger: "limit", boundary: "replace", event_id_start: "e1", event_id_end: "e3", tokens_before: 900 } } },
+      say("old"),
+      { branch: { after_event_id: "e2", reason: "retry" } },
+      say("first", { actions: [call("a1")] }),
+      { action: { action_id: "a1", output: [{ text: "ok" }] } },
+      { step: { source: "system", compaction: { trigger: "limit", boundary: "replace", event_id_start: "e1", event_id_end: "e6", tokens_before: 900 } } },
       { step: { source: "system", compaction: { summary: "short", tokens_after: 100 } } },
-      { step: { source: "system", compaction: { trigger: "manual", event_id_start: "e2", event_id_end: "e3", step_id_start: 2 } } },
+      { step: { source: "system", compaction: { trigger: "manual", event_id_start: "e4", event_id_end: "e5", step_id_end: 2 } } },
     );
-    expect(steps[2].compaction).toMatchObject({ event_id_start: "e1", event_id_end: "e3", step_id_start: 1, step_id_end: 2, summary: "short", tokens_before: 900, tokens_after: 100 });
-    expect(steps[3].compaction).toMatchObject({ event_id_start: "e2", event_id_end: "e3", step_id_start: 2, step_id_end: 2 });
+    expect(steps[2].compaction).toMatchObject({ event_id_start: "e1", event_id_end: "e6", step_id_start: 1, step_id_end: 2, summary: "short", tokens_before: 900, tokens_after: 100 });
+    expect(steps[3].compaction).toMatchObject({ event_id_start: "e4", event_id_end: "e5", step_id_start: 1, step_id_end: 2 });
+    expect(steps[1].record.event_ids).toEqual(["e5"]);
+  });
+
+  it("rewinds to a header event when branch.after_event_id names it", () => {
+    const { steps, displacedEventIds } = read(
+      { trajectory: { agent: { name: "a" } } },
+      say("first"),
+      { branch: { after_event_id: "e1", reason: "retry" }, ...say("second") },
+    );
+    expect(steps.map((step) => step.message)).toEqual(["second"]);
+    expect(displacedEventIds).toEqual(["e2"]);
   });
 
   it("follows the branch in force after a rewind, and keeps a late result off it", () => {
@@ -1230,5 +1244,6 @@ describe("normalizeAtif on v1", () => {
 
   it("throws the detector's reason for a file that is neither", () => {
     expect(() => normalizeAtif("{}")).toThrow("The file is not an ATIF document.");
+    expect(() => normalizeAtif(ndjson({ schema_version: "ATIF-v1.6", steps: [] }, { extra: 1 }))).toThrow("not a single JSON object");
   });
 });
