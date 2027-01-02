@@ -1015,7 +1015,7 @@ describe("detectAtifFormat", () => {
   });
 
   it("reads past a byte order mark, and a v1 file whose first line is not whole JSON", () => {
-    expect(detectAtifFormat(`\uFEFF${ndjson(V2_META).replace("\n", "\r\n")}`).format).toBe("v2-trajectories");
+    expect(detectAtifFormat(`\uFEFF${ndjson(V2_META).replaceAll("\n", "\r\n")}`).format).toBe("v2-trajectories");
     expect(detectAtifFormat(JSON.stringify(CLAUDE.trajectory, null, 2)).format).toBe("v1");
     expect(detectAtifFormat(JSON.stringify({ agent: { name: "a" }, steps: [] }))).toEqual({ format: "v1", schemaVersion: null });
   });
