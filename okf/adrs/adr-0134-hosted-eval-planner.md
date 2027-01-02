@@ -7,6 +7,7 @@ timestamp: "2027-01-01"
 tags: [adr, refinement, evaluations]
 sources:
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-catalog.tsx"
+  - "web/src/app/(app)/tasks/eval-planner/eval-planner-repos.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-scope.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-scope-input.ts"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-workspace.tsx"
@@ -20,6 +21,7 @@ related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/architectures/live-events.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-2120"
   - "https://linear.app/standard-environments/issue/STA-2117"
   - "https://linear.app/standard-environments/issue/STA-2118"
   - "https://linear.app/standard-environments/issue/STA-2108"
@@ -94,6 +96,20 @@ Add session changes the draft's scope. Convert and Seeds display the selected dr
 Previews renders a brief, scaffold or gym for the selected draft and version.
 These three views prompt for a draft when none is selected.
 
+## Repository review
+
+New draft and Plan without a selection share a name for blank and GitHub
+creation. They share a create lock and keep separate retries. Plan pairs saved
+sources with current connections by UUID. The public draft omits the branch,
+so the owner must enter it again or accept the current default.
+
+The owner reviews the complete replacement list and removals before a rescan.
+Confirmation requires a ready lookup, connected selections and an unchanged
+review, including the displayed names and draft version. An uncertain scan
+can repeat the same request ID and selectors. A moved branch can change the
+service fingerprint. After `newer_version` or `different_form`, the owner
+reloads before reviewing a new request.
+
 ## Scope changes
 
 App Library, Plan, Traces and Convert share one tray of unapplied scope changes
@@ -116,7 +132,7 @@ and sends it alone, or Discard drops it and leaves the components saved. Apps
 cannot be added while a saved row has a missing or repeated ID or a connection
 to a missing component.
 
-One write runs per draft at a time: scope, recompute, save or delete. Reload
+Scope, recompute, rescan, save and delete share one lock per draft. Reload
 latest and Reload draft hold the draft the same way while they read. An
 uncertain reply offers the same request again. A newer version or a reused
 request keeps the changes and offers Reload latest, which carries them to the

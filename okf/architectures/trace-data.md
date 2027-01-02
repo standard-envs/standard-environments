@@ -1107,6 +1107,7 @@ Convert, Seeds and Previews use the same selected draft and its read state. Trac
 reads the viewer's workflow list, filters it to owned workflows and refreshes that
 list on `trace_folders:<user_id>`. A session selection stays local to its workflow;
 Add session stages it for the selected draft's scope (STA-2118).
+A newer draft leaves staged repository edits pending review in Plan (STA-2120).
 
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
