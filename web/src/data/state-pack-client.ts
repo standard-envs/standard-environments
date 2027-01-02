@@ -100,6 +100,12 @@ export class StatePackStagedMismatchError extends DatasetRequestError {
   constructor(message: string) { super(message, 422); this.name = "StatePackStagedMismatchError"; }
 }
 
+/** Direct Cloud Storage PUT refusal kept distinct from GE API HTTP statuses. */
+export class StatePackStorageError extends DatasetRequestError {
+  /** Record a redacted Cloud Storage HTTP refusal without conflating it with GE auth or routing errors. */
+  constructor(message: string, status: number) { super(message, status); this.name = "StatePackStorageError"; }
+}
+
 /** Create an AbortError consistent across browser and jsdom runtimes. */
 function abortError(): Error {
   return typeof DOMException === "function" ? new DOMException("Aborted", "AbortError") : Object.assign(new Error("Aborted"), { name: "AbortError" });
@@ -484,7 +490,7 @@ export async function putStatePackBlob(
   if (response.status === 412) return { outcome: "ambiguous" };
   if (response.status === 403 || response.status === 400) return { outcome: "refresh", status: response.status };
   // Never disclose signed URLs or raw storage XML responses in client errors.
-  throw new DatasetRequestError(`Direct storage upload failed with HTTP ${response.status}.`, response.status);
+  throw new StatePackStorageError(`Direct storage upload failed with HTTP ${response.status}.`, response.status);
 }
 
 /** Finalize staged State Pack blobs into the owner's library or return the committed receipt. */
@@ -549,7 +555,7 @@ async function transferOneBlob(packId: string, uploadId: string, requestId: stri
     if (result.outcome === "uploaded" || result.outcome === "ambiguous") return;
     if (refreshed) {
       const status = result.status ?? 403;
-      throw new DatasetRequestError(`Storage refused the upload target (HTTP ${status}). Retry or start a new upload.`, status);
+      throw new StatePackStorageError(`Storage refused the upload target (HTTP ${status}). Retry or start a new upload.`, status);
     }
     refreshed = true;
   }

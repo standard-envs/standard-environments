@@ -551,4 +551,87 @@ describe("EvalStatePackUpload", () => {
     await user.click(screen.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(cancelCalls).toHaveLength(2));
   });
+
+  it("shows storage 403/404 as retryable storage refusal, maps bare 409 upload_incomplete, and cancels open session on unmount", async () => {
+    const user = userEvent.setup();
+    const fixture = makeValidPackFixture("storage-err-pack");
+    const targetUrl = `https://storage.googleapis.com/refinement-bucket/state-pack-uploads/owner_1/${UPLOAD_ID}/${fixture.historyDigest}?X-Goog-Signature=sig`;
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+
+    let mode: "gcs-403" | "bare-incomplete" = "gcs-403";
+    const cancelCalls: string[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/uploads?request_id=")) {
+          return new Response(
+            JSON.stringify({
+              upload_id: UPLOAD_ID,
+              expires_at: expiresAt,
+              revision: REV_ONE,
+              needed: [{ sha256: fixture.historyDigest, bytes: fixture.historyBytes }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/target?")) {
+          return new Response(
+            JSON.stringify({
+              sha256: fixture.historyDigest,
+              bytes: fixture.historyBytes,
+              method: "PUT",
+              url: targetUrl,
+              headers: {
+                "Content-Type": "application/octet-stream",
+                "x-goog-content-length-range": `${fixture.historyBytes},${fixture.historyBytes}`,
+                "x-goog-if-generation-match": "0",
+              },
+              expires_at: expiresAt,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === targetUrl) {
+          return new Response(null, { status: mode === "gcs-403" ? 403 : 200 });
+        }
+        if (url.endsWith("/finalize")) {
+          return new Response(JSON.stringify({ detail: "upload_incomplete" }), {
+            status: 409,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/cancel")) {
+          cancelCalls.push(url);
+          return new Response(JSON.stringify({ cancelled: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    const { unmount } = wrap(<EvalStatePackUpload userId={USER} onSaved={vi.fn()} />);
+    const region = screen.getByRole("region", { name: "Upload state pack folder" });
+    fireEvent.drop(region, { dataTransfer: makeDroppedFolder("storage-err-pack", fixture.files) });
+    await user.click(await screen.findByRole("button", { name: "Upload state pack" }));
+
+    // Storage 403 after refresh must show storage refusal with Retry upload, NOT API sign-in refusal.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Storage refused the upload target \(HTTP 403\)/i);
+    expect(alert).not.toHaveTextContent(/Confirm you are signed in/i);
+    const retryBtn = screen.getByRole("button", { name: "Retry upload" });
+
+    // Bare string 409 "upload_incomplete" from finalize stays retryable with session intact.
+    mode = "bare-incomplete";
+    await user.click(retryBtn);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/missing in staging storage/i);
+    expect(screen.getByRole("button", { name: "Retry upload" })).toBeInTheDocument();
+
+    // Unmounting while a server upload session is still open sends best-effort /cancel.
+    unmount();
+    await waitFor(() => expect(cancelCalls).toHaveLength(1));
+  });
 });

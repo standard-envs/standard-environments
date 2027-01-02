@@ -16,6 +16,7 @@ import {
   type StatePackHashProgress,
   type StatePackSaveReceipt,
   StatePackStagedMismatchError,
+  StatePackStorageError,
   type StatePackTransferProgress,
   StatePackUploadIncompleteError,
   type StatePackUploadSessionRef,
@@ -57,6 +58,13 @@ interface CompletedUploadState {
   readonly receipt: StatePackSaveReceipt;
   readonly uploadedCount: number;
   readonly skippedCount: number;
+}
+
+interface UploadLifecycle {
+  gen: number;
+  controller: AbortController | null;
+  session: StatePackUploadSessionRef | null;
+  packId: string | null;
 }
 
 /** Recursively read all directory batches from one dropped entry into `{ path, file }` records. */
@@ -104,6 +112,7 @@ async function readCapturedItems(captured: readonly CapturedDropItem[]): Promise
 
 /** Map a direct State Pack upload failure to actionable recovery state without implying overwrite. */
 function describePackUploadError(error: Error, packId: string): UploadFailureState {
+  if (error instanceof StatePackStorageError) return { message: error.message, retryable: true, resetSession: false };
   if (error instanceof StatePackStagedMismatchError) return { message: error.message, retryable: true, resetSession: true };
   if (error instanceof StatePackUploadIncompleteError) {
     const count = error.needed.length;
@@ -118,7 +127,10 @@ function describePackUploadError(error: Error, packId: string): UploadFailureSta
     if (error.status === 403) return { message: "Upload access was refused. Confirm you are signed in with upload permission and try again.", retryable: false, resetSession: false };
     if (error.status === 404) return { message: "Direct State Pack upload is not available on this server.", retryable: false, resetSession: true };
     if (error.status === 409) {
+      if (error.message === "upload_incomplete") return { message: "Some files are still missing in staging storage. Retry upload to transfer the remaining files.", retryable: true, resetSession: false };
       if (error.message === "upload_expired") return { message: "Upload session expired before completion. Start a new upload to continue.", retryable: true, resetSession: true };
+      if (error.message === "artifact_unavailable") return { message: "This State Pack is temporarily unavailable. Retry upload shortly.", retryable: true, resetSession: false };
+      if (error.message === "artifact_in_use") return { message: "This State Pack is currently in use. Try again shortly.", retryable: true, resetSession: false };
       if (error.message === "artifact_conflict") {
         return { message: `State Pack "${packId}" already exists with different contents. Open the existing pack instead of overwriting.`, retryable: false, resetSession: true, conflictPackId: packId };
       }
@@ -163,15 +175,11 @@ export function EvalStatePackUpload({
   const queryClient = useQueryClient();
   const folderInputRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
-  const abortRef = useRef<AbortController | null>(null);
-  const stageGenRef = useRef(0);
-  const uploadGenRef = useRef(0);
-  const sessionRef = useRef<StatePackUploadSessionRef | null>(null);
-  const activePackIdRef = useRef<string | null>(null);
+  const lifecycleRef = useRef<UploadLifecycle>({ gen: 0, controller: null, session: null, packId: null });
 
   const [dragging, setDragging] = useState(false);
+  const [staging, setStaging] = useState(false);
   const [hashProgress, setHashProgress] = useState<StatePackHashProgress | null>(null);
-  const [readingDrop, setReadingDrop] = useState(false);
   const [staged, setStaged] = useState<StagedStatePack | null>(null);
   const [stageError, setStageError] = useState<string | null>(null);
   const [transfer, setTransfer] = useState<StatePackTransferProgress | null>(null);
@@ -181,19 +189,51 @@ export function EvalStatePackUpload({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  /** Advance lifecycle generation, abort active work, and cancel any open server session. */
+  function resetLifecycle(options: { readonly sendCancel: boolean }): {
+    readonly gen: number;
+    readonly openSession: StatePackUploadSessionRef | null;
+    readonly packId: string | null;
+  } {
+    const life = lifecycleRef.current;
+    life.gen += 1;
+    life.controller?.abort();
+    life.controller = null;
+    const openSession = life.session;
+    const packId = life.packId;
+    life.session = null;
+    life.packId = null;
+    if (options.sendCancel && openSession?.uploadId && packId) {
+      void cancelStatePackUpload(packId, openSession.uploadId, openSession.requestId).catch(() => {});
+    }
+    return { gen: life.gen, openSession, packId };
+  }
+
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; abortRef.current?.abort(); };
+    const life = lifecycleRef.current;
+    return () => {
+      mountedRef.current = false;
+      life.gen += 1;
+      life.controller?.abort();
+      life.controller = null;
+      if (life.session?.uploadId && life.packId) {
+        void cancelStatePackUpload(life.packId, life.session.uploadId, life.session.requestId).catch(() => {});
+      }
+      life.session = null;
+      life.packId = null;
+    };
   }, []);
 
-  const hashing = readingDrop || hashProgress !== null;
+  const hashing = staging || hashProgress !== null;
   const uploading = transfer !== null;
   const busy = hashing || uploading || cancelling;
 
   /** Publish a verified receipt, refresh owner lists, and select the saved State Pack. */
   function finishWithReceipt(receipt: StatePackSaveReceipt, uploadedCount: number, skippedCount: number) {
-    sessionRef.current = null;
-    activePackIdRef.current = null;
+    const life = lifecycleRef.current;
+    life.session = null;
+    life.packId = null;
     setStaged(null);
     setTransfer(null);
     setFailure(null);
@@ -204,25 +244,13 @@ export function EvalStatePackUpload({
     onSaved({ section: "state-packs", id: receipt.id });
   }
 
-  /** Best-effort cancel any abandoned open server session before clearing local state. */
-  function discardStaleSession() {
-    const stale = sessionRef.current;
-    const packId = activePackIdRef.current ?? staged?.packId;
-    sessionRef.current = null;
-    activePackIdRef.current = null;
-    if (stale?.uploadId && packId) {
-      void cancelStatePackUpload(packId, stale.uploadId, stale.requestId).catch(() => {});
-    }
-  }
-
   /** Validate and stream-hash a dropped or picked State Pack folder without sending network requests. */
-  async function stageFolder(picked: readonly PickedStatePackFile[]) {
-    const gen = (stageGenRef.current += 1);
-    uploadGenRef.current += 1;
+  async function stageFolder(picked: readonly PickedStatePackFile[], existingGen?: number) {
+    const life = lifecycleRef.current;
+    const runGen = existingGen ?? resetLifecycle({ sendCancel: true }).gen;
     const controller = new AbortController();
-    abortRef.current = controller;
-    discardStaleSession();
-    setReadingDrop(false);
+    life.controller = controller;
+    setStaging(true);
     setStaged(null);
     setStageError(null);
     setFailure(null);
@@ -231,15 +259,17 @@ export function EvalStatePackUpload({
     try {
       const verified = await validateAndStageStatePackFolder(picked, {
         signal: controller.signal,
-        onHashProgress: (progress) => { if (mountedRef.current && stageGenRef.current === gen) setHashProgress(progress); },
+        onHashProgress: (progress) => { if (mountedRef.current && life.gen === runGen) setHashProgress(progress); },
       });
-      if (!mountedRef.current || stageGenRef.current !== gen) return;
+      if (!mountedRef.current || life.gen !== runGen) return;
+      setStaging(false);
       setHashProgress(null);
       setStaged(verified);
-      activePackIdRef.current = verified.packId;
+      life.packId = verified.packId;
       setStatusMessage(`Verified ${verified.entries.length} ${verified.entries.length === 1 ? "file" : "files"} (${formatBytes(verified.totalBytes)}). Review below and choose Upload state pack.`);
     } catch (cause) {
-      if (!mountedRef.current || stageGenRef.current !== gen) return;
+      if (!mountedRef.current || life.gen !== runGen) return;
+      setStaging(false);
       setHashProgress(null);
       if (cause && typeof cause === "object" && "name" in cause && cause.name === "AbortError") {
         setStatusMessage("Folder check cancelled.");
@@ -247,7 +277,7 @@ export function EvalStatePackUpload({
       }
       setStageError(cause instanceof Error ? cause.message : "Could not validate State Pack folder.");
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
+      if (life.controller === controller) life.controller = null;
     }
   }
 
@@ -259,16 +289,16 @@ export function EvalStatePackUpload({
     let captured: CapturedDropItem[];
     try { captured = captureDroppedItems(event.dataTransfer); }
     catch (cause) { setStageError(cause instanceof Error ? cause.message : "Could not read dropped folder."); return; }
-    const gen = (stageGenRef.current += 1);
-    setReadingDrop(true);
+    const { gen: runGen } = resetLifecycle({ sendCancel: true });
+    setStaging(true);
     setStageError(null);
     setFailure(null);
     setCompleted(null);
     void readCapturedItems(captured).then(
-      (picked) => { if (mountedRef.current && stageGenRef.current === gen) void stageFolder(picked); },
+      (picked) => { if (mountedRef.current && lifecycleRef.current.gen === runGen) void stageFolder(picked, runGen); },
       (cause: unknown) => {
-        if (!mountedRef.current || stageGenRef.current !== gen) return;
-        setReadingDrop(false);
+        if (!mountedRef.current || lifecycleRef.current.gen !== runGen) return;
+        setStaging(false);
         setStageError(cause instanceof Error ? cause.message : "Could not read dropped folder.");
       },
     );
@@ -283,13 +313,18 @@ export function EvalStatePackUpload({
   /** Start or retry direct-to-GCS transfer for the locally verified State Pack folder. */
   async function startUpload(forceFreshSession = false) {
     if (!staged || busy) return;
-    const runGen = (uploadGenRef.current += 1);
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const life = lifecycleRef.current;
     if (forceFreshSession) {
-      discardStaleSession();
-      activePackIdRef.current = staged.packId;
+      resetLifecycle({ sendCancel: true });
+      life.packId = staged.packId;
+    } else {
+      life.gen += 1;
+      life.controller?.abort();
+      life.packId = staged.packId;
     }
+    const runGen = life.gen;
+    const controller = new AbortController();
+    life.controller = controller;
     setFailure(null);
     setCompleted(null);
     setStatusMessage(null);
@@ -297,52 +332,47 @@ export function EvalStatePackUpload({
     try {
       const result = await uploadStagedStatePack({
         staged,
-        session: sessionRef.current ?? undefined,
+        session: life.session ?? undefined,
         signal: controller.signal,
         onSession: (nextSession) => {
-          if (uploadGenRef.current !== runGen) {
+          if (life.gen !== runGen) {
             if (nextSession.uploadId) {
               void cancelStatePackUpload(staged.packId, nextSession.uploadId, nextSession.requestId).catch(() => {});
             }
             return;
           }
-          sessionRef.current = nextSession;
-          activePackIdRef.current = staged.packId;
+          life.session = nextSession;
+          life.packId = staged.packId;
         },
-        onProgress: (nextProgress) => { if (mountedRef.current && uploadGenRef.current === runGen) setTransfer(nextProgress); },
+        onProgress: (nextProgress) => { if (mountedRef.current && life.gen === runGen) setTransfer(nextProgress); },
       });
-      if (!mountedRef.current || uploadGenRef.current !== runGen) return;
+      if (!mountedRef.current || life.gen !== runGen) return;
       finishWithReceipt(result.receipt, result.uploadedCount, result.skippedCount);
     } catch (cause) {
-      if (!mountedRef.current || uploadGenRef.current !== runGen) return;
+      if (!mountedRef.current || life.gen !== runGen) return;
       setTransfer(null);
       if (cause && typeof cause === "object" && "name" in cause && cause.name === "AbortError") return;
       const classified = describePackUploadError(cause instanceof Error ? cause : new Error("Could not upload State Pack."), staged.packId);
-      if (classified.resetSession) sessionRef.current = null;
+      if (classified.resetSession) life.session = null;
       setFailure(classified);
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
+      if (life.controller === controller) life.controller = null;
     }
   }
 
   /** Abort active hashing or upload and cancel any opened server staging session. */
   async function handleCancel() {
-    stageGenRef.current += 1;
-    uploadGenRef.current += 1;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setReadingDrop(false);
+    const { openSession, packId } = resetLifecycle({ sendCancel: false });
+    const targetPackId = packId ?? staged?.packId;
+    setStaging(false);
     setHashProgress(null);
     setTransfer(null);
 
-    const activeSession = sessionRef.current;
-    const packId = activePackIdRef.current ?? staged?.packId;
-    sessionRef.current = null;
-    if (!activeSession?.uploadId || !packId) { setStatusMessage("Upload cancelled."); return; }
+    if (!openSession?.uploadId || !targetPackId) { setStatusMessage("Upload cancelled."); return; }
     setCancelling(true);
     setStatusMessage("Cancelling staged upload…");
     try {
-      const outcome = await cancelStatePackUpload(packId, activeSession.uploadId, activeSession.requestId);
+      const outcome = await cancelStatePackUpload(targetPackId, openSession.uploadId, openSession.requestId);
       if (!mountedRef.current) return;
       if (outcome.kind === "receipt") { finishWithReceipt(outcome.receipt, 0, staged?.blobs.size ?? 0); return; }
       setStatusMessage("Upload cancelled.");
@@ -356,8 +386,7 @@ export function EvalStatePackUpload({
   /** Clear the staged folder, errors and completion banner. */
   function clearSelection() {
     if (busy) return;
-    uploadGenRef.current += 1;
-    discardStaleSession();
+    resetLifecycle({ sendCancel: true });
     setStaged(null);
     setStageError(null);
     setFailure(null);

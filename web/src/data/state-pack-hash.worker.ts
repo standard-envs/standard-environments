@@ -17,6 +17,8 @@ interface WorkerScope {
   addEventListener(type: "message", listener: (event: MessageEvent<HashWorkerRequest>) => void): void;
 }
 
+// STA-2135 (2027-01-02): coalesce worker progress messages to 1 MiB steps to prevent UI render starvation on multi-GB packs.
+const PROGRESS_STEP_BYTES = 1024 * 1024;
 const activeReaders = new Map<number, ReadableStreamDefaultReader<Uint8Array>>();
 
 /** Stream one Blob chunk by chunk through incremental SHA-256 without buffering the file. */
@@ -25,6 +27,7 @@ async function hashRequest(scope: WorkerScope, id: number, file: Blob): Promise<
   activeReaders.set(id, reader);
   const hasher = sha256.create();
   let bytesRead = 0;
+  let lastReported = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -32,7 +35,10 @@ async function hashRequest(scope: WorkerScope, id: number, file: Blob): Promise<
       if (value && value.byteLength > 0) {
         hasher.update(value);
         bytesRead += value.byteLength;
-        scope.postMessage({ type: "progress", id, bytesRead, totalBytes: file.size });
+        if (bytesRead - lastReported >= PROGRESS_STEP_BYTES || bytesRead >= file.size) {
+          lastReported = bytesRead;
+          scope.postMessage({ type: "progress", id, bytesRead, totalBytes: file.size });
+        }
       }
     }
     scope.postMessage({ type: "done", id, bytes: bytesRead, sha256: bytesToHex(hasher.digest()) });
