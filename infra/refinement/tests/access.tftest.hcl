@@ -42,6 +42,27 @@ override_resource {
 }
 
 override_resource {
+  target          = google_service_account.this["signer"]
+  override_during = plan
+  values = {
+    email = "ge-refinement-pack-signer@test.iam.gserviceaccount.com"
+    name  = "projects/test/serviceAccounts/ge-refinement-pack-signer@test.iam.gserviceaccount.com"
+  }
+}
+
+override_resource {
+  target          = google_project_iam_custom_role.sign_pack_uploads
+  override_during = plan
+  values          = { id = "projects/test/roles/geRefinementSignPackUploads" }
+}
+
+override_resource {
+  target          = google_project_iam_custom_role.stage_pack_uploads
+  override_during = plan
+  values          = { id = "projects/test/roles/geRefinementStagePackUploads" }
+}
+
+override_resource {
   target          = google_cloud_run_v2_service.refinement
   override_during = plan
   values          = { uri = "https://service.test" }
@@ -139,7 +160,24 @@ run "the_updates_job_signs_in_as_the_service" {
   }
 }
 
-run "the_bucket_is_open_to_the_service_alone" {
+run "the_service_signs_as_the_pack_upload_account" {
+  command = plan
+
+  assert {
+    condition = (
+      google_service_account.this["signer"].account_id == "ge-refinement-pack-signer"
+      && output.deploy.pack_upload_signer == "ge-refinement-pack-signer@test.iam.gserviceaccount.com"
+      && output.deploy.bucket == "general-envs-poc-20260824-refinement"
+      && google_project_iam_custom_role.sign_pack_uploads.permissions == toset(["iam.serviceAccounts.signBlob"])
+      && google_service_account_iam_binding.sign_pack_uploads.service_account_id == "projects/test/serviceAccounts/ge-refinement-pack-signer@test.iam.gserviceaccount.com"
+      && google_service_account_iam_binding.sign_pack_uploads.role == "projects/test/roles/geRefinementSignPackUploads"
+      && google_service_account_iam_binding.sign_pack_uploads.members == toset(["serviceAccount:ge-refinement@test.iam.gserviceaccount.com"])
+    )
+    error_message = "Grant the service signBlob on the upload signer and export that signer with the bucket."
+  }
+}
+
+run "the_bucket_limits_the_signer_to_staging" {
   command = plan
 
   assert {
@@ -149,6 +187,7 @@ run "the_bucket_is_open_to_the_service_alone" {
       && google_storage_bucket.files.public_access_prevention == "enforced"
       && !google_storage_bucket.files.force_destroy
       && google_storage_bucket_iam_policy.files.bucket == "general-envs-poc-20260824-refinement"
+      && jsondecode(google_storage_bucket_iam_policy.files.policy_data).version == 3
       && jsondecode(google_storage_bucket_iam_policy.files.policy_data).bindings == [
         {
           role    = "roles/storage.legacyBucketOwner"
@@ -158,9 +197,22 @@ run "the_bucket_is_open_to_the_service_alone" {
           role    = "projects/test/roles/geRefinementObjects"
           members = ["serviceAccount:ge-refinement@test.iam.gserviceaccount.com"]
         },
+        {
+          role    = "projects/test/roles/geRefinementStagePackUploads"
+          members = ["serviceAccount:ge-refinement-pack-signer@test.iam.gserviceaccount.com"]
+          condition = {
+            title      = "State Pack staging only"
+            expression = "resource.name.startsWith('projects/_/buckets/general-envs-poc-20260824-refinement/objects/state-pack-uploads/')"
+          }
+        },
       ]
     )
-    error_message = "The whole policy is the owner and the service: no job, which could read every other job's files, and no project editor or viewer."
+    error_message = "Keep the owner and service bindings and grant the signer access only under the staging prefix."
+  }
+
+  assert {
+    condition     = google_project_iam_custom_role.stage_pack_uploads.permissions == toset(["storage.objects.create"])
+    error_message = "The signer can create staged files without reading, listing or deleting them."
   }
 
   assert {
@@ -168,6 +220,87 @@ run "the_bucket_is_open_to_the_service_alone" {
       "storage.objects.create", "storage.objects.get", "storage.objects.list", "storage.objects.delete",
     ])
     error_message = "The service creates, reads, lists and deletes files and never manages the bucket."
+  }
+}
+
+run "staging_excludes_similar_names_and_saved_files" {
+  command = plan
+
+  variables {
+    project_id = "other-project"
+  }
+
+  assert {
+    condition = (
+      jsondecode(google_storage_bucket_iam_policy.files.policy_data).bindings[2].condition.expression
+      == "resource.name.startsWith('projects/_/buckets/other-project-refinement/objects/state-pack-uploads/')"
+      && one(google_storage_bucket.files.lifecycle_rule[0].condition).matches_prefix == tolist(["state-pack-uploads/"])
+    )
+    error_message = "Signing and deletion must agree on the exact top-level staging folder in each project's bucket."
+  }
+
+  assert {
+    condition = alltrue([for path, staged in {
+      "state-pack-uploads/role/upload/digest" = true
+      "state-pack-uploads-old/file"           = false
+      "state-pack-uploads"                    = false
+      "role/state-pack-uploads/file"          = false
+      "role/state-packs/blob"                 = false
+    } : startswith(path, one(google_storage_bucket.files.lifecycle_rule[0].condition).matches_prefix[0]) == staged])
+    error_message = "The planned deletion prefix must exclude similar names, nested folders and saved packs."
+  }
+}
+
+run "only_hub_puts_use_the_upload_headers" {
+  command = plan
+
+  assert {
+    condition = (
+      length(google_storage_bucket.files.cors) == 1
+      && google_storage_bucket.files.cors[0].origin == tolist(["https://dev.standardenvs.com"])
+      && google_storage_bucket.files.cors[0].method == tolist(["PUT"])
+      && google_storage_bucket.files.cors[0].response_header == tolist(["Content-Type", "x-goog-content-length-range", "x-goog-if-generation-match"])
+    )
+    error_message = "Allow the Hub's PUT with the three signed headers."
+  }
+}
+
+run "configured_hub_origins_replace_the_default" {
+  command = plan
+
+  variables {
+    hub_origins = ["https://app.example.test", "https://hub.example.test:8443"]
+  }
+
+  assert {
+    condition     = toset(one(google_storage_bucket.files.cors).origin) == toset(["https://app.example.test", "https://hub.example.test:8443"])
+    error_message = "Use exactly the deployment's Hub origins."
+  }
+}
+
+run "a_wildcard_cannot_join_the_hub_origins" {
+  command = plan
+
+  variables {
+    hub_origins = ["https://app.example.test", "*"]
+  }
+
+  expect_failures = [var.hub_origins]
+}
+
+run "only_staged_pack_uploads_expire_after_one_day" {
+  command = plan
+
+  assert {
+    condition = (
+      length(google_storage_bucket.files.lifecycle_rule) == 1
+      && alltrue([for rule in google_storage_bucket.files.lifecycle_rule :
+        one(rule.action).type == "Delete"
+        && one(rule.condition).age == 1
+        && one(rule.condition).matches_prefix == tolist(["state-pack-uploads/"])
+      ])
+    )
+    error_message = "Only state-pack-uploads/ may expire in the refinement bucket."
   }
 }
 

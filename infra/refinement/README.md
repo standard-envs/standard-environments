@@ -6,7 +6,8 @@ private repository. This root holds names only, and Deploy's log is public.
 
 | Account | May |
 |---|---|
-| `ge-refinement`, the service | start Batch jobs as the job account, use the bucket, sign in to the database |
+| `ge-refinement`, the service | start Batch jobs as the job account, use the bucket, sign in to the database, call `signBlob` on the State Pack signer |
+| `ge-refinement-pack-signer` | create objects under `state-pack-uploads/` in the refinement bucket |
 | `ge-refinement-job`, a job's VM | read the images, report to Batch, write logs, call the service, open the way to the database server |
 | `ge-refinement-deployer`, the private repository's `deploy.yml` on `main` | write images, read the app's images, update the service and call it, change and run the updates job, act as the service's account |
 | `ge-refinement-push`, Pub/Sub | call the service with job events |
@@ -39,6 +40,18 @@ A file deleted from the bucket is gone at once, with no copy to restore.
 
 The app's API (`ge-dev-runtime`) and worker (`ge-batch-worker`) may call the service, and the
 worker pulls its own copy of the job events.
+
+## State Pack staging
+
+The [upload signer](../../okf/adrs/adr-0136-direct-state-pack-uploads.md)
+needs no key file. The `deploy` output pairs `pack_upload_signer` (its email)
+with `bucket`. Set `hub_origins` to the exact HTTPS origins that send browser
+uploads. The default is `["https://dev.standardenvs.com"]`. An override replaces
+the set. Omit paths, trailing slashes, credentials and wildcards.
+
+Before the first release with this rule, check that the prefix is unused
+and review the [bucket plan](../../okf/runbooks/refinement-service.md#state-pack-staging).
+Objects under this prefix become eligible for deletion one day after upload.
 
 ## Apply
 

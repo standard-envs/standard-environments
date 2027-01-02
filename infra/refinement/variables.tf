@@ -2,6 +2,19 @@ variable "project_id" { type = string }
 
 variable "region" { type = string }
 
+variable "hub_origins" {
+  description = "Exact HTTPS origins of Hubs that upload State Packs."
+  type        = set(string)
+  default     = ["https://dev.standardenvs.com"]
+  nullable    = false
+  validation {
+    condition = length(var.hub_origins) > 0 && alltrue([
+      for origin in var.hub_origins : can(regex("^https://[a-z0-9-]+(\\.[a-z0-9-]+)*(:[0-9]+)?$", origin))
+    ])
+    error_message = "Use exact HTTPS Hub origins without wildcards, credentials or paths."
+  }
+}
+
 variable "cloud_sql_instance" {
   description = "The app's instance (infra/control-plane/dev), which also holds this service's database."
   type        = string

@@ -334,8 +334,13 @@ topic, and Google's default compute account is one. So the service
 also checks the app's signed claim, that a job event came from the push account, and which job a
 job's VM belongs to.
 
-Of these accounts, only the service reaches the bucket, reads the secret `ge-refinement-job-keys` and
-has a user in the database. All its jobs run as one account and work on files an agent wrote: with
+The service can sign [State Pack uploads](../adrs/adr-0136-direct-state-pack-uploads.md)
+as `ge-refinement-pack-signer`. The bucket grants that account object creation
+under `state-pack-uploads/`, the same prefix covered by its one-day deletion rule.
+
+The service account has bucket-wide object access, reads the secret
+`ge-refinement-job-keys` and has a user in the database. Its jobs share a separate
+account without those grants. They work on files an agent wrote: with
 more, one job could read every other job's data. So that account may read the images, report to Batch,
 write logs, call the service and open the way to `ge-dev-pg` alone, where it has no user. A job's
 VM asks the service for its own run's access and gets a database login on its owner's rows, a storage

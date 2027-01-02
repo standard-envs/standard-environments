@@ -4,12 +4,14 @@
 data "google_project" "this" {}
 
 locals {
-  name = "ge-refinement"
+  name               = "ge-refinement"
+  pack_upload_prefix = "state-pack-uploads/"
   accounts = {
     service  = { id = local.name, title = "GE refinement service" }
     job      = { id = "${local.name}-job", title = "GE refinement job VM" }
     deployer = { id = "${local.name}-deployer", title = "GE refinement deployer" }
     push     = { id = "${local.name}-push", title = "GE refinement job event push" }
+    signer   = { id = "${local.name}-pack-signer", title = "GE State Pack upload signer" }
   }
   members = { for key, account in google_service_account.this : key => "serviceAccount:${account.email}" }
 
@@ -54,6 +56,18 @@ resource "google_service_account_iam_member" "service_starts_jobs_as" {
   service_account_id = google_service_account.this["job"].name
   role               = "roles/iam.serviceAccountUser"
   member             = local.members["service"]
+}
+
+resource "google_project_iam_custom_role" "sign_pack_uploads" {
+  role_id     = "geRefinementSignPackUploads"
+  title       = "Sign State Pack uploads"
+  permissions = ["iam.serviceAccounts.signBlob"]
+}
+
+resource "google_service_account_iam_binding" "sign_pack_uploads" {
+  service_account_id = google_service_account.this["signer"].name
+  role               = google_project_iam_custom_role.sign_pack_uploads.id
+  members            = [local.members["service"]]
 }
 
 # The private repository deploys the image, settings, traffic and scaling; this only makes the service exist.
@@ -112,6 +126,23 @@ resource "google_storage_bucket" "files" {
   public_access_prevention    = "enforced"
   force_destroy               = false
 
+  cors {
+    origin          = var.hub_origins
+    method          = ["PUT"]
+    response_header = ["Content-Type", "x-goog-content-length-range", "x-goog-if-generation-match"]
+    max_age_seconds = 3600
+  }
+
+  lifecycle_rule {
+    action {
+      type = "Delete"
+    }
+    condition {
+      age            = 1
+      matches_prefix = [local.pack_upload_prefix]
+    }
+  }
+
   # A deleted workflow's or person's files must be gone. Google keeps them for 7 days by default.
   soft_delete_policy {
     retention_duration_seconds = 0
@@ -124,10 +155,17 @@ resource "google_project_iam_custom_role" "objects" {
   permissions = ["storage.objects.create", "storage.objects.get", "storage.objects.list", "storage.objects.delete"]
 }
 
+resource "google_project_iam_custom_role" "stage_pack_uploads" {
+  role_id     = "geRefinementStagePackUploads"
+  title       = "Stage State Pack uploads"
+  permissions = ["storage.objects.create"]
+}
+
 # The bucket's whole policy, so project editors and viewers get no grant on it (as workflow_traces.tf).
 resource "google_storage_bucket_iam_policy" "files" {
   bucket = google_storage_bucket.files.name
   policy_data = jsonencode({
+    version = 3
     bindings = [
       {
         role    = "roles/storage.legacyBucketOwner"
@@ -136,6 +174,14 @@ resource "google_storage_bucket_iam_policy" "files" {
       {
         role    = google_project_iam_custom_role.objects.id
         members = [local.members["service"]]
+      },
+      {
+        role    = google_project_iam_custom_role.stage_pack_uploads.id
+        members = [local.members["signer"]]
+        condition = {
+          title      = "State Pack staging only"
+          expression = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.files.name}/objects/${local.pack_upload_prefix}')"
+        }
       },
     ]
   })
