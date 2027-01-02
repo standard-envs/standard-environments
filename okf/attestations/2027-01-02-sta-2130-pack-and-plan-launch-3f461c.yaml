@@ -42,18 +42,18 @@
   details: "Updated existing tasks-eval-library-artifacts-p paragraph inline without adding, renaming, or retiring guide slugs or DOCS_TARGETS keys."
 - note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
   by: "agy/sta-2130-pack-and-plan-launch"
-  at: "2027-01-02T01:55:00Z"
+  at: "2027-01-02T02:32:00Z"
   kind: reread
   status: pass
-  method: "Checked web/src/components/eval-form.tsx and eval-start payload forwarding against ADR-0128."
+  method: "Checked web/src/app/(app)/tasks/workflows/[workflowId]/rounds/[roundId]/eval/eval-form.tsx and eval-start payload forwarding against ADR-0128."
   details: "The optional Saved eval plan selector forwards eval_plan_id and eval_plan_revision as optional start fields without altering hosted eval team draft CRUD or map_only/retry contracts."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "agy/sta-2130-pack-and-plan-launch"
-  at: "2027-01-02T01:55:00Z"
+  at: "2027-01-02T02:32:00Z"
   kind: reread
   status: pass
   method: "Checked services/api/openapi.json diff against run-outcome-classification.md."
-  details: "OpenAPI changed only for PUT /refinement/workflows/{workflow_id}/runs/{run_id}/eval-inputs and EvalRunInput.sanitized_state_pack_revision; benchmark run outcome classification schemas and routes are untouched."
+  details: "OpenAPI changes are confined to PUT /refinement/workflows/{workflow_id}/runs/{run_id}/eval-inputs, RunEvalInputsWrite, EvalRunInput, and EvalStart (eval_plan_id/eval_plan_revision pair); benchmark run outcome classification schemas and routes are untouched."
 - note: "okf/architectures/run-submission.md"
   by: "agy/sta-2130-pack-and-plan-launch"
   at: "2027-01-02T01:55:00Z"
