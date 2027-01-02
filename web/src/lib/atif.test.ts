@@ -1271,6 +1271,22 @@ describe("normalizeAtif on a v2 event stream", () => {
     read(JSON.parse(patch), JSON.parse(patch));
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
   });
+
+  it("recovers when a named list follows a non-list or null entry in an earlier patch", () => {
+    const { agent } = read(
+      { trajectory: { agent: { tools: {}, skills: [null] } } },
+      { trajectory: { agent: { tools: [{ name: "a" }], skills: [{ name: "s" }] } } },
+    );
+    expect(agent).toMatchObject({ tools: [{ name: "a" }], skills: [null, { name: "s" }] });
+  });
+
+  it("accepts an event step continuation slice that omits source", () => {
+    const { steps } = read(
+      { step: { source: "agent", content: [{ text: "hi" }] } },
+      { step: { content: [{ text: " more" }] } },
+    );
+    expect(steps.map((step) => step.message)).toEqual(["hi more"]);
+  });
 });
 
 describe("normalizeAtif on v1", () => {
@@ -1310,5 +1326,10 @@ describe("normalizeAtif on v1", () => {
   it("throws the detector's reason for a file that is neither", () => {
     expect(() => normalizeAtif("{}")).toThrow("The file is not an ATIF document.");
     expect(() => normalizeAtif(ndjson({ schema_version: "ATIF-v1.6", steps: [] }, { extra: 1 }))).toThrow("not a single JSON object");
+  });
+
+  it("skips non-object entries in v1 steps instead of throwing", () => {
+    const { trajectories: [run] } = normalizeAtif(JSON.stringify({ schema_version: "ATIF-v1.6", steps: [null, step({ step_id: 1, source: "user", message: "ok" })] }));
+    expect(run.steps.map((item) => item.message)).toEqual(["ok"]);
   });
 });

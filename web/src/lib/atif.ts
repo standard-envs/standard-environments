@@ -872,9 +872,9 @@ function mergePatch(target: Json, patch: Json, apart: readonly string[] = []): v
       if (key === "canonical") dropOtherVariants(held, next);
       mergePatch(held, next);
     } else if (NAMED_LISTS.has(key) && Array.isArray(value) && value.length > 0 && value.every((item) => asText(asObject(item)?.name) !== null)) {
-      const list = [...((target[key] as Json[] | undefined) ?? [])];
+      const list = Array.isArray(target[key]) ? [...(target[key] as unknown[])] : [];
       for (const item of value as Json[]) {
-        const same = list.find((entry) => entry.name === item.name);
+        const same = list.map(asObject).find((entry) => entry?.name === item.name);
         if (same) mergePatch(same, item);
         else list.push(item);
       }
@@ -1305,7 +1305,7 @@ function upgradeTrajectory({ agent, final_metrics: final, session_id: sessionId,
       total_cost_usd: final.total_cost_usd,
       cost_source: asText(final.extra?.cost_source),
     },
-  }, asList(steps).map(upgradeStep), []);
+  }, asList(steps).filter((item): item is AtifStep => asObject(item) !== null).map(upgradeStep), []);
 }
 
 /** A v2 trajectory while its lines are read: steps written whole, or events to fold. */
@@ -1356,6 +1356,7 @@ const stepSchema = z.object({
   compaction: jsonObject.nullish(),
   metrics: jsonObject.nullish(),
 }).passthrough();
+const eventStepSchema = stepSchema.extend({ source: z.string().nullish() });
 const eventSchema = z.object({
   event_id: nonEmptyString,
   timestamp: nonEmptyString,
@@ -1363,7 +1364,7 @@ const eventSchema = z.object({
   branch: jsonObject.nullish(),
   session: jsonObject.nullish(),
   trajectory: jsonObject.nullish(),
-  step: stepSchema.nullish(),
+  step: eventStepSchema.nullish(),
   action: actionSchema.nullish(),
 }).passthrough().refine((event) => {
   const payloads = [event.session, event.trajectory, event.step, event.action].filter((payload) => payload != null).length;
