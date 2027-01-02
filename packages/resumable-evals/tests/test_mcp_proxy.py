@@ -311,3 +311,21 @@ def test_the_fake_server_refuses_a_non_integer_increment_and_goes_on(tmp_path):
     )
     assert code == 0 and [r[i]["error"]["code"] for i in (1, 2)] == [-32602, -32602]
     assert text(r[3]) == "1"
+
+
+def test_a_server_that_cannot_start_closes_the_relays_connection(tmp_path):
+    """A missing server command ends the connection, so the relay sees EOF rather
+    than waiting for an answer that will never come."""
+    import socket
+
+    from resumable_evals.mcp_proxy import McpListener
+
+    missing = str(tmp_path / "no-such-server")
+    listener = McpListener(tmp_path / "mcp.jsonl", ([missing], {}, None), "127.0.0.1")
+    try:
+        conn = socket.create_connection(("127.0.0.1", listener.port), timeout=2)
+        conn.sendall(json.dumps(init()[0]).encode() + b"\n")
+        assert conn.recv(1) == b""
+        conn.close()
+    finally:
+        listener.stop()

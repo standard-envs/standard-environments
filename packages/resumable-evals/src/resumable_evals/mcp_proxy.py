@@ -350,17 +350,24 @@ class McpListener:
                     conn.close()
                     continue
                 argv, env, cwd = self.server
-                self._conn = conn
-                self.proxy = StdioProxy(
-                    Recording(self.recording_path),
-                    argv,
-                    conn.makefile("rb"),
-                    conn.makefile("wb"),
-                    env,
-                    cwd,
-                    self.on_diverge,
-                    self.step,
-                )
+                try:
+                    proxy = StdioProxy(
+                        Recording(self.recording_path),
+                        argv,
+                        conn.makefile("rb"),
+                        conn.makefile("wb"),
+                        env,
+                        cwd,
+                        self.on_diverge,
+                        self.step,
+                    )
+                except OSError as e:  # the server would not start: the client sees EOF
+                    print(f"resumable-evals: MCP server {argv}: {e}", file=sys.stderr)
+                    with contextlib.suppress(OSError):
+                        conn.shutdown(socket.SHUT_RDWR)
+                    conn.close()
+                    continue
+                self._conn, self.proxy = conn, proxy
                 self._serving = threading.Thread(target=self._serve, daemon=True)
                 self._serving.start()
 
