@@ -171,6 +171,9 @@ def test_every_agent_txt_harness_projects_through_a_projector() -> None:
         ("nemo-agent", "nemo-agent-output.txt"),
         ("mcode", "mcode.jsonl"),
         ("deerflow", "deerflow.jsonl"),
+        ("copilot-sdk", "copilot-sdk.jsonl"),
+        ("deepseek-harness", "dsh-events.jsonl"),
+        ("zcode", "zcode.jsonl"),
     ],
 )
 def test_rows_name_the_log_file_the_cli_actually_writes(name: str, log_file: str):
@@ -236,7 +239,8 @@ def test_every_live_log_name_is_the_file_the_harbor_agent_writes() -> None:
         harness = getattr(name, "value", name)
         agent = _agent_class(harness)
         declared = getattr(agent, "_OUTPUT_FILENAME", None)
-        if not isinstance(declared, str):
+        # copilot-sdk's output file holds only stray prints; its session is the events.
+        if harness == "copilot-sdk" or not isinstance(declared, str):
             declared = getattr(agent, "_EVENTS_FILENAME", None)
         if isinstance(declared, str) and declared != agent_log_name(harness):
             wrong[harness] = (declared, agent_log_name(harness))

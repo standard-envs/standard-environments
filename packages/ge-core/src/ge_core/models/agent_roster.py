@@ -32,6 +32,7 @@ HARBOR_PINNED_NATIVE_AGENT_NAMES = (
     "terminus-2",
     "claude-code",
     "copilot-cli",
+    "copilot-sdk",
     "code-puppy",
     "aider",
     "cline-cli",
@@ -74,6 +75,8 @@ HARBOR_PINNED_NATIVE_AGENT_NAMES = (
     "fabric",
     "opencode-v2",
     "kiro-cli",
+    "deepseek-harness",
+    "zcode",
 )
 
 

@@ -1304,3 +1304,34 @@ and touch nine unit-test files. `uv.lock` changed only the `harbor` and `harbor-
   the fork's unit tests above, run against the installed commit, and an import of the five converters.
   In GE's venv (litellm 1.112.9, where the fork's lock has 1.93.0), `test_cache_creation_is_prompt_input_not_cache_read`
   fails at `61b1e1b2` and at `c3ed93c3` alike, so it is not a result of this pin move.
+
+## 2027-01-02 pin move to Harbor 0.32.0 (`STA-2160`)
+
+The pin moves from `61b1e1b2` to `9d35ad55e0408c1c8e9632e033050d95f2a9a240` (`patched/v0.32.0`), the
+fork's patches replayed onto upstream v0.32.0 (`f507d64c`). `uv.lock` moves `harbor` from 0.28.0 to
+0.32.0 and `harbor-framework-client` from 0.3.0 to 0.11.0, adds `atif` 2.0.0, and changes only the
+commit of `harbor-rewardkit`, which stays at 0.2.4.
+
+- **Compose variables.** Upstream replaced `_compose_env_vars` with `_compose_process_env`, so GE's
+  override of the old name was never called and a task's Compose services lost the judge's names with
+  no error. `GuardedDockerEnvironment` now overrides `_compose_process_env`.
+  `test_service_channel.py` asserts on the argv, env file and environment that Harbor hands to
+  `docker compose`, so another rename fails the test.
+- **Compose order.** Harbor now gives Compose the task's `[environment.env]` and the trial's variables
+  through `--env-file`, and a name its own process already has keeps the process's value. Before, the
+  task's value won. `_task_direct_ar_targets` (`gcp_batch/runner.py`) and the start sheet's
+  `_compose_uses` follow the new order.
+- **Three new agents.** `copilot-sdk`, `deepseek-harness` and `zcode` are listed and cannot be
+  launched; [the harness matrix](harbor-harness-matrix.md) has their rows.
+- **Codex takes `ultra`.** Harbor's Codex agent now accepts that reasoning effort, so a team seat that
+  asks for it gets it.
+- **Launch snapshot.** Six existing cases in `harness_launches.json` change. The three
+  `openhands-sdk` cases attach each observation to the step that made the call. The two
+  `antigravity-cli` gateway cases also keep the transcript under `/logs/agent/sessions`. The routed
+  `claude-code` gateway case also blanks `CLAUDE_CODE_OAUTH_TOKEN`. No model name, key or endpoint
+  changes.
+- **Upstream entries that do not reach GE.** Upstream's changelog has three breaking entries about its
+  own egress sidecar (DNS answers, ICMP, `NET_RAW`). The fork keeps its own sidecar, whose folder is
+  identical on both pins, and it already dropped `NET_RAW` on the old one.
+- Not verified: no gateway smoke, platform trial, Docker container start or Batch trial has run on
+  `9d35ad55`.

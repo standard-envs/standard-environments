@@ -532,6 +532,28 @@ lockfile, API/worker services, and a rebuilt Batch runner image. A local image
 build does not constitute a cloud rollout.
 
 
+## Harbor 0.32 pin (2027-01-02)
+
+GE pins Harbor 0.32.0 (`STA-2160`); [Harbor fork chain](harbor-fork-chain.md) names the commit and
+[Harbor fork pin history](harbor-fork-pin-history.md) lists what else the move changed. For harnesses:
+
+- **Three new agents, listed and not launchable.** `copilot-sdk`, `deepseek-harness` and `zcode` came
+  with upstream 0.29. Each row is `GateKind.UNDETERMINED` with no accepted provider and a
+  `gateway_blocker`. `copilot-sdk` signs in with a GitHub token, and Harbor's adapter resolves no model
+  endpoint or provider key for it. The other two take an endpoint and a key, and no gateway trial has
+  proven either route.
+- **A blocked row also takes no saved key.** The API roster used Harbor's own default provider for any
+  agent without a GE annotation. Harbor declares OpenAI for `zcode` and DeepSeek for
+  `deepseek-harness`, so a saved key would have opened both. `harbor_roster.py` now uses Harbor's
+  default only where `harness_accepts_provider` accepts it for that row. Across the pinned agents this
+  changes those two and no other.
+- **Launch options.** The Run setup guide lists the user-facing options of `copilot-sdk` and
+  `deepseek-harness`. Harbor dropped the default of fabric's `telemetry`, so its row names none.
+- **Traces and hosts.** `copilot-sdk` writes its events to `copilot-sdk.jsonl`, `deepseek-harness` to
+  `dsh-events.jsonl` and `zcode` to `zcode.jsonl`. None of the three adds a setup host beyond the
+  shared install hosts, and none lists an inference host, so the host-coverage test names all three in
+  `OPAQUE`.
+
 ## Harbor 0.28 pin (2026-12-05)
 
 GE pinned Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-patches#126,

@@ -381,8 +381,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    text's length, via `local_runner.compose_interpolation_layers`
    (explicit `(child_env, service_env)` mappings: Docker client names, safe selectors,
    limits, and masked service-channel presence flags with no ambient host env or agent
-   credentials, applying `[environment.env]` to `child_env` before overlaying `service_env`
-   last to match `GuardedDockerEnvironment._compose_env_vars`) and keeps full-digest
+   credentials; a name in `child_env` beats the same name in `[environment.env]`, and
+   `service_env` wins last, to match `GuardedDockerEnvironment._compose_process_env`) and keeps full-digest
    (`@sha256:<64-hex>`) strict AR refs with platforms validated via `registry._requested_platform`.
    `_host_owned_trial_files` and `_read_host_owned_evidence_text` restrict `task.toml`,
    `docker-compose.yaml`, `lock.json`, and `image-build-*.jsonl` reads (including

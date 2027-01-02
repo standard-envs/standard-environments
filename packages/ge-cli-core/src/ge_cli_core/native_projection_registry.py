@@ -162,6 +162,8 @@ class HarnessLiveProfile:
 _LOG_FILES: dict[str, str] = {
     "antigravity-sdk": "antigravity_sdk.txt",
     "cline-cli": "cline.txt",
+    "copilot-sdk": "copilot-sdk.jsonl",
+    "deepseek-harness": "dsh-events.jsonl",
     "deerflow": "deerflow.jsonl",
     "eve": "eve-events.ndjson",
     "fx": "fx.json",
@@ -172,6 +174,7 @@ _LOG_FILES: dict[str, str] = {
     "openhands-sdk": "openhands_sdk.txt",
     "qwen-coder": "qwen-code.txt",
     "strands": "strands-events.jsonl",
+    "zcode": "zcode.jsonl",
 }
 
 
@@ -289,6 +292,9 @@ HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
                 "opencode",
                 "opencode-v2",
                 "kiro-cli",
+                "copilot-sdk",
+                "deepseek-harness",
+                "zcode",
                 "openhands",
                 "openhands-sdk",
                 "pi",

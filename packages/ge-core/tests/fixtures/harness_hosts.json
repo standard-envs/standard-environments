@@ -1,6 +1,5 @@
 {
   "acp": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -22,10 +21,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "aider": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -48,17 +47,10 @@
       "astral.sh",
       "releases.astral.sh",
       "aider.chat"
-    ]
+    ],
+    "inference": []
   },
   "antigravity-cli": {
-    "inference": [
-      "cloudcode-pa.googleapis.com",
-      "daily-cloudcode-pa.googleapis.com",
-      "oauth2.googleapis.com",
-      "www.googleapis.com",
-      "accounts.google.com",
-      "lh3.googleusercontent.com"
-    ],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -83,10 +75,17 @@
       "antigravity.google",
       "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
       "storage.googleapis.com"
+    ],
+    "inference": [
+      "cloudcode-pa.googleapis.com",
+      "daily-cloudcode-pa.googleapis.com",
+      "oauth2.googleapis.com",
+      "www.googleapis.com",
+      "accounts.google.com",
+      "lh3.googleusercontent.com"
     ]
   },
   "antigravity-sdk": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -108,10 +107,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "apex-swe-integration": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -133,10 +132,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "archipelago-loop": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -158,10 +157,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "archipelago-loop-truncated-tools": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -183,10 +182,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "archipelago-react-toolbelt": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -208,10 +207,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "archipelago-responses": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -233,10 +232,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "archipelago-singleshot": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -258,15 +257,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "claude-code": {
-    "inference": [
-      "api.anthropic.com",
-      "claude.ai",
-      "platform.claude.com",
-      "console.anthropic.com"
-    ],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -289,10 +283,15 @@
       "astral.sh",
       "releases.astral.sh",
       "downloads.claude.ai"
+    ],
+    "inference": [
+      "api.anthropic.com",
+      "claude.ai",
+      "platform.claude.com",
+      "console.anthropic.com"
     ]
   },
   "cline-cli": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -315,10 +314,10 @@
       "astral.sh",
       "releases.astral.sh",
       "bun.sh"
-    ]
+    ],
+    "inference": []
   },
   "code-puppy": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -340,39 +339,39 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "codex": {
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org",
+      "iojs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "releases.astral.sh"
+    ],
     "inference": [
       "chatgpt.com",
       "auth.openai.com",
       "api.openai.com"
-    ],
-    "setup": [
-      "deb.debian.org",
-      "debian.map.fastlydns.net",
-      "security.debian.org",
-      "archive.ubuntu.com",
-      "security.ubuntu.com",
-      "ports.ubuntu.com",
-      "dl-cdn.alpinelinux.org",
-      "cdn.alpinelinux.org",
-      "raw.githubusercontent.com",
-      "github.com",
-      "codeload.github.com",
-      "release-assets.githubusercontent.com",
-      "objects.githubusercontent.com",
-      "nodejs.org",
-      "iojs.org",
-      "registry.npmjs.org",
-      "pypi.org",
-      "files.pythonhosted.org",
-      "astral.sh",
-      "releases.astral.sh"
     ]
   },
   "computer-1": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -394,10 +393,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "copilot-cli": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -420,10 +419,35 @@
       "astral.sh",
       "releases.astral.sh",
       "gh.io"
-    ]
+    ],
+    "inference": []
+  },
+  "copilot-sdk": {
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org",
+      "iojs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "releases.astral.sh"
+    ],
+    "inference": []
   },
   "cortex-code": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -446,12 +470,10 @@
       "astral.sh",
       "releases.astral.sh",
       "ai.snowflake.com"
-    ]
+    ],
+    "inference": []
   },
   "cursor-cli": {
-    "inference": [
-      "api2.cursor.sh"
-    ],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -475,10 +497,12 @@
       "releases.astral.sh",
       "downloads.cursor.com",
       "cursor.com"
+    ],
+    "inference": [
+      "api2.cursor.sh"
     ]
   },
-  "deerflow": {
-    "inference": [],
+  "deepseek-harness": {
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -500,10 +524,35 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
+  },
+  "deerflow": {
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org",
+      "iojs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "releases.astral.sh"
+    ],
+    "inference": []
   },
   "devin": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -526,10 +575,10 @@
       "astral.sh",
       "releases.astral.sh",
       "cli.devin.ai"
-    ]
+    ],
+    "inference": []
   },
   "dspy-rlm": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -551,10 +600,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "enterprisebench-react": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -576,10 +625,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "enterpriseops-decomposing-planner": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -601,10 +650,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "enterpriseops-planner-react": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -626,10 +675,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "enterpriseops-react": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -651,10 +700,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "eve": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -676,10 +725,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "fabric": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -701,10 +750,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "fx": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -727,10 +776,10 @@
       "astral.sh",
       "releases.astral.sh",
       "fx.sh"
-    ]
+    ],
+    "inference": []
   },
   "fx-dev": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -753,40 +802,40 @@
       "astral.sh",
       "releases.astral.sh",
       "fx.sh"
-    ]
+    ],
+    "inference": []
   },
   "gemini-cli": {
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org",
+      "iojs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "releases.astral.sh"
+    ],
     "inference": [
       "cloudcode-pa.googleapis.com",
       "oauth2.googleapis.com",
       "accounts.google.com",
       "generativelanguage.googleapis.com"
-    ],
-    "setup": [
-      "deb.debian.org",
-      "debian.map.fastlydns.net",
-      "security.debian.org",
-      "archive.ubuntu.com",
-      "security.ubuntu.com",
-      "ports.ubuntu.com",
-      "dl-cdn.alpinelinux.org",
-      "cdn.alpinelinux.org",
-      "raw.githubusercontent.com",
-      "github.com",
-      "codeload.github.com",
-      "release-assets.githubusercontent.com",
-      "objects.githubusercontent.com",
-      "nodejs.org",
-      "iojs.org",
-      "registry.npmjs.org",
-      "pypi.org",
-      "files.pythonhosted.org",
-      "astral.sh",
-      "releases.astral.sh"
     ]
   },
   "goose": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -808,13 +857,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "grok-build": {
-    "inference": [
-      "cli-chat-proxy.grok.com",
-      "auth.x.ai"
-    ],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -838,10 +884,13 @@
       "releases.astral.sh",
       "storage.googleapis.com",
       "x.ai"
+    ],
+    "inference": [
+      "cli-chat-proxy.grok.com",
+      "auth.x.ai"
     ]
   },
   "hermes": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -863,10 +912,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "junie": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -889,10 +938,10 @@
       "astral.sh",
       "releases.astral.sh",
       "junie.jetbrains.com"
-    ]
+    ],
+    "inference": []
   },
   "kimi-cli": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -914,10 +963,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "kimi-code": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -939,10 +988,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "kiro-cli": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -966,10 +1015,10 @@
       "releases.astral.sh",
       "cli.kiro.dev",
       "kiro.dev"
-    ]
+    ],
+    "inference": []
   },
   "langgraph": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -991,10 +1040,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "mcode": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1016,10 +1065,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "mcp-atlas-lhaw-python": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1041,10 +1090,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "mcp-atlas-reference": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1066,10 +1115,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "mimo": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1092,10 +1141,10 @@
       "astral.sh",
       "releases.astral.sh",
       "mimo.xiaomi.com"
-    ]
+    ],
+    "inference": []
   },
   "mini-swe-agent": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1117,12 +1166,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "muse-code": {
-    "inference": [
-      "api.meta.ai"
-    ],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1146,10 +1193,12 @@
       "releases.astral.sh",
       "dev.meta.ai",
       "lookaside.facebook.com"
+    ],
+    "inference": [
+      "api.meta.ai"
     ]
   },
   "nemo-agent": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1171,10 +1220,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "nop": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1196,10 +1245,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "openclaw": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1221,10 +1270,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "opencode": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1246,10 +1295,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "opencode-v2": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1271,10 +1320,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "openhands": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1296,10 +1345,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "openhands-sdk": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1321,10 +1370,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "oracle": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1346,10 +1395,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "pi": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1371,10 +1420,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "qwen-coder": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1396,10 +1445,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "rovodev-cli": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1422,10 +1471,10 @@
       "astral.sh",
       "releases.astral.sh",
       "acli.atlassian.com"
-    ]
+    ],
+    "inference": []
   },
   "strands": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1447,10 +1496,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "swe-agent": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1472,10 +1521,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "terminus-2": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1497,10 +1546,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "trae-agent": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1522,10 +1571,10 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
   },
   "vibe": {
-    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -1547,6 +1596,32 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh"
-    ]
+    ],
+    "inference": []
+  },
+  "zcode": {
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org",
+      "iojs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "releases.astral.sh"
+    ],
+    "inference": []
   }
 }

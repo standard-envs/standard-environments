@@ -1107,7 +1107,8 @@ PI = "pi --model {model} --thinking {reasoning}"
     "command, model, reasoning, member, seat, granted",
     [
         (PASSES, "sol", "xhigh", ("sol", "xhigh"), ("sol", "xhigh"), "xhigh"),
-        (PASSES, "sol", "ultra", ("sol", "ultra"), ("sol", None), None),
+        (PASSES, "sol", "ultra", ("sol", "ultra"), ("sol", "ultra"), "ultra"),
+        (PASSES, "sol", "mega", ("sol", "mega"), ("sol", None), None),
         (PASSES, "sol-low", "high", ("sol-low", "high"), ("sol", "high"), "high"),
         (None, "sol-low", "high", ("sol-low", "high"), ("sol", "high"), "high"),
         ("codex -m {model}", "sol", "high", ("sol", None), ("sol", None), None),
@@ -1124,8 +1125,8 @@ PI = "pi --model {model} --thinking {reasoning}"
         (
             "x {model}",
             "sol-{reasoning}",
-            "ultra",
-            ("sol-{reasoning}", "ultra"),
+            "mega",
+            ("sol-{reasoning}", "mega"),
             ("sol", None),
             None,
         ),
@@ -1158,20 +1159,21 @@ PI = "pi --model {model} --thinking {reasoning}"
             ("sol-xhigh", "xhigh"),
             "xhigh",
         ),
-        (PASSES, "sol-ultra", None, ("sol-ultra", None), ("sol", None), None),
-        (None, "sol-ultra", None, ("sol-ultra", None), ("sol", None), None),
-        (PI, "sol-ultra", None, ("sol-ultra", "ultra"), ("sol", "ultra"), None),
+        (PASSES, "sol-mega", None, ("sol-mega", None), ("sol", None), None),
+        (None, "sol-mega", None, ("sol-mega", None), ("sol", None), None),
+        (PI, "sol-mega", None, ("sol-mega", "mega"), ("sol", "mega"), None),
         (
             "pi {model}",
-            "sol-ultra",
+            "sol-mega",
             None,
-            ("sol-ultra", "ultra"),
-            ("sol", "ultra"),
+            ("sol-mega", "mega"),
+            ("sol", "mega"),
             None,
         ),
     ],
     ids=[
         "unlisted",
+        "taken by Harbor since 0.32",
         "not taken by Harbor",
         "in the name and the command",
         "one in the name and another written, with no command",
@@ -1208,7 +1210,7 @@ async def test_an_untouched_seat_launches_and_retries_with_the_effort_it_can_run
 ) -> None:
     """The seat says what it launched with, also a level only its own command passes,
     and a retry of it gives the same grant, also when its list has no level left."""
-    listed["openai"] |= {"sol": ("low", "ultra"), "sol-xhigh": ()}
+    listed["openai"] |= {"sol": ("low", "mega"), "sol-xhigh": ()}
     wrote = f'model = "{model}"\n'
     if reasoning is not None:
         wrote += f'reasoning = "{reasoning}"\n'
@@ -1226,7 +1228,7 @@ async def test_an_untouched_seat_launches_and_retries_with_the_effort_it_can_run
     source = await launch.submit(_body())
     assert _ran(launch.session) == (member, seat, granted)
     launch.services.model_gateway = None
-    for levels in (("low", "ultra"), ()):
+    for levels in (("low", "mega"), ()):
         listed["openai"]["sol"] = levels
         session = _retried(monkeypatch, launch, source)
         await _retry(launch, session, source)

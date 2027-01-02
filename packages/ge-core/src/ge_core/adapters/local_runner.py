@@ -2530,7 +2530,7 @@ def compose_interpolation_layers(
     base_env: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Return `(child_env, service_env)` sanitized for Compose interpolation so
-    callers can apply `[environment.env]` to child before merging service last."""
+    callers can put child over `[environment.env]` before merging service last."""
     if base_env is None:
         env = (
             dict(bootstrap_env)

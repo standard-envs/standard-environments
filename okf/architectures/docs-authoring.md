@@ -763,6 +763,7 @@ score (ADR-0067).
 guide's harness options table lists each pinned harness's user-facing options. The test loads
 Harbor's LiteLLM dependency during collection, then reads the installed declarations. At 0.28 the
 table gained the kiro-cli and opencode-v2 rows and copilot-cli's, pi's and computer-1's new options.
+At 0.32 it gained the copilot-sdk and deepseek-harness rows, and fabric's telemetry lost its default.
 The Retry and rerun guide says a Regrade's replacement limit also bounds
 the Batch evidence read. A source whose read shows its agent failed is refused without
 taking a slot, so the same press reads on to the next source. A Batch source outside that
