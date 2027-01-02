@@ -2780,8 +2780,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'env["COPILOT_GITHUB_TOKEN"] = token',
             ),
             gateway_blocker=(
-                "New in 0.29. copilot-sdk signs in with a GitHub token only; Harbor's "
-                "adapter hands the SDK no other endpoint or key."
+                "New in 0.29. copilot-sdk signs in with a GitHub token; Harbor's "
+                "adapter resolves no model endpoint or provider key for it."
             ),
         ),
         _row(

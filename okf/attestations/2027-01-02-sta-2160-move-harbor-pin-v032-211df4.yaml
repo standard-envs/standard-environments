@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: searched for environment.env, _task_direct_ar_targets and interpolation, with no hits. The note was not read."
   details: "runner.py changed only how _task_direct_ar_targets orders Compose values."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:35:13.027747Z"
+  kind: reread
+  status: pass
+  method: "Re-read the copilot-sdk sentence of the Harbor 0.32 section against copilot_sdk.py, which declares no MODEL_CONNECTION and whose session_config option can still carry a provider. The rest of the note was not re-read."
+  details: "Says what the adapter resolves instead of that a GitHub token is the only way in."

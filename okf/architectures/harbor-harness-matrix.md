@@ -539,8 +539,9 @@ GE pins Harbor 0.32.0 (`STA-2160`); [Harbor fork chain](harbor-fork-chain.md) na
 
 - **Three new agents, listed and not launchable.** `copilot-sdk`, `deepseek-harness` and `zcode` came
   with upstream 0.29. Each row is `GateKind.UNDETERMINED` with no accepted provider and a
-  `gateway_blocker`. `copilot-sdk` signs in with a GitHub token only. The other two take an endpoint
-  and a key, and no gateway trial has proven either route.
+  `gateway_blocker`. `copilot-sdk` signs in with a GitHub token, and Harbor's adapter resolves no model
+  endpoint or provider key for it. The other two take an endpoint and a key, and no gateway trial has
+  proven either route.
 - **A blocked row also takes no saved key.** The API roster used Harbor's own default provider for any
   agent without a GE annotation. Harbor declares OpenAI for `zcode` and DeepSeek for
   `deepseek-harness`, so a saved key would have opened both. `harbor_roster.py` now uses Harbor's
