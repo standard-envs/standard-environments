@@ -7,6 +7,36 @@ from pathlib import Path
 import pytest
 
 from ge_core.agent_catalog import AgentCatalog, load_agent_catalog
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+
+
+def test_archipelago_browsing_revision_preserves_port_bindings():
+    """Browsing links resolve at the new revision without moving port identities."""
+    ids = {
+        "archipelago-loop",
+        "archipelago-loop-truncated-tools",
+        "archipelago-react-toolbelt",
+        "archipelago-singleshot",
+        "archipelago-responses",
+    }
+    browsing_revision = "888cfeef61d2b2244e9db2abd33d4241aa155c85"
+    port_revision = "5782671c5bfefb154fd13210b21705feb29e38f0"
+    items = {item.id: item for item in load_agent_catalog().items if item.id in ids}
+    bindings = {
+        binding.name: binding
+        for binding in CUSTOM_AGENT_BINDINGS
+        if binding.name in ids
+    }
+    assert items.keys() == bindings.keys() == ids
+    for item in items.values():
+        assert item.upstream_revision == browsing_revision
+        for path in item.source_paths:
+            assert (
+                f"{item.upstream_url}/blob/{browsing_revision}/{path}" in item.evidence
+            )
+    assert all(
+        binding.upstream_revision == port_revision for binding in bindings.values()
+    )
 
 
 def test_catalog_has_reviewed_direct_policies_and_unique_ids():
