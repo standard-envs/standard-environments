@@ -29,13 +29,17 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn, formatBytes, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 
 import { artifactWriteFailure } from "./eval-artifact-write";
+import { EvalStateItemsUpload } from "./eval-state-items-upload";
 
 const SECTION_LABELS: Readonly<Record<EvalArtifactSection, string>> = {
   "eval-plans": "Eval plans",
   edd: "EDD",
   "state-packs": "State packs",
   "eval-builds": "Eval builds",
+  "state-items": "State items",
 };
+
+const ALL_ARTIFACT_FILTERS: EvalArtifactFilters = { includeSections: ["state-items"] };
 
 /** Selected saved artifact identity from the list or URL. */
 export interface SelectedArtifact {
@@ -56,7 +60,7 @@ function conflictMessage(error: DatasetRequestError): string {
 /** Keep only non-empty filters accepted by the artifact list endpoint. */
 function artifactFiltersOf(section: EvalArtifactSection | undefined, q: string): EvalArtifactFilters {
   return {
-    ...(section ? { section } : {}),
+    ...(section ? { section } : { includeSections: ["state-items"] }),
     ...(q ? { q } : {}),
   };
 }
@@ -84,7 +88,7 @@ export function EvalArtifacts({
     setDeleteNotice(undefined);
   }
   const filters = artifactFiltersOf(section, q);
-  const filtered = Object.keys(filters).length > 0;
+  const filtered = Boolean(section || q);
   const list = useInfiniteQuery({
     queryKey: refinementKeys.evalArtifacts(userId, filters),
     initialPageParam: undefined as string | undefined,
@@ -94,9 +98,9 @@ export function EvalArtifacts({
   });
   // Share the unfiltered list cache and read it independently while filtering.
   const unfiltered = useInfiniteQuery({
-    queryKey: refinementKeys.evalArtifacts(userId, {}),
+    queryKey: refinementKeys.evalArtifacts(userId, ALL_ARTIFACT_FILTERS),
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => fetchEvalArtifacts({}, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => fetchEvalArtifacts(ALL_ARTIFACT_FILTERS, pageParam, signal),
     getNextPageParam: (page) => page.next ?? undefined,
     enabled: filtered,
     staleTime: 30_000,
@@ -195,6 +199,9 @@ export function EvalArtifacts({
         <SectionPills section={section} counts={counts} onChange={onSectionChange} />
       </div>
       {deleteNotice ? <p role="status" className="text-xs text-ok">Artifact deleted.</p> : null}
+      {section === undefined || section === "state-items" ? (
+        <EvalStateItemsUpload key={userId} userId={userId} onSaved={onSelect} />
+      ) : null}
       {selected ? (
         <ArtifactDetail
           key={`${selected.section}/${selected.id}`}
@@ -226,6 +233,7 @@ function SectionPills({
     "flex min-w-0 items-baseline gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-medium";
   const activeClass = "border-accent bg-accent-dim text-accent";
   const idleClass = "border-border bg-panel text-muted hover:border-accent/50 hover:text-text";
+  const legacyListScope = counts !== undefined && counts["state-items"] === undefined;
   return (
     <div role="group" aria-label="Artifact sections" className="flex min-w-0 flex-wrap gap-2">
       <button
@@ -234,21 +242,24 @@ function SectionPills({
         className={cn(pillClass, section === undefined ? activeClass : idleClass)}
         onClick={() => onChange(undefined)}
       >
-        <span>All</span>
+        <span>{legacyListScope ? "All (legacy)" : "All"}</span>
         {counts !== undefined ? <span className="font-mono text-[10.5px] text-faint">{counts.total}</span> : null}
       </button>
-      {ARTIFACT_SECTIONS.map((key) => (
-        <button
-          key={key}
-          type="button"
-          aria-pressed={section === key}
-          className={cn(pillClass, section === key ? activeClass : idleClass)}
-          onClick={() => onChange(key)}
-        >
-          <span>{SECTION_LABELS[key]}</span>
-          {counts !== undefined ? <span className="font-mono text-[10.5px] text-faint">{counts[key]}</span> : null}
-        </button>
-      ))}
+      {ARTIFACT_SECTIONS.map((key) => {
+        const count = counts?.[key];
+        return (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={section === key}
+            className={cn(pillClass, section === key ? activeClass : idleClass)}
+            onClick={() => onChange(key)}
+          >
+            <span>{SECTION_LABELS[key]}</span>
+            {count !== undefined ? <span className="font-mono text-[10.5px] text-faint">{count}</span> : null}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -439,6 +450,13 @@ function ManifestBody({
       </dl>
 
       {manifest.section === "state-packs" ? <EvalArtifactPackOverview manifest={manifest} /> : null}
+      {manifest.section === "state-items" ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label="State items summary">
+          {manifest.privacy.redacted === true ? <Chip tone="ok">Redacted</Chip> : null}
+          {manifest.source.kind === "manual_upload" ? <Chip tone="neutral">Manual upload</Chip> : null}
+          <Chip tone="accent">Browse & pull only</Chip>
+        </div>
+      ) : null}
 
       <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-border-soft bg-elev px-3 py-2">
         <code className="min-w-0 flex-1 break-all font-mono text-[11.5px] text-text">{pullCommand}</code>

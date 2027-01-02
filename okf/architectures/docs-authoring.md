@@ -342,7 +342,11 @@ live list and manifest refresh, and the owner GET routes.
 The CLI and Tasks guides cover sanitized State Pack uploads (STA-2092).
 The Tasks guide covers the browser-session save API, archive and fixture checks,
 and explicit listing of manual State Items. Both guides show the revision-pinned
-`se eval pull state-items` command (STA-2124).
+`se eval pull state-items` command (STA-2124). STA-2132 updates the Tasks guide for
+the Saved artifacts **State items** filter pill, `include_sections=state-items` opt-in
+with **All (legacy)** fallback, **Manual state items** drag-and-drop and multi-file
+upload panel (local preflight checks, SHA-256 review, **Reviewed locally for secrets**,
+**Retry save**, and **Open existing item** on 409), and **Browse & pull only** detail chips.
 The next paragraphs cover session-only plan and build saves, request IDs, pack selection and
 confirmation of the exact revision to delete (STA-2084).
 The EDD save paragraph covers the optional artifact ID, scaffold and port base (STA-2104).

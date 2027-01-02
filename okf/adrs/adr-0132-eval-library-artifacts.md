@@ -10,6 +10,8 @@ sources:
   - "services/api/src/ge_api/routers/refinement.py"
   - "services/api/src/ge_api/services/refinement_service.py"
   - "services/api/tests/test_refinement_eval_artifacts.py"
+  - "web/src/data/state-items-client.ts"
+  - "web/src/app/(app)/tasks/eval-state-items-upload.tsx"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0121-committed-eval-reads.md"
@@ -24,6 +26,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2092"
   - "https://linear.app/standard-environments/issue/STA-2104"
   - "https://linear.app/standard-environments/issue/STA-2124"
+  - "https://linear.app/standard-environments/issue/STA-2132"
 ---
 
 # ADR-0132: Read and manage Eval library artifacts through the owner's account
@@ -71,6 +74,14 @@ limit as State Packs. The service validates fixtures and preserves accepted byte
 Show them in API lists when the caller selects `section=state-items` or adds
 `include_sections=state-items`. The default list and counts retain the earlier sections.
 Use the normal owner manifest, preview, revision-pinned download and confirmed deletion.
+
+In the Saved artifacts UI, mount the manual-item drag-and-drop and multi-file upload
+panel on **All** and **State items** (including empty states), require local preflight
+checks and explicit **Reviewed locally for secrets** confirmation before building the
+non-executable `artifact.json` gzip tar in the browser, retain the frozen `request_id`
+and archive bytes across transient retries, and label saved manual items **Browse & pull only**
+(never runnable or automatically sanitized). Distinguish legacy list responses that omit
+`state-items` counts as **All (legacy)** without fabricating a zero count.
 
 ## Consequences
 

@@ -91,7 +91,10 @@ sources:
   - resource: "web/src/components/refinement-availability.tsx"
   - resource: "web/src/app/(app)/tasks/evals-list.tsx"
   - resource: "web/src/app/(app)/tasks/eval-artifacts.tsx"
+  - resource: "web/src/app/(app)/tasks/eval-state-items-upload.tsx"
   - resource: "web/src/app/(app)/tasks/eval-artifact-write.ts"
+  - resource: "web/src/data/state-items-client.ts"
+  - resource: "web/src/data/tar-gz.ts"
   - resource: "web/src/app/(app)/tasks/edd/edd-library.tsx"
   - resource: "web/src/app/(app)/tasks/evals/[evalId]/eval-files.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/page.tsx"
@@ -144,6 +147,8 @@ covers:
   - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.test.tsx"
   - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-compare.test.tsx"
   - "web/src/app/(app)/tasks/eval-artifacts.test.tsx"
+  - "web/src/app/(app)/tasks/eval-state-items-upload.test.tsx"
+  - "web/src/data/state-items-client.test.ts"
   - "services/api/tests/test_refinement_status.py"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
   - "services/api/tests/test_trace_uploads.py"
@@ -1032,11 +1037,34 @@ Inside `/tasks?section=eval-library`, `EvalLibrary` (`eval-library.tsx`, STA-207
 **Tasks** as the default view and adds a URL-synced **Saved artifacts** view
 (`view=artifacts`, optional `artifactSection` and `artifact=<section>/<id>`) using two
 buttons whose pressed state identifies the current view. The view is backed by
-`EvalArtifacts` (`eval-artifacts.tsx`) and `refinement-client.ts`. Section pills show
-counts when the unfiltered list has data. When a valid `artifactSection` filter is active,
+`EvalArtifacts` (`eval-artifacts.tsx`), `EvalStateItemsUpload` (`eval-state-items-upload.tsx`,
+STA-2132), `state-items-client.ts` and `refinement-client.ts`. Unfiltered and `All` list reads
+opt in with `include_sections=state-items`; when a legacy server response omits `counts["state-items"]`,
+the `All` pill renders **All (legacy)** and the **State items** pill omits a count rather than showing zero.
+Section pills show counts when the unfiltered list has data. When a valid `artifactSection` filter is active,
 `selectionForSection` drops a selected artifact from a different section when parsing the
 URL (`parseLibraryUrl`) and clears it in both view state and URL updates (`updateNav`,
-STA-2114); `All` and an invalid `artifactSection` keep the selected artifact. Manifest detail renders `files` and `scenario_files`
+STA-2114); `All` and an invalid `artifactSection` keep the selected artifact.
+
+On **All** and **State items** (including empty lists), `EvalStateItemsUpload` renders a
+drag-and-drop and multi-file upload panel labelled **Browse & pull only** (never runnable or
+automatically sanitized). Dropped or chosen files are validated and hashed locally with Web Crypto
+SHA-256 without uploading on drop: plain ASCII filenames under `items/`, UTF-8 `.json` (up to 1 MiB),
+`.csv`/`.sql`/`.txt` (up to 2 MiB), no `.env*`, directories, path traversal, binary control bytes,
+`#!` prefixes, invalid JSON, case-insensitive duplicates or `notes.txt` collisions. Saving requires
+a valid item ID (`^[a-z0-9][a-z0-9._-]{0,95}$`), at least one staged file or optional `items/notes.txt`
+body, and explicit **Reviewed locally for secrets** confirmation (which resets whenever staged files or
+notes change). `buildStateItemsArchive` packages
+`artifact.json` (`schema_version: 1`, `section: "state-items"`, `privacy: { redacted: true }`) and
+non-executable (`0644`) `items/<leaf>` entries via `tar-gz.ts`, enforcing the 1,024 header, 32 MiB
+expanded and 16 MiB compressed limits before `saveStateItems` posts `application/gzip` to
+`/api/ge/refinement/eval-artifacts/state-items/{item_id}/save?request_id=<UUID>`. Transient or
+unreadable failures retain the frozen `request_id` and archive bytes for **Retry save** until an input
+changes; 409 conflicts offer **Open existing item** without implying overwrite; owner changes or
+unmount abort in-flight uploads and clear staged inputs. Successful saves invalidate the owner's
+saved artifact queries and select `{section: "state-items", id}` so the manifest view displays
+**Browse & pull only**, **Redacted** (when set), **Manual upload** (when set), read-only file previews,
+the revision-pinned `se eval pull` command and normal confirmed deletion. Manifest detail renders `files` and `scenario_files`
 separately for `state-packs` with a copyable `se eval pull <section> <id> --revision <revision>`
 command. A state pack also renders `EvalArtifactPackOverview`
 (`eval-artifact-pack-overview.tsx`, STA-2090): Sanitized or Unsanitized when

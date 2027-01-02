@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
 import { runSkillOverlayWireSchema } from "./run-skill-overlay";
+import { packTarGz as packUstarGz } from "./tar-gz";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
@@ -117,61 +118,10 @@ export function skillOverlayFiles(
   );
 }
 
-const BLOCK = 512;
-
-/** Write *text* into *header* at *offset*, at most *length* bytes. */
-function put(header: Uint8Array, offset: number, length: number, text: string) {
-  header.set(new TextEncoder().encode(text).subarray(0, length), offset);
-}
-
-/** A ustar header for a regular file; a long path is split into prefix and name. */
-function tarHeader(path: string, size: number, executable: boolean): Uint8Array<ArrayBuffer> {
-  const bytes = new TextEncoder().encode(path);
-  let prefix = "";
-  let name = path;
-  if (bytes.length > 100) {
-    const cut = path.lastIndexOf("/", path.length - 1);
-    prefix = path.slice(0, cut);
-    name = path.slice(cut + 1);
-    if (
-      new TextEncoder().encode(name).length > 100 ||
-      new TextEncoder().encode(prefix).length > 155
-    ) {
-      throw new Error(`${path} is too long to upload.`);
-    }
-  }
-  const header = new Uint8Array(BLOCK);
-  put(header, 0, 100, name);
-  put(header, 100, 8, executable ? "0000755\0" : "0000644\0");
-  put(header, 108, 8, "0000000\0");
-  put(header, 116, 8, "0000000\0");
-  put(header, 124, 12, `${size.toString(8).padStart(11, "0")}\0`);
-  put(header, 136, 12, "00000000000\0");
-  put(header, 148, 8, "        ");
-  put(header, 156, 1, "0");
-  put(header, 257, 6, "ustar\0");
-  put(header, 263, 2, "00");
-  put(header, 345, 155, prefix);
-  const sum = header.reduce((total, byte) => total + byte, 0);
-  put(header, 148, 8, `${sum.toString(8).padStart(6, "0")}\0 `);
-  return header;
-}
-
 /** The files packed as a `.tar.gz`, in the given order; a browser cannot read file
  *  modes, so a file starting with `#!` is marked executable, as a skill script would be. */
 export async function packTarGz(files: readonly PickedFile[]): Promise<Blob> {
-  const parts: BlobPart[] = [];
-  for (const { path, file } of files) {
-    const executable = (await file.slice(0, 2).text()) === "#!";
-    parts.push(tarHeader(path, file.size, executable), file);
-    const padding = (BLOCK - (file.size % BLOCK)) % BLOCK;
-    if (padding) parts.push(new Uint8Array(padding));
-  }
-  parts.push(new Uint8Array(BLOCK * 2));
-  const gzip = new Blob(parts)
-    .stream()
-    .pipeThrough(new CompressionStream("gzip"));
-  return new Response(gzip).blob();
+  return packUstarGz(files, { executableShebangs: true });
 }
 
 /** Pack the picked folder's skill folders and store them as an overlay. */

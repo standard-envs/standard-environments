@@ -50,6 +50,7 @@ function rawListPage(items: unknown[], over: Record<string, unknown> = {}) {
       edd: 0,
       "state-packs": 1,
       "eval-builds": 0,
+      "state-items": 0,
       total: 2,
     },
     next: null,
@@ -203,8 +204,13 @@ it("keeps Tasks as default, switches to Saved artifacts with URL sync, and offer
   expect(new URLSearchParams(window.location.search).get("view")).toBe("artifacts");
   expect(await screen.findByText("Demo Pack")).toBeVisible();
   expect(screen.getByText("Checkout plan")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /^Save\b/i })).not.toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Upload manual state items" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /Delete/i })).not.toBeInTheDocument();
+
+  const sections = within(screen.getByRole("group", { name: "Artifact sections" }));
+  await user.click(sections.getByRole("button", { name: /^Eval plans/ }));
+  expect(screen.queryByRole("region", { name: "Upload manual state items" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Save\b/i })).not.toBeInTheDocument();
 
   await user.click(tasksTab);
   expect(new URLSearchParams(window.location.search).get("view")).toBeNull();
@@ -251,6 +257,8 @@ it("filters by section with unfiltered counts, searches by query, and paginates 
   expect(within(sectionGroup).getByRole("button", { name: /EDD\s*0/ })).toBeVisible();
   expect(within(sectionGroup).getByRole("button", { name: /State packs\s*1/ })).toBeVisible();
   expect(within(sectionGroup).getByRole("button", { name: /Eval builds\s*0/ })).toBeVisible();
+  expect(within(sectionGroup).getByRole("button", { name: /State items\s*0/ })).toBeVisible();
+  expect(calls.some((call) => call.params.getAll("include_sections").includes("state-items"))).toBe(true);
 
   await user.click(within(sectionGroup).getByRole("button", { name: /Eval plans/ }));
   expect(new URLSearchParams(window.location.search).get("artifactSection")).toBe("eval-plans");
@@ -1007,4 +1015,26 @@ it("ignores clicking a stale placeholder row from another section while the new 
 
   finishEdd?.();
   expect(await screen.findByRole("button", { name: /Checkout board/ })).toBeVisible();
+});
+
+it("distinguishes legacy list scope when counts omit state-items without fabricating zero", async () => {
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      return {
+        body: {
+          format: 1,
+          items: [rawSummary()],
+          counts: { "eval-plans": 1, edd: 0, "state-packs": 1, "eval-builds": 0, total: 2 },
+          next: null,
+        },
+      };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  renderLibrary("/tasks?section=eval-library&view=artifacts");
+  const sectionGroup = await screen.findByRole("group", { name: "Artifact sections" });
+  expect(await within(sectionGroup).findByRole("button", { name: /All \(legacy\)\s*2/ })).toBeVisible();
+  const stateItemsPill = within(sectionGroup).getByRole("button", { name: "State items" });
+  expect(stateItemsPill).toHaveTextContent(/^State items$/);
 });

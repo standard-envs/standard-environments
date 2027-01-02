@@ -2111,9 +2111,34 @@ it("reads saved eval artifact list, manifest with both pack tables, and file pre
   expect(evalArtifactPullCommand("state-packs", "pack.v1", ARTIFACT_REV)).toBe(
     `se eval pull 'state-packs' 'pack.v1' --revision '${ARTIFACT_REV}'`,
   );
+  expect(evalArtifactPullCommand("state-items", "manual-1", ARTIFACT_REV)).toBe(
+    `se eval pull 'state-items' 'manual-1' --revision '${ARTIFACT_REV}'`,
+  );
   expect(isArtifactSection("eval-builds")).toBe(true);
+  expect(isArtifactSection("state-items")).toBe(true);
   expect(isArtifactSection("bogus")).toBe(false);
   expect(refinementKeys.evalArtifactsAll("u1")).toEqual(["refinement-eval-artifacts", "u1"]);
+
+  const optInCalls = mockFetch(200, {
+    format: 1,
+    items: [],
+    counts: { "eval-plans": 0, edd: 0, "state-packs": 0, "eval-builds": 0, "state-items": 2, total: 2 },
+    next: null,
+  });
+  const optInPage = await fetchEvalArtifacts({ includeSections: ["state-items"] });
+  const optInUrl = new URL(optInCalls[0] ?? "", "http://localhost");
+  expect(optInUrl.searchParams.getAll("include_sections")).toEqual(["state-items"]);
+  expect(optInPage.counts["state-items"]).toBe(2);
+
+  mockFetch(200, {
+    format: 1,
+    items: [],
+    counts: { "eval-plans": 1, edd: 0, "state-packs": 0, "eval-builds": 0, total: 1 },
+    next: null,
+  });
+  const legacyPage = await fetchEvalArtifacts({ includeSections: ["state-items"] });
+  expect(legacyPage.counts["state-items"]).toBeUndefined();
+  expect(legacyPage.counts.total).toBe(1);
 });
 
 it("projects a hosted state-pack manifest and tolerates missing pack fields", async () => {

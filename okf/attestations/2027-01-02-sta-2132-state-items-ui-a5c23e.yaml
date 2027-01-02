@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "antigravity/sta-2132-state-items-ui"
+  at: "2027-01-02T00:32:52.365525Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0132-eval-library-artifacts.md, rest-inventory.md, trace-data.md, and docs-authoring.md against tar-gz.ts, skill-overlays-client.ts, refinement-client.ts, state-items-client.ts, eval-state-items-upload.tsx, eval-artifacts.tsx, web/rest-inventory.json, and services/api/src/ge_api/docs_seed/tasks.json; earlier unrelated sections of trace-data.md, rest-inventory.md, and docs-authoring.md were not re-read."
+  details: "STA-2132: added manual state-items browser tar.gz packager, drag-and-drop/picker upload UI, State items section pill with include_sections opt-in and legacy list scope label, rest-inventory entry, and Tasks guide copy."
+- note: "okf/architectures/rest-inventory.md"
+  by: "antigravity/sta-2132-state-items-ui"
+  at: "2027-01-02T00:32:52.365525Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0132-eval-library-artifacts.md, rest-inventory.md, trace-data.md, and docs-authoring.md against tar-gz.ts, skill-overlays-client.ts, refinement-client.ts, state-items-client.ts, eval-state-items-upload.tsx, eval-artifacts.tsx, web/rest-inventory.json, and services/api/src/ge_api/docs_seed/tasks.json; earlier unrelated sections of trace-data.md, rest-inventory.md, and docs-authoring.md were not re-read."
+  details: "STA-2132: added manual state-items browser tar.gz packager, drag-and-drop/picker upload UI, State items section pill with include_sections opt-in and legacy list scope label, rest-inventory entry, and Tasks guide copy."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-2132-state-items-ui"
+  at: "2027-01-02T00:32:52.365525Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0132-eval-library-artifacts.md, rest-inventory.md, trace-data.md, and docs-authoring.md against tar-gz.ts, skill-overlays-client.ts, refinement-client.ts, state-items-client.ts, eval-state-items-upload.tsx, eval-artifacts.tsx, web/rest-inventory.json, and services/api/src/ge_api/docs_seed/tasks.json; earlier unrelated sections of trace-data.md, rest-inventory.md, and docs-authoring.md were not re-read."
+  details: "STA-2132: added manual state-items browser tar.gz packager, drag-and-drop/picker upload UI, State items section pill with include_sections opt-in and legacy list scope label, rest-inventory entry, and Tasks guide copy."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-2132-state-items-ui"
+  at: "2027-01-02T00:32:52.365525Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0132-eval-library-artifacts.md, rest-inventory.md, trace-data.md, and docs-authoring.md against tar-gz.ts, skill-overlays-client.ts, refinement-client.ts, state-items-client.ts, eval-state-items-upload.tsx, eval-artifacts.tsx, web/rest-inventory.json, and services/api/src/ge_api/docs_seed/tasks.json; earlier unrelated sections of trace-data.md, rest-inventory.md, and docs-authoring.md were not re-read."
+  details: "STA-2132: added manual state-items browser tar.gz packager, drag-and-drop/picker upload UI, State items section pill with include_sections opt-in and legacy list scope label, rest-inventory entry, and Tasks guide copy."
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "antigravity/sta-2132-state-items-ui"
+  at: "2027-01-02T00:32:55.307389Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched adr-0128-hosted-eval-team-drafts.md with rg for state-items, eval-artifacts, ARTIFACT_SECTIONS, include_sections, and tasks-eval-library (0 matches); the rest of the ADR was not re-read."
+  details: "STA-2132: refinement-client.ts only extended ARTIFACT_SECTIONS, optional state-items count, and includeSections on fetchEvalArtifacts."
