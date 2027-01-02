@@ -1635,7 +1635,7 @@ async def start_sh_picks(
                     raise RunGroupRefused(
                         f"{label}: the launcher has no usable gateway input"
                     )
-                served = binding["model"]
+                served, prefix = binding["model"], ""
                 if _keeps_cli(old, seat.cli) and old.get("command"):
                     prefix = _command_model_prefix(old)
                     if (prefix and not served.startswith(prefix)) or (
@@ -1668,6 +1668,8 @@ async def start_sh_picks(
                 grants[seat.seat_name] = {
                     "credential_id": str(seat.credential_id),
                     "binding": binding,
+                    # The roster's model leaves out what the command writes itself.
+                    **({"command_prefix": prefix} if prefix else {}),
                 }
                 continue
             # Review finding (a login with no route is a 500) shown invalid: the binding

@@ -51,6 +51,7 @@ from ge_api.services.reasoning_effort_backfill import source_trial_id
 from ge_api.services.reward_rules import reward_agent
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.config import get_settings
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.team_evidence import is_team_trial_payload
 from ge_core.models.credential import (
     CredentialKind,
@@ -135,6 +136,41 @@ async def backfill_evaluation_configs(
             LEGACY_PROXY_NAME_PREFIX, autoescape=True
         ),
     )
+    grade_job, agent_job, parent_trial = (
+        sa.orm.aliased(JobSubmission),
+        sa.orm.aliased(JobSubmission),
+        sa.orm.aliased(Trial),
+    )
+    parent_job = (
+        sa.select(parent_trial.job_id)
+        .where(
+            parent_trial.trial_id == grade_job.retry_of_trial_id,
+            parent_trial.job_id != grade_job.job_id,
+        )
+        .correlate(grade_job)
+        .scalar_subquery()
+    )
+    grants = agent_job.harbor_job_config[START_SH_KEY]["gateway_seats"]
+    package_reproof = sa.and_(
+        Trial.evaluation_config["agent_options"]["launcher"].astext == "package",
+        Trial.evaluation_config["judge"]["team_public"].astext == "false",
+        sa.select(sa.literal(1))
+        .select_from(grade_job)
+        .join(
+            agent_job,
+            agent_job.job_id
+            == sa.func.coalesce(
+                grade_job.source_agent_job_id, parent_job, grade_job.job_id
+            ),
+        )
+        .where(
+            grade_job.job_id == Trial.job_id,
+            grade_job.sandbox_graded_in_place.is_(False),
+            sa.func.jsonb_typeof(grants) == "object",
+            grants.astext != "{}",
+        )
+        .exists(),
+    )
     query = (
         sa.select(Trial)
         .where(
@@ -145,6 +181,7 @@ async def backfill_evaluation_configs(
                 ),
                 misstamped,
                 legacy_proxy_name,
+                package_reproof,
                 sa.and_(
                     sa.or_(team_job(Trial.job_id), *team_evidence()),
                     Trial.evaluation_config["judge"]["team_public"].is_(None),
@@ -509,6 +546,15 @@ async def backfill_evaluation_configs(
             document = retained, read_digest
         if isinstance(document, UnrecordedReason):
             leave_unresolved(trial, document)
+            continue
+        if (
+            old
+            and old.get("agent_options", {}).get("launcher") == "package"
+            and old.get("judge", {}).get("team_public") is False
+            and old == document[0]
+            and read_digest == document[1]
+            and trial.evaluation_config_unrecorded is None
+        ):
             continue
         if dry_run:
             projected.append(trial.trial_id)

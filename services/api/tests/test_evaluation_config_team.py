@@ -379,6 +379,34 @@ async def test_backfill_preserves_historical_setup_after_loss_of_seat_rows() -> 
     }
 
 
+async def test_package_backfill_skips_an_unchanged_private_record() -> None:
+    """A selected package that still lacks proof is not written again."""
+    from session_reads_support import Rows
+
+    from ge_api.db.tables import Trial
+    from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+
+    job_id = uuid4()
+    config, digest = _team_setup(*_job_seats(job_id))
+    config["agent_options"]["launcher"] = "package"
+    config["judge"]["team_public"] = False
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        agent_name="team-harness",
+        credential_source=CredentialSource.OWNER_KEYS,
+        harbor_payload={"agent_info": {"name": "team-harness", "version": "0.1.0"}},
+        evaluation_config=config,
+        evaluation_config_digest=digest,
+    )
+    session = AsyncMock()
+    session.scalars.side_effect = [[trial], []]
+    session.execute.return_value = Rows([])
+    report = await backfill_evaluation_configs(session)
+    assert report.projected == 0
+    session.scalar.assert_not_awaited()
+
+
 def test_observed_fallback_and_drift_detection() -> None:
     """Program aliases and a provider prefix alone are not drift."""
     from ge_api.services.evaluation_config_lineage import seat_drifted

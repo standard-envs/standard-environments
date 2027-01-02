@@ -421,6 +421,64 @@ async def test_cursor_picked_for_a_grok_agent_does_not_start_grok(
 
 
 @pytest.mark.parametrize(
+    ("command", "kept_model", "saved_prefix"),
+    [
+        ("pi --model maker/{model}", "two", {"command_prefix": "maker/"}),
+        ("pi --model {model}", "maker/two", {}),
+    ],
+)
+async def test_a_gateway_grant_keeps_the_namespace_its_command_writes(
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    kept_model: str,
+    saved_prefix: dict[str, str],
+) -> None:
+    """The roster leaves that namespace out, so scoring needs it to match the two."""
+    roster = (
+        '[metadata.team]\nname = "crew"\n[[metadata.team.members]]\n'
+        f'name = "scout"\ncli = "pi"\nmodel = "one"\ncommand = "{command}"\n'
+    )
+    login = "TEAM_SEAT_SCOUT_URL=\nTEAM_SEAT_SCOUT_KEY=\nTEAM_SEAT_SCOUT_AUTH=\n"
+    files = {"task.toml": roster.encode(), ".env.example": login.encode()}
+    binding = {
+        "provider": "deepseek",
+        "kind": API_KEY.value,
+        "route": "byok",
+        "protocol": "chat",
+        "harness": "pi",
+        "version": None,
+        "model": "maker/two",
+        "effort": None,
+    }
+    monkeypatch.setattr(
+        team_submission, "read_bundle_files", AsyncMock(return_value=files)
+    )
+    monkeypatch.setattr(
+        team_submission, "_login_binding", AsyncMock(return_value=binding)
+    )
+    monkeypatch.setattr(
+        team_submission, "launcher_gateway_origin", lambda _: "https://gateway.test"
+    )
+    services = SimpleNamespace(
+        storage=object(), gateway_route_lifecycle=object(), settings=None
+    )
+    pick = {
+        "harness": "pi",
+        "provider_model_id": "maker/two",
+        "credential_id": str(LEAD_KEY),
+    }
+    kept = await team_submission.start_sh_picks(
+        SimpleNamespace(services=services, versions={}),  # type: ignore[arg-type]
+        _body({"scout": pick}),
+        SimpleNamespace(org="o", name="t", archive_digest="d"),  # type: ignore[arg-type]
+    )
+    assert kept["members"]["scout"]["model"] == kept_model
+    assert kept["gateway_seats"] == {
+        "scout": {"credential_id": str(LEAD_KEY), "binding": binding, **saved_prefix}
+    }
+
+
+@pytest.mark.parametrize(
     ("stored", "picked", "expected"),
     [
         (
