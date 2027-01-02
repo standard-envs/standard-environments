@@ -1,0 +1,7 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2169-cli-fetch-by-sha"
+  at: "2027-01-02T09:03:26.906871Z"
+  kind: reread
+  status: pass
+  method: "Read the se harness pull paragraph against pull_catalog in cli/src/ge_cli/_harness.py, is_exact_commit, and source_tree HEAD selection. The rest of the note was outside this check."
+  details: "A GitHub pull clones, fetches the validated commit from origin, then checks it out detached. No --revision uses the commit the tree route returns."
