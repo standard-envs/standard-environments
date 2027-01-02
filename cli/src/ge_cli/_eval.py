@@ -519,7 +519,9 @@ def _direct_pack(root: Path, pack_id: str) -> str:
     raw, files, declared = _pack_inputs(root, pack_id, archive=False)
     blobs: dict[str, Path] = {}
     try:
-        with tempfile.TemporaryDirectory(prefix="se-state-pack-") as folder:
+        cache = Path.home() / ".cache" / "general-environments" / "tmp"
+        cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(prefix="se-state-pack-", dir=cache) as folder:
             for i, (name, path) in enumerate(files.items()):
                 copy = Path(folder) / str(i)
                 digest = hashlib.sha256()
@@ -530,6 +532,7 @@ def _direct_pack(root: Path, pack_id: str) -> str:
                 key = digest.hexdigest()
                 _check_pack_entry(name, declared[name], copy.stat().st_size, key)
                 blobs[key] = copy
+            # Downloads mark .sh scenarios executable for both transports.
             return _state_pack_upload.upload(pack_id, raw, blobs)
     except OSError as exc:
         if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):

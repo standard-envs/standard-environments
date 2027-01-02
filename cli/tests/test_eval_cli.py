@@ -782,8 +782,21 @@ _RECEIPT = {"id": "demo.v1", "section": "state-packs", "revision": "b" * 64}
 _UPLOADS = "/refinement/eval-artifacts/state-packs/demo.v1/uploads"
 
 
+@pytest.fixture
+def snapshot_cache(
+    exported: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    """Isolate the CLI cache from the export and the default temp folder."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(tempfile, "tempdir", str(exported.parent))
+    return home / ".cache" / "general-environments" / "tmp"
+
+
 def test_large_pack_skips_gzip_and_replays_open(
-    exported: Path, monkeypatch: pytest.MonkeyPatch
+    exported: Path, snapshot_cache: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An inventory over 32 MiB opens directly and can recover a saved receipt."""
     top = exported / "state-pack.json"
@@ -815,6 +828,7 @@ def test_large_pack_skips_gzip_and_replays_open(
     monkeypatch.setattr(gzip, "GzipFile", lambda **kw: pytest.fail("allocated gzip"))
     result = CliRunner().invoke(app, [*PUSH, str(exported), "--json"])
     assert result.exit_code == 0, result.output
+    assert list(snapshot_cache.iterdir()) == []
     assert json.loads(result.stdout) == {
         **_RECEIPT,
         "pull": "se eval pull state-packs demo.v1 --revision " + "b" * 64,
@@ -856,14 +870,14 @@ def _target(blob: dict) -> dict:
 
 @pytest.mark.parametrize("budget", ["_PACK_COMPRESSED", "_PACK_EXPANDED"])
 def test_direct_pack_recovers_missing_files(
-    exported: Path, monkeypatch: pytest.MonkeyPatch, budget: str
+    exported: Path, snapshot_cache: Path, monkeypatch: pytest.MonkeyPatch, budget: str
 ) -> None:
     """Recover a lost PUT, a vanished reused blob and a lost finalize receipt."""
     monkeypatch.setattr(_eval, budget, 1 if budget == "_PACK_COMPRESSED" else 4096)
-    monkeypatch.setattr(tempfile, "tempdir", str(exported.parent))
     source = exported / "initial_state/history.pack"
     history, empty = _entry(b"\x00\xff"), _entry(b"")
     targets = iter([history, history, history, empty])
+    caches: set[Path] = set()
     bodies: list[bytes] = []
     finalizes: list[bytes] = []
     request_id = ""
@@ -908,6 +922,7 @@ def test_direct_pack_recovers_missing_files(
     ) -> None:
         """Inspect the streamed snapshot without sending it over the network."""
         assert conn.host == "storage.googleapis.com" and method == "PUT"
+        caches.add(Path(body.name).parent.parent)
         data = body.read()
         assert url == _STAGE + _sha(data) + "?X-Goog-Signature=private"
         assert headers == {
@@ -933,9 +948,11 @@ def test_direct_pack_recovers_missing_files(
     assert result.exit_code == 0, result.output
     assert "se eval pull state-packs demo.v1 --revision " + "b" * 64 in result.output
     assert bodies == [b"\x00\xff", b"\x00\xff", b""]
+    assert caches == {snapshot_cache}
     assert len(finalizes) == 3 and len(set(finalizes)) == 1
     assert "private" not in result.output
     assert list(exported.parent.iterdir()) == [exported]
+    assert list(snapshot_cache.iterdir()) == []
 
 
 @pytest.mark.parametrize(
@@ -951,11 +968,14 @@ def test_direct_pack_recovers_missing_files(
     ],
 )
 def test_direct_pack_refusal(
-    exported: Path, monkeypatch: pytest.MonkeyPatch, problem: str, message: str
+    exported: Path,
+    snapshot_cache: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: str,
+    message: str,
 ) -> None:
     """Reject unsafe transfers and mismatched receipts without exposing URLs."""
     monkeypatch.setattr(_eval, "_PACK_EXPANDED", 1)
-    monkeypatch.setattr(tempfile, "tempdir", str(exported.parent))
     blob = _entry(b"{}")
     cancelled = False
 
@@ -1004,15 +1024,15 @@ def test_direct_pack_refusal(
     assert "private" not in result.output and "se eval pull" not in result.output
     assert cancelled == (problem != "old")
     assert list(exported.parent.iterdir()) == [exported]
+    assert list(snapshot_cache.iterdir()) == []
 
 
 @pytest.mark.parametrize("problem", ["reused", "disk"])
 def test_direct_snapshot_refuses_before_open(
-    exported: Path, monkeypatch: pytest.MonkeyPatch, problem: str
+    exported: Path, snapshot_cache: Path, monkeypatch: pytest.MonkeyPatch, problem: str
 ) -> None:
     """Every path must match and fit on disk before contacting the server."""
     monkeypatch.setattr(_eval, "_PACK_EXPANDED", 1)
-    monkeypatch.setattr(tempfile, "tempdir", str(exported.parent))
     monkeypatch.setattr(_push, "client", lambda: pytest.fail("started upload"))
     if problem == "reused":
         (exported / "scenario/data.json").write_bytes(b"[]")
@@ -1030,3 +1050,4 @@ def test_direct_snapshot_refuses_before_open(
     assert result.exit_code == 2, result.output
     assert ("hash mismatch" if problem == "reused" else "disk") in result.output
     assert list(exported.parent.iterdir()) == [exported]
+    assert list(snapshot_cache.iterdir()) == []
