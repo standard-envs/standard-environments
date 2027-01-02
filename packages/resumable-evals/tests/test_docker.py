@@ -949,3 +949,15 @@ def test_a_watched_path_through_a_replaced_symlink_is_watched_again(waiter_box):
         "exec python /w.py file 3 /tmp/cur/state/f ready"
     )
     assert in_box(waiter_box, script) == 0
+
+
+def test_a_waited_file_that_is_a_symlink_is_watched_at_its_target(waiter_box):
+    """A write to the file a symlinked path points to, in another directory, wakes
+    the waiter."""
+    script = (
+        "mkdir -p /tmp/w /tmp/e && echo busy > /tmp/e/status && "
+        "ln -s /tmp/e/status /tmp/w/ready && "
+        "(sleep 0.3; echo ready > /tmp/e/status) & "
+        "exec python /w.py file 3 /tmp/w/ready ready"
+    )
+    assert in_box(waiter_box, script) == 0

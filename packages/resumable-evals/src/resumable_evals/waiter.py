@@ -56,6 +56,14 @@ def wait_pids(deadline: float, groups: list[tuple[int, list[int]]]) -> bool:
     return True
 
 
+def _nearest(path: str) -> str:
+    """The nearest existing directory holding ``path``."""
+    d = os.path.dirname(path)
+    while not os.path.isdir(d):
+        d = os.path.dirname(d)
+    return d
+
+
 def wait_file(deadline: float, path: str, pattern: str) -> bool:
     """Wait until ``path`` matches ``pattern``; a missing file, or a missing directory
     on its path, does not match yet: its nearest existing ancestor is watched."""
@@ -64,19 +72,22 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
     if fd < 0:
         sys.exit(f"waiter: inotify: {os.strerror(ctypes.get_errno())}")
     mask = IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_MOVE_SELF
-    target, watched = os.path.dirname(os.path.abspath(path)), ""
-    wds: set[int] = set()  # every watch held: the nearest directory and its ancestors
+    here = os.path.abspath(path)
+    watched: tuple[str, ...] = ()  # the directories watched with the full mask
+    wds: set[int] = set()  # every watch held: the nearest directories and ancestors
     regex = re.compile(pattern)
     while True:  # each pass watches, reads the file once, then waits for the next event
-        nearest = target
-        while not os.path.isdir(nearest):
-            nearest = os.path.dirname(nearest)
-        if nearest != watched:  # a directory on the path appeared: watch closer to it
-            # the ancestors only for their own moves, which tell the nearest nothing
-            chain, d = [(nearest, mask)], nearest
-            while d != os.path.dirname(d):
-                d = os.path.dirname(d)
-                chain.append((d, IN_MOVE_SELF))
+        # the path's directory, and the directory of the file a symlink resolves to
+        dirs = tuple(dict.fromkeys(map(_nearest, (here, os.path.realpath(here)))))
+        if dirs != watched:  # a directory or link target changed: watch the new ones
+            chain = []
+            for nearest in dirs:
+                # the ancestors only for their own moves, which tell the nearest nothing
+                chain.append((nearest, mask))
+                d = nearest
+                while d != os.path.dirname(d):
+                    d = os.path.dirname(d)
+                    chain.append((d, IN_MOVE_SELF))
             # a symlink on the path, swapped for another, tells its old target nothing
             chain += [
                 (d, IN_MOVE_SELF | IN_DONT_FOLLOW)
@@ -89,9 +100,9 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
                     break
                 wds.add(wd)
             else:
-                watched = nearest
+                watched = dirs
                 continue  # look again: a directory made before the watch sent no event
-            if watched != nearest:
+            if watched != dirs:
                 if ctypes.get_errno() == errno.ENOENT:  # gone since isdir: look again
                     continue
                 sys.exit(f"waiter: inotify on {d}: {os.strerror(ctypes.get_errno())}")
@@ -118,7 +129,7 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
                 wd, event, _, name_len = struct.unpack_from("iIII", batch, at)
                 # watch the path again: a directory on it is gone or moved elsewhere
                 if event & (IN_IGNORED | IN_MOVE_SELF):
-                    watched = ""
+                    watched = ()
                 if event & IN_MOVE_SELF:  # the moved tree's events no longer concern us
                     for held in wds:
                         libc.inotify_rm_watch(fd, held)
