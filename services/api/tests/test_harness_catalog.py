@@ -13,8 +13,10 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from ge_api import deps
+from ge_api.routers import agents
+from ge_api.services import agent_catalog, harness_sources
 from ge_api.services import harness_catalog as catalog
-from ge_api.services import harness_sources
 from ge_api.services.harness_sources import item_location
 from ge_api.settings import ApiSettings
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem
@@ -465,15 +467,72 @@ async def test_cli_guards_dispose_engine_failure_without_leaking_or_failing_publ
     assert all("secret-token" not in msg and "abc" not in msg for _, msg in messages)
 
 
-async def test_rest_and_zero_catalog_parity_for_reconciled_native_harnesses() -> None:
+async def test_rest_and_zero_catalog_parity_for_reconciled_native_harnesses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """REST /agents/catalog and Zero catalog_row match for reconciled harnesses."""
+    import sys
     from types import SimpleNamespace
 
     import httpx
     from fastapi import FastAPI
 
-    from ge_api import deps
-    from ge_api.routers import agents
+    class _StubAgent:
+        """Minimal Harbor agent stub for adapter-view resolution."""
+
+        __module__ = "harbor.agents.installed.stub"
+
+    names = ("fabric", "nemo-agent", "kimi-cli")
+    definitions = tuple(
+        NativeAgentDefinition(
+            name=name,
+            credential_provider=None,
+            credential_kinds=(),
+            model_catalog_state=ModelCatalogState.UNKNOWN,
+        )
+        for name in names
+    )
+    monkeypatch.setattr(agent_catalog, "native_agent_definitions", lambda: definitions)
+    monkeypatch.setattr(
+        agent_catalog, "load_agent_catalog", lambda: AgentCatalog(items=[])
+    )
+    monkeypatch.setattr(
+        agent_catalog,
+        "harbor_pin",
+        lambda: SimpleNamespace(
+            url="https://github.com/harbor-framework/harbor",
+            commit="0" * 40,
+            version="0.28.0",
+        ),
+    )
+    monkeypatch.setattr(
+        harness_sources, "native_agent_definitions", lambda: definitions
+    )
+    # Stub Harbor's factory/agent modules so the test never triggers cold imports.
+    agent_map = {name: f"fake_harbor.{name}:Agent" for name in names}
+    monkeypatch.setitem(sys.modules, "harbor", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "harbor.agents", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules,
+        "harbor.agents.factory",
+        SimpleNamespace(AgentFactory=SimpleNamespace(_AGENT_MAP=agent_map)),
+    )
+    monkeypatch.setitem(sys.modules, "harbor.models", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "harbor.models.agent", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules,
+        "harbor.models.agent.name",
+        SimpleNamespace(AgentName=lambda value: value),
+    )
+    real_import = importlib.import_module
+
+    def fake_import(name: str, *args: Any) -> Any:
+        """Return the stub module for fake_harbor entries."""
+        if name.startswith("fake_harbor."):
+            return SimpleNamespace(Agent=_StubAgent)
+        return real_import(name, *args)
+
+    monkeypatch.setattr(importlib, "import_module", fake_import)
 
     app = FastAPI()
     app.include_router(agents.router)

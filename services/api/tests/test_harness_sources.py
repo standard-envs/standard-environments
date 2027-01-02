@@ -89,13 +89,80 @@ def test_library_keeps_every_factory_harness_even_without_original_source():
     assert "your chosen harness" in catalog["acp"].description
 
 
-def test_fabric_maps_to_nemo_fabric_original_and_adapter():
+def _stub_native_discovery(monkeypatch, names):
+    """Stub native roster and Harbor factory modules to avoid cold imports."""
+    import importlib
+    import sys
+    from types import SimpleNamespace
+
+    from ge_api.services import agent_catalog, harness_sources
+    from ge_core.agent_catalog import AgentCatalog
+    from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+
+    class _StubAgent:
+        """Minimal Harbor agent stub for adapter-view resolution."""
+
+        __module__ = "harbor.agents.installed.stub"
+
+    definitions = tuple(
+        NativeAgentDefinition(
+            name=name,
+            credential_provider=None,
+            credential_kinds=(),
+            model_catalog_state=ModelCatalogState.UNKNOWN,
+        )
+        for name in names
+    )
+    monkeypatch.setattr(agent_catalog, "native_agent_definitions", lambda: definitions)
+    monkeypatch.setattr(
+        agent_catalog, "load_agent_catalog", lambda: AgentCatalog(items=[])
+    )
+    monkeypatch.setattr(
+        agent_catalog,
+        "harbor_pin",
+        lambda: SimpleNamespace(
+            url="https://github.com/harbor-framework/harbor",
+            commit="0" * 40,
+            version="0.28.0",
+        ),
+    )
+    monkeypatch.setattr(
+        harness_sources, "native_agent_definitions", lambda: definitions
+    )
+    agent_map = {name: f"fake_harbor.{name}:Agent" for name in names}
+    monkeypatch.setitem(sys.modules, "harbor", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "harbor.agents", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules,
+        "harbor.agents.factory",
+        SimpleNamespace(AgentFactory=SimpleNamespace(_AGENT_MAP=agent_map)),
+    )
+    monkeypatch.setitem(sys.modules, "harbor.models", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "harbor.models.agent", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules,
+        "harbor.models.agent.name",
+        SimpleNamespace(AgentName=lambda value: value),
+    )
+    real_import = importlib.import_module
+
+    def fake_import(module_name, *args):
+        """Return the stub module for fake_harbor entries."""
+        if module_name.startswith("fake_harbor."):
+            return SimpleNamespace(Agent=_StubAgent)
+        return real_import(module_name, *args)
+
+    monkeypatch.setattr(importlib, "import_module", fake_import)
+
+
+def test_fabric_maps_to_nemo_fabric_original_and_adapter(monkeypatch):
     """Fabric browses NVIDIA/NeMo-Fabric and keeps its adapter and execution blocker."""
     from ge_core.harbor.provider_support import (
         PINNED_HARNESS_PROVIDER_SUPPORT,
         GateKind,
     )
 
+    _stub_native_discovery(monkeypatch, ("fabric",))
     original = source_location("fabric", "original")
     assert original.kind == "github"
     assert original.repository == "https://github.com/NVIDIA/NeMo-Fabric"
@@ -107,7 +174,7 @@ def test_fabric_maps_to_nemo_fabric_original_and_adapter():
     assert "fabric extra" in support.gateway_blocker
 
 
-def test_archived_native_harnesses_note_successors_and_keep_ids():
+def test_archived_native_harnesses_note_successors_and_keep_ids(monkeypatch):
     """Archived repos keep historical IDs and point users to successors."""
     from ge_api.services.agent_catalog import list_agent_catalog
     from ge_core.harbor.harness_sources import (
@@ -115,6 +182,7 @@ def test_archived_native_harnesses_note_successors_and_keep_ids():
         source_description,
     )
 
+    _stub_native_discovery(monkeypatch, ("kimi-cli", "nemo-agent"))
     catalog = {item.id: item for item in list_agent_catalog().items}
     expected = {
         "kimi-cli": (
