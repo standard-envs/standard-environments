@@ -159,7 +159,9 @@ const byTask = (keys: (v: View) => string[]): Pick<Card, "list" | "flat"> => ({
   list: (v) => avail(v, keys).filter((k) => !alikeByTask(v, k)),
   flat: (v) => keys(v).filter((k) => v.m.has(k) && (dropped(v, k) || alikeByTask(v, k))).map((k): [string, string] => [k, taskRange(v, k)]) });
 /** The usage measures the board totals per round, in reading order. */
-const USAGE = ["cost_usd", "total_tokens", "input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"];
+const USAGE = ["cost_usd", "total_tokens", "input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens", "reasoning_tokens"];
+/** The efficiency measures the Cost sector's Efficiency card ranks. */
+const EFFICIENCY = () => ["cache_write_tokens", "uncached_input_tokens", "cache_hit_rate", "thinking_share"];
 /** The usage measures this board has covered totals for; one stored before them lists cost alone, so its cards say it is rebuilding. */
 // Review finding (PR 1371, keep the cards when no usage measure has a value) does not hold: the board
 // hides every list card with no measured key (`cards` in analyze-board.tsx).
@@ -256,6 +258,8 @@ export const CARDS: Card[] = [
     // Review finding (PR 1175, a zero-reward run group drops out here) does not apply: no stored
     // frontier row has a cost and a reward of exactly 0 (2026-10-26).
     upright: (v, c, fit) => ranked(v, scopeIds(v, c.scope).flatMap((id) => tenthRow(v, id)), "cost_per_tenth", { upright: fit, unit: "usd", dir: "lower", label: "Cost per 0.1 reward" }) },
+  { sector: "cost", id: "c-efficiency", wide: true, ...sectorRanking(EFFICIENCY), title: "Efficiency",
+    detail: (v, k) => [typical(v, k), isMedian(v, k) ? "Hover a bar for the quartiles and the highest and lowest tasks, unless a sector is picked." : "", bySize(v, k)].filter(Boolean).join(" ") },
 
   { sector: "time", id: "t-rank", wide: true, ...sectorRanking(PACE), title: "Ranked",
     detail: (v, k) => `${typical(v, k)}${isMedian(v, k) ? " Hover a bar for the quartiles and the highest and lowest tasks, unless a sector is picked." : ""}` },

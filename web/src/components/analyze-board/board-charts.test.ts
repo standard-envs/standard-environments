@@ -2281,3 +2281,48 @@ it.each(["c0", "c1"])("names the matched changed seat for gap direction %s with 
   expect(body.textContent?.match(/gpt-review/g)).toHaveLength(2);
   expect(body.textContent?.match(/gpt-builder/g)).toHaveLength(2);
 });
+
+it("offers the 4 efficiency metrics on c-efficiency, explains each in (i), and hides when absent", () => {
+  const card = CARDS.find((entry) => entry.id === "c-efficiency")!;
+  expect(card).toMatchObject({ sector: "cost", title: "Efficiency", wide: true, sectored: true, scope: true });
+  const keys = ["cache_write_tokens", "uncached_input_tokens", "cache_hit_rate", "thinking_share"] as const;
+  const tasks = modelTasks();
+  const baseConfigs = stored.configs.filter((row) => !keys.includes(row.key as (typeof keys)[number]));
+  const baseCells = stored.cells.filter((row) => !keys.includes(row.key as (typeof keys)[number]));
+  const populated = patched({
+    configs: [
+      ...baseConfigs,
+      configRow("cache_write_tokens", "c0", 120), configRow("cache_write_tokens", "c1", 340),
+      configRow("uncached_input_tokens", "c0", 400), configRow("uncached_input_tokens", "c1", 800),
+      configRow("cache_hit_rate", "c0", 0.65), configRow("cache_hit_rate", "c1", 0.25),
+      configRow("thinking_share", "c0", 0.4), configRow("thinking_share", "c1", 0.1),
+    ],
+    cells: [
+      ...baseCells,
+      taskCell("cache_write_tokens", "c0", tasks[0], 120), taskCell("cache_write_tokens", "c1", tasks[0], 340),
+      taskCell("uncached_input_tokens", "c0", tasks[0], 400), taskCell("uncached_input_tokens", "c1", tasks[0], 800),
+      taskCell("cache_hit_rate", "c0", tasks[0], 0.65), taskCell("cache_hit_rate", "c1", tasks[0], 0.25),
+      taskCell("thinking_share", "c0", tasks[0], 0.4), taskCell("thinking_share", "c1", tasks[0], 0.1),
+    ],
+  });
+  expect(card.list!(populated, null)).toEqual([...keys]);
+  expect(drawnBars(card.upright!(populated, { scope: "all", metric: "cache_hit_rate", tau: "0.5" }, wide))).toEqual([["c0", 0.65], ["c1", 0.25]]);
+  expect(card.detail!(populated, "cache_write_tokens", "0.5")).toMatch(/median.*quartiles.*Neither direction is better/);
+  expect(card.detail!(populated, "uncached_input_tokens", "0.5")).toMatch(/median.*quartiles/);
+  expect(card.detail!(populated, "uncached_input_tokens", "0.5")).not.toMatch(/Neither direction is better/);
+  expect(card.detail!(populated, "thinking_share", "0.5")).toMatch(/mean.*Neither direction is better/);
+  for (const key of keys) expect(whatWhy(populated.m, key).why.length).toBeGreaterThan(0);
+  // Boards stored before those 4 efficiency metrics offer none and list none as flat.
+  const older = patched({ configs: baseConfigs, cells: baseCells });
+  expect([card.list!(older, null), card.flat!(older)]).toEqual([[], []]);
+});
+
+it("includes cache_write_tokens on Per round and Retries and relaunches per round when populated", () => {
+  const round = (config: string, key: string, total: number, retried = 0, retried_tasks = 0) => ({ config, key, total, tasks: 3, retried, retried_tasks });
+  const v = patched({ usage: { rounds: [round("c0", "cache_write_tokens", 1200, 300, 1), round("c1", "cache_write_tokens", 800, 0, 0)] } });
+  const [roundCard, retryCard] = ["c-round", "c-retried"].map((id) => CARDS.find((entry) => entry.id === id)!);
+  expect(roundCard.list!(v, null)).toContain("cache_write_tokens");
+  expect(retryCard.list!(v, null)).toContain("cache_write_tokens");
+  // cache_write_tokens is direction "neutral", so Per round orders by size descending.
+  expect(drawnBars(roundCard.upright!(v, { scope: "all", metric: "cache_write_tokens", tau: "0.5" }, wide))).toEqual([["c0", 1200], ["c1", 800]]);
+});

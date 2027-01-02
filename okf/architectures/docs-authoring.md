@@ -170,6 +170,7 @@ Its `analyze-metrics-workflow-api` paragraph explains how to match step scores t
 The Analyze guide's `analyze-metrics-traces` paragraph explains when Metrics and Export CSV can reuse a saved reading during a trace update (STA-1538).
 The Analyze and Custom benchmarks guides describe Create model group on the Standard group bar, including who is offered it, and say the form it opens scrolls into view (STA-1285).
 The Analyze guide's `analyze-cost-p` and `analyze-time-p` paragraphs also say which tasks the two reward scatters' dots, frontier and Cost per 0.1 reward use (STA-1223).
+Since 2027-01-02 (STA-2157), `analyze-cost-p` also documents the `Efficiency` card (`Cache write tokens`, `Uncached input tokens`, `Cache hit rate`, `Thinking share`) and `Cache write tokens` on `Per round` and `Retries and relaunches per round` when present.
 The Analyze guide also says which measures the Sector card's bars take as a median and which as a mean, and why Where the time goes shows means (STA-1224).
 The Analyze guide also says a rebuilt board's numbers replace the old ones in place, and that the board comes off first when a run group or attempt has left its group (STA-1501).
 Since STA-1034 (2026-12-23) that paragraph (`analyze-metrics-note`) says the same of a model group, and that a rebuilt board shows by itself on an open page except a published benchmark's shared board without the live connection, which needs a reload.
