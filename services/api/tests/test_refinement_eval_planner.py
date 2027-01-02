@@ -1007,11 +1007,16 @@ async def test_bad_create_id_stops_before_scan(
 
 
 @pytest.mark.parametrize("path,body", [(PLANS, CREATE), (RESCAN, REFRESH)])
-async def test_public_plan_without_an_app(planner, public_github, path, body) -> None:
+async def test_public_plan_without_an_app(
+    planner, public_github, path, body, monkeypatch
+) -> None:
     """Public URLs supply a pinned tree without a connection or repository token."""
+    monkeypatch.setenv("NO_PROXY", "localhost,[::1]")
+    monkeypatch.delenv("no_proxy", raising=False)
     source = {"public_repo": "https://github.com/org/project.git", "folder": "app"}
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=planner.app), base_url="http://test"
+        transport=httpx.ASGITransport(app=planner.app, raise_app_exceptions=False),
+        base_url="http://test",
     ) as client:
         result = await client.post(path, json={**body, "sources": [source]})
     assert result.status_code == 200

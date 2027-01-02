@@ -176,7 +176,8 @@ For `public_repo`, the app accepts a GitHub HTTPS repository URL or `owner/repo`
 It groups names without regard to case and checks GitHub's canonical name,
 positive numeric ID, public visibility and private flag. It reads metadata and
 the branch ref from `api.github.com` and the pinned tarball from
-`codeload.github.com` without credentials or redirects. The source ID is
+`codeload.github.com` without credentials or redirects. The anonymous client
+ignores proxy and certificate settings from the environment. The source ID is
 `github-public-<id>`. A public scan needs no App installation or connection row.
 
 For `repo_source_id`, the scanner loads a connection owned by the caller, including
@@ -216,8 +217,12 @@ the optional folder. Encoding branch slashes keeps `topic/ui` with folder `app`
 distinct from `topic` with folder `ui/app`. The commit SHA travels separately.
 A missing or foreign connection gives 404. Lost access, a missing branch tip or
 a GitHub 404 for the repository or pinned archive gives 409. Unconfirmed public
-visibility or a mismatched repository name also gives 409. Other GitHub HTTP
-failures give 502. The scanner distinguishes 422 responses for invalid folders,
+visibility or a mismatched repository name also gives 409. For public scans,
+GitHub 429 or 403 with `x-ratelimit-remaining: 0` or `retry-after` gives 429.
+The app suggests retrying or using a connection. It returns `Retry-After` in
+seconds when it can read a numeric retry delay or an exhausted quota's reset
+time. Other GitHub HTTP failures give 502.
+The scanner distinguishes 422 responses for invalid folders,
 invalid branch names, missing folders, malformed branch metadata, invalid
 archives, oversized archives and file or text limits. A folder must match an
 explicit or implied directory exactly, even if it has no eligible files.

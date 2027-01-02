@@ -83,6 +83,7 @@ _NOISE_DIRS = {
 }
 _WORKFLOWS = PurePosixPath(".github/workflows")
 _HIDDEN_DIRS = {_WORKFLOWS.parent.name, ".claude-plugin", ".devcontainer"}
+# _detector_input and _excluded both lowercase names before matching.
 _ENV_TEMPLATE = re.compile(r"\.env(?:\.[a-z0-9_-]+)?\.(?:example|sample|template)")
 _LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum"}
 _COMPOSE = re.compile(r"(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml", re.IGNORECASE)
@@ -545,7 +546,7 @@ async def _reader(
 ) -> AsyncIterator[_Reader]:
     """Keep anonymous requests separate from the owner's per-use token."""
     if isinstance(source_id, str):
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
             repo = await _metadata(
                 public_repo_scan.public_repository(client, source_id)
             )

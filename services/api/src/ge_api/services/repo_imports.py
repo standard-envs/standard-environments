@@ -62,6 +62,7 @@ from ge_api.services.repo_import_pointers import (
 from ge_api.services.repo_sources import (
     ManifestReport,
     commit_tree,
+    github_rate_limited,
     load_repo_source,
     read_sets,
 )
@@ -1204,14 +1205,7 @@ async def _trust(
 def _retryable(response: httpx.Response) -> bool:
     """A server error or rate limit, which the workflow retries instead of refusing; a
     secondary limit is a 403 with `retry-after`, whatever requests remain."""
-    limited = response.status_code == 429 or (
-        response.status_code == 403
-        and (
-            response.headers.get("x-ratelimit-remaining") == "0"
-            or "retry-after" in response.headers
-        )
-    )
-    return response.status_code >= 500 or limited
+    return response.status_code >= 500 or github_rate_limited(response)
 
 
 async def fail_task(

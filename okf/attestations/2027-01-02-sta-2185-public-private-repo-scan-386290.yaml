@@ -34,3 +34,33 @@
   kind: reread
   status: pass
   method: "Checked the EDD and Planner scan API paragraphs against the tasks guide and the four POST operations against the OpenAPI document and REST inventory. Other guide and inventory entries outside scope."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-2185"
+  at: "2027-01-02T12:18:19.772609Z"
+  kind: reread
+  status: pass
+  method: "Compared the GitHub retry paragraph with _retryable, its four call sites, github_rate_limited and the worker delay calculation. Other sections outside scope."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "codex/sta-2185"
+  at: "2027-01-02T12:18:24.321900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for repo_imports.py, _retryable, rate limit, retry-after and x-ratelimit. No matching GitHub retry rule in these notes. Did not reread unrelated sections."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/sta-2185"
+  at: "2027-01-02T12:18:24.321900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for repo_imports.py, _retryable, rate limit, retry-after and x-ratelimit. No matching GitHub retry rule in these notes. Did not reread unrelated sections."
+- note: "okf/adrs/adr-0106-default-task-names-on-upload.md"
+  by: "codex/sta-2185"
+  at: "2027-01-02T12:18:24.321900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for repo_imports.py, _retryable, rate limit, retry-after and x-ratelimit. No matching GitHub retry rule in these notes. Did not reread unrelated sections."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-2185"
+  at: "2027-01-02T12:18:24.321900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for repo_imports.py, _retryable, rate limit, retry-after and x-ratelimit. No matching GitHub retry rule in these notes. Did not reread unrelated sections."

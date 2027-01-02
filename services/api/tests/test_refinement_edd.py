@@ -612,6 +612,7 @@ async def test_github_resource_disappears_during_scan(
         ("revoked", 409),
         ("branch", 409),
         ("down", 502),
+        ("app_limit", 502),
         ("archive", 422),
     ],
 )
@@ -629,6 +630,8 @@ async def test_invalid_second_source_prevents_generation(
         connected.routes.pop("/repos/owner/repo/git/ref/heads/topic/ui")
     elif failure == "down":
         connected.routes[_ARCHIVE] = (503, PRIVATE.encode())
+    elif failure == "app_limit":
+        connected.routes[_ARCHIVE] = (429, PRIVATE.encode())
     else:
         connected.routes[_ARCHIVE] = (200, PRIVATE.encode())
     sent = {"repos": [{"repo_source_id": SECOND}, SELECTOR]}
@@ -1180,6 +1183,43 @@ async def test_public_shelf_without_an_app(boards: Boards, public_github: dict) 
         "files": {"main.py": "pass"},
         "notes": "",
     }
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "expected", "delay"),
+    [
+        (429, {}, 429, None),
+        (
+            403,
+            {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800000090"},
+            429,
+            "90",
+        ),
+        (403, {"x-ratelimit-remaining": "25", "retry-after": "60"}, 429, "60"),
+        (429, {"retry-after": PRIVATE}, 429, None),
+        (403, {"x-ratelimit-remaining": "25"}, 502, None),
+        (503, {"retry-after": "60"}, 502, None),
+    ],
+)
+async def test_public_github_throttling(
+    boards: Boards, monkeypatch: pytest.MonkeyPatch, status, headers, expected, delay
+) -> None:
+    """Give public scans a safe retry hint only for a GitHub rate limit."""
+
+    async def refuse(_transport: object, request: httpx.Request) -> httpx.Response:
+        """Simulate GitHub refusing the public metadata lookup."""
+        return httpx.Response(status, headers=headers, text=PRIVATE)
+
+    monkeypatch.setattr("time.time", lambda: 1_800_000_000)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
+    answer = await boards.ask("POST", SCAN, {"public_repo": "org/project"})
+    assert answer.status_code == expected
+    assert not boards.calls and PRIVATE not in answer.text
+    assert answer.headers.get("retry-after") == delay
+    if expected == 429:
+        detail = answer.json()["detail"]
+        assert "repo_source_id" in detail and "rate limit" in detail
+        assert (f"in {delay} seconds" if delay else "later") in detail
 
 
 async def test_public_and_connected_generation(

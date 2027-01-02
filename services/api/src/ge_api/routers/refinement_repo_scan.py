@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from math import ceil
 from typing import Annotated, Any, Self
 from urllib.parse import quote
 from uuid import UUID
@@ -21,7 +22,12 @@ from ge_api.deps import (
 )
 from ge_api.services.public_repo_scan import public_repo_name
 from ge_api.services.refinement_service import NOT_ACCEPTED
-from ge_api.services.repo_sources import RepoSourceNotFound, SourceUnavailable
+from ge_api.services.repo_sources import (
+    RepoSourceNotFound,
+    SourceUnavailable,
+    github_rate_limited,
+    github_wait,
+)
 from ge_api.services.repo_tree_scan import (
     InvalidBranch,
     InvalidBranchMetadata,
@@ -51,7 +57,7 @@ _MAX_CHARS = 8_000_000
 
 SCAN_RESPONSES: dict[int | str, dict[str, Any]] = {
     402: {"description": "The refinement service requires payment"},
-    429: {"description": "The owner or API process is busy scanning repositories"},
+    429: {"description": "Scan capacity reached or public GitHub rate limit exceeded"},
     502: {"description": "Could not read the repository from GitHub"},
     503: {"description": "GitHub App or refinement unavailable"},
 }
@@ -141,7 +147,21 @@ async def _scan(
         raise HTTPException(
             409, "The repository, branch or archive is no longer available."
         ) from None
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        if (
+            group[0].public_repo is not None
+            and isinstance(exc, httpx.HTTPStatusError)
+            and github_rate_limited(exc.response)
+        ):
+            wait = github_wait(exc.response.headers)
+            seconds = ceil(wait.total_seconds()) if wait is not None else None
+            when = f"in {seconds} seconds" if seconds is not None else "later"
+            raise HTTPException(
+                429,
+                f"Public GitHub rate limit reached. Retry {when} or use repo_source_id "
+                "for a connected repository.",
+                headers={"Retry-After": str(seconds)} if seconds is not None else None,
+            ) from None
         raise HTTPException(502, "Could not read the repository from GitHub.") from None
     except InvalidFolder:
         raise HTTPException(

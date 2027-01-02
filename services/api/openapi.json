@@ -59225,7 +59225,7 @@
             "description": "Invalid or oversized scan request, or service refusal"
           },
           "429": {
-            "description": "The owner or API process is busy scanning repositories"
+            "description": "Scan capacity reached or public GitHub rate limit exceeded"
           },
           "502": {
             "description": "Could not read the repository from GitHub"
@@ -59342,7 +59342,7 @@
             "description": "Invalid or oversized scan request, or service refusal"
           },
           "429": {
-            "description": "The owner or API process is busy scanning repositories"
+            "description": "Scan capacity reached or public GitHub rate limit exceeded"
           },
           "502": {
             "description": "Could not read the repository from GitHub"
@@ -61864,7 +61864,7 @@
             "description": "Request validation errors or a service refusal"
           },
           "429": {
-            "description": "The owner or API process is busy scanning repositories"
+            "description": "Scan capacity reached or public GitHub rate limit exceeded"
           },
           "502": {
             "description": "Could not read the repository from GitHub"
@@ -62884,7 +62884,7 @@
             "description": "Request validation errors or a service refusal"
           },
           "429": {
-            "description": "The owner or API process is busy scanning repositories"
+            "description": "Scan capacity reached or public GitHub rate limit exceeded"
           },
           "502": {
             "description": "Could not read the repository from GitHub"

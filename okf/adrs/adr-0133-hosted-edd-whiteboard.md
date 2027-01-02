@@ -119,9 +119,11 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    writer continue the open review.
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
-   refinement write. They return 429 if the owner or process is busy and 503
-   if GitHub is unconfigured. The scanner shares the archive expansion allowance
-   across the request and returns 422 if the combined archives exceed it.
+   refinement write. They return 429 if the owner or process is busy or GitHub
+   rate limits a public scan. An unconfigured GitHub App causes a 503 when
+   the request includes a connected source. The scanner shares the archive
+   expansion allowance across the request and returns 422 if the combined
+   archives exceed it.
    The app counts notes across the request before scanning. If notes alone
    exceed 8,000,000 characters, it returns 422 before looking up a connection.
    Each eligible file adds its path and text to that count. Exceeding the
