@@ -1,0 +1,9 @@
+# How an image builder starts this server; the catalogue stores it as an ordinary file.
+name = "pome-linear"
+version = "0.3.3"
+description = "Linear tools for one identity on an isolated Pome Linear service."
+# `-u` keeps each JSON-RPC answer from waiting in Python's output buffer.
+run = "python3 -u server.py"
+system_packages = []
+install = []
+# No [env]: POME_LINEAR_URL and POME_LINEAR_TOKEN are set per trial and per seat.

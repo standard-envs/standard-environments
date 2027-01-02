@@ -1,0 +1,35 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-2173-pome-linear-package"
+  at: "2027-01-02T08:35:31.438939Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because root pyproject.toml changed. Searched both notes for pyproject, workspace, testpaths and exclude and read the matched lines: they cover dependency pins, the uv cutoff and the measured Pants pilot, not workspace exclude or testpaths. The rest of both notes was not read."
+  details: "Root pyproject.toml excludes packages/mcp-servers from the uv workspace and adds its tests to testpaths; no pin or cutoff changed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-2173-pome-linear-package"
+  at: "2027-01-02T08:35:31.438939Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because root pyproject.toml changed. Searched both notes for pyproject, workspace, testpaths and exclude and read the matched lines: they cover dependency pins, the uv cutoff and the measured Pants pilot, not workspace exclude or testpaths. The rest of both notes was not read."
+  details: "Root pyproject.toml excludes packages/mcp-servers from the uv workspace and adds its tests to testpaths; no pin or cutoff changed."
+- note: "okf/adrs/adr-0139-isolated-linear-and-github-mcp-packages.md"
+  by: "claude/sta-2173-pome-linear-package"
+  at: "2027-01-02T08:58:18.868728Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked the adapter statements against server.py (tool table, NoRedirect, setting, service_url, project_issues, dispatch), seed_reset.py and component.toml. Checked Pome's HTTP-only transport, strict list_issues input and run-time tool registration in @pome-sh/twin-linear 0.3.3's source, and the npm deprecation in the registry. The Trace to Skill stdio limit is taken from the STA-1031 research, not re-read here. The GitHub package does not exist yet."
+  details: "New ADR for isolated MCP catalogue packages kept as stdio adapters."
+- note: "okf/adrs/adr-0139-isolated-linear-and-github-mcp-packages.md"
+  by: "claude/sta-2173-pome-linear-package"
+  at: "2027-01-02T10:09:45.299149Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note again after one bullet changed. Checked that bullet against OPENER, NoRedirect and service_url in server.py, and a test that sets a dead proxy and a redirect. The other statements were checked earlier today and their code did not change. Not re-read: Pome's source and the STA-1031 research."
+  details: "The adapter rule now also says proxy settings are ignored."
+- note: "okf/adrs/adr-0139-isolated-linear-and-github-mcp-packages.md"
+  by: "claude/sta-2173-pome-linear-package"
+  at: "2027-01-02T11:56:29.291975Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note again after the paging sentences changed. Checked them against project_issues in server.py, its paging test, and a timed listing of 1,000 and 5,000 issues on real Pome 0.3.3. The other statements were checked earlier today. Not re-read: Pome's other source and the STA-1031 research."
+  details: "Says when the project filter stops reading, and that its cursor keeps the place."
