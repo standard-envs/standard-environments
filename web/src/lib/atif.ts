@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * ATIF → view model. Pure, synchronous, and the only place trajectory shape
@@ -1304,18 +1305,66 @@ interface TrajectoryDraft {
   readonly tree: EventTree;
 }
 
-/** Whether *value* is absent or a list holding only JSON objects. */
-function isObjectList(value: unknown): boolean {
-  return value == null || (Array.isArray(value) && value.every((item) => asObject(item) !== null));
-}
-
-/** Whether *event* has nonempty string ids and exactly one payload, or a rewind alone. */
-function isUsable(event: AtifV2Event): boolean {
+const nonEmptyString = z.string().min(1);
+const jsonObject = z.object({}).passthrough();
+const canonicalSchema: z.ZodType<AtifV2CanonicalAction> = z.lazy(() =>
+  z.object({ multi: z.object({ actions: z.array(canonicalSchema).nullish() }).passthrough().nullish() }).passthrough(),
+);
+const contentPartSchema = z.object({
+  type: z.string().nullish(),
+  text: z.string().nullish(),
+  action_id: z.string().nullish(),
+  reasoning: z.object({ text: z.string().nullish() }).passthrough().nullish(),
+  source: z.object({ media_type: z.string().nullish() }).passthrough().nullish(),
+  data: jsonObject.nullish(),
+}).passthrough();
+const actionSchema = z.object({
+  action_id: nonEmptyString,
+  name: z.string().nullish(),
+  parent_action_id: z.string().nullish(),
+  errored: z.boolean().nullish(),
+  error: jsonObject.nullish(),
+  approval: jsonObject.nullish(),
+  start_time: z.string().nullish(),
+  end_time: z.string().nullish(),
+  event_ids: z.array(z.string()).nullish(),
+  output: z.array(contentPartSchema).nullish(),
+  canonical: canonicalSchema.nullish(),
+  metrics: jsonObject.nullish(),
+}).passthrough();
+const stepSchema = z.object({
+  source: z.string(),
+  step_id: z.union([z.number(), z.string()]).nullish(),
+  event_ids: z.array(z.string()).nullish(),
+  start_time: z.string().nullish(),
+  end_time: z.string().nullish(),
+  stop_reason: z.string().nullish(),
+  content: z.array(contentPartSchema).nullish(),
+  actions: z.array(actionSchema).nullish(),
+  citations: z.array(jsonObject).nullish(),
+  compaction: jsonObject.nullish(),
+  metrics: jsonObject.nullish(),
+}).passthrough();
+const eventSchema = z.object({
+  event_id: nonEmptyString,
+  timestamp: nonEmptyString,
+  response_id: z.string().nullish(),
+  branch: jsonObject.nullish(),
+  session: jsonObject.nullish(),
+  trajectory: jsonObject.nullish(),
+  step: stepSchema.nullish(),
+  action: actionSchema.nullish(),
+}).passthrough().refine((event) => {
   const payloads = [event.session, event.trajectory, event.step, event.action].filter((payload) => payload != null).length;
-  const eventOk = typeof event.event_id === "string" && event.event_id.length > 0;
-  const actionOk = event.action == null || (typeof event.action.action_id === "string" && event.action.action_id.length > 0);
-  return eventOk && (payloads === 1 || (payloads === 0 && event.branch != null)) && actionOk;
-}
+  return payloads === 1 || (payloads === 0 && event.branch != null);
+});
+const v2PayloadSchemas: Readonly<Record<string, z.ZodType>> = {
+  event: eventSchema,
+  session: jsonObject,
+  trajectory: jsonObject,
+  step: stepSchema,
+  extension: jsonObject,
+};
 
 /** Read a v2 document line by line; a line that is no usable record is listed and the rest still read. */
 function readV2(body: string) {
@@ -1326,13 +1375,12 @@ function readV2(body: string) {
   /** Take one record, or say it cannot be used. */
   const take = (line: Json): boolean => {
     const type = String(line.type);
-    // Review, shown invalid: `meta` and unknown minor-version record types are skipped rather than marked unread.
-    if (!["event", "session", "trajectory", "step", "extension"].includes(type)) return "type" in line;
+    // `meta` and unknown minor-version record types are skipped rather than marked unread.
+    const schema = Object.hasOwn(v2PayloadSchemas, type) ? v2PayloadSchemas[type] : undefined;
+    if (!schema) return "type" in line;
     const payload = asObject(line[type]);
-    const event = type === "event" ? (payload as AtifV2Event | null) : null;
-    if (!payload || (event && !isUsable(event))) return false;
-    const stepPayload = type === "step" ? payload : asObject(event?.step);
-    if (stepPayload && !isObjectList(stepPayload.content)) return false;
+    if (!payload || !schema.safeParse(payload).success) return false;
+    const event = type === "event" ? (payload as AtifV2Event) : null;
     if (type === "extension") return extensions.push(payload as unknown as AtifV2Extension) > 0;
     const session = type === "session" ? payload : asObject(event?.session);
     const [sessionId, id] = [asText(line.session_id), asText(line.trajectory_id)];

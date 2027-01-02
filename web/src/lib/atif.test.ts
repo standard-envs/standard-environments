@@ -1130,10 +1130,17 @@ describe("normalizeAtif on v2", () => {
       { type: "step", trajectory_id: "t" },
       { type: "step", trajectory_id: "t", step: { step_id: 2, source: "agent", content: [null] } },
       eventLine(2, { step: { source: "agent", content: [null] } }),
+      eventLine(3, { step: { source: "agent", actions: [null] } }),
+      { type: "step", trajectory_id: "t", step: { step_id: 3, source: "agent", actions: [null] } },
+      eventLine(4, { action: { action_id: "a1", output: [null] } }),
+      eventLine(5, { step: { source: "agent", actions: [{ action_id: "a2", output: [null] }] } }),
+      eventLine(6, { action: { action_id: "a3", canonical: { multi: { actions: [null] } } } }),
+      eventLine(7, { timestamp: "", step: { source: "agent", content: [{ text: "empty-ts" }] } }),
+      { type: "event", session_id: "s", trajectory_id: "t", event: { event_id: "e8", step: { source: "agent", content: [{ text: "no-ts" }] } } },
     );
     const { trajectories: [run], unreadLines } = normalizeAtif(`${text}{"type":"ev`);
     expect(run.steps.map((step) => step.message)).toEqual(["hi"]);
-    expect(unreadLines).toEqual([4, 5, 6, 7]);
+    expect(unreadLines).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   });
 });
 
