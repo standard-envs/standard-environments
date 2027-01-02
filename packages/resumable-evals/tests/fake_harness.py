@@ -59,7 +59,10 @@ class Mcp:
         msg = self.request("tools/call", {"name": name, "arguments": arguments or {}})
         if "error" in msg:
             return msg["error"]["message"], True
-        return msg["result"]["content"][0]["text"], False
+        result = msg[
+            "result"
+        ]  # a tool's own failure is isError, as Claude Code reads it
+        return result["content"][0]["text"], bool(result.get("isError"))
 
 
 def model(messages):

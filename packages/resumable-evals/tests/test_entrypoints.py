@@ -143,3 +143,27 @@ def test_the_example_counter_server_answers_non_object_arguments(tmp_path):
     assert replies[1]["result"]["content"][0]["text"] == "1"  # null: no arguments
     assert replies[2]["error"]["code"] == -32602
     assert replies[3]["result"]["content"][0]["text"] == "3"
+
+
+def test_the_example_counter_server_answers_a_call_without_object_params(tmp_path):
+    """Missing or non-object ``params`` get -32602, and the server goes on serving."""
+    calls = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["incr"]},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "incr", "arguments": {"by": 2}},
+        },
+    ]
+    done = subprocess.run(
+        [sys.executable, str(COUNTER), str(tmp_path)],
+        input="".join(json.dumps(c) + "\n" for c in calls),
+        capture_output=True,
+        text=True,
+    )
+    replies = [json.loads(line) for line in done.stdout.splitlines()]
+    assert [r["id"] for r in replies] == [1, 2, 3], done.stderr
+    assert [r.get("error", {}).get("code") for r in replies[:2]] == [-32602, -32602]
+    assert replies[2]["result"]["content"][0]["text"] == "2"

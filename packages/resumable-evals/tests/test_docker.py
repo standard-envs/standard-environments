@@ -1003,6 +1003,23 @@ def test_the_random_device_opened_for_writing_is_the_real_device(image):
     assert shim_run(image, script) == "1\n1 4\n"
 
 
+def test_a_pinned_device_open_that_fails_is_an_error_not_the_real_device(image):
+    """With one descriptor left the device's pipe cannot be made; the open fails with
+    EMFILE instead of quietly returning the unpinned device."""
+    script = (
+        "import errno, os, resource\n"
+        "free = os.open('/dev/null', os.O_RDONLY)\n"
+        "os.close(free)\n"
+        "resource.setrlimit(resource.RLIMIT_NOFILE, (free + 1, free + 1))\n"
+        "try:\n"
+        "    os.open('/dev/urandom', os.O_RDONLY)\n"
+        "    print('opened')\n"
+        "except OSError as e:\n"
+        "    print(errno.errorcode[e.errno])"
+    )
+    assert shim_run(image, script) == "EMFILE\n"
+
+
 def test_a_watched_path_through_a_replaced_symlink_is_watched_again(waiter_box):
     """A symlinked ancestor swapped atomically to a new tree sends the old target no
     event; the waiter watches the link itself too and follows the new one."""

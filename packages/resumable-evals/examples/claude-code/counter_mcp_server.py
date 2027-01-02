@@ -59,12 +59,15 @@ for line in sys.stdin:
         }
     elif method == "tools/call":
         try:
-            args = msg["params"].get("arguments")
+            params = msg.get("params")
+            if not isinstance(params, dict):
+                raise TypeError(f"params must be an object, not {params!r}")
+            args = params.get("arguments")
             if args is None:  # only a missing or null value means no arguments
                 args = {}
             if not isinstance(args, dict):
                 raise TypeError(f"arguments must be an object, not {args!r}")
-            result = call(msg["params"]["name"], args)
+            result = call(params.get("name"), args)
         # Review, shown invalid: protocol 2025-06-18, which this server speaks, lists
         # invalid arguments as a JSON-RPC protocol error (-32602), not an isError one.
         except (ValueError, TypeError) as bad:

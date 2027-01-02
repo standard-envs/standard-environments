@@ -355,11 +355,12 @@ static void *feeder(void *arg) {
     return NULL;
 }
 
-/* Returns a readable fd, or -2 if not pinned (caller opens the real device). */
+/* Returns a readable fd; -2 if not pinned (caller opens the real device); -1 with
+ * errno when a pinned open fails, so replay never silently reads the real device. */
 static int random_dev_fd(int flags) {
     if ((flags & O_ACCMODE) != O_RDONLY) return -2;  /* writes go to the real device */
     struct device *d = malloc(sizeof *d);
-    if (!d) return -2;
+    if (!d) { errno = ENOMEM; return -1; }
     pthread_mutex_lock(&lock);
     if (state == UNINIT) init_stream();
     int pinned = state == PINNED;
@@ -370,7 +371,7 @@ static int random_dev_fd(int flags) {
     pthread_mutex_unlock(&lock);
     if (!pinned) { free(d); return -2; }
     int p[2];
-    if (pipe2(p, O_CLOEXEC) != 0) { free(d); return -2; }
+    if (pipe2(p, O_CLOEXEC) != 0) { int err = errno; free(d); errno = err; return -1; }
     d->fd = p[1];
     if (!(flags & O_CLOEXEC)) fcntl(p[0], F_SETFD, 0);
     /* Like the device, a read never fails for want of bytes: the pipe is full when
@@ -390,7 +391,7 @@ static int random_dev_fd(int flags) {
     pthread_t th;
     int rc = pthread_create(&th, NULL, feeder, d);
     pthread_sigmask(SIG_SETMASK, &old, NULL);
-    if (rc != 0) { close(p[0]); close(p[1]); free(d); return -2; }
+    if (rc != 0) { close(p[0]); close(p[1]); free(d); errno = rc; return -1; }
     pthread_detach(th);
     return p[0];
 }
@@ -437,6 +438,7 @@ int openat64(int dirfd, const char *path, int flags, ...) {
 
 /* The pipe as a stream; closed if fdopen fails, or every failure would leak it. */
 static FILE *pipe_stream(int fd) {
+    if (fd < 0) return NULL;  /* the pinned open failed; errno says why */
     FILE *f = fdopen(fd, "r");
     if (!f) { int err = errno; close(fd); errno = err; }
     return f;

@@ -14,8 +14,11 @@ state = Path(sys.argv[1]) / "counter"
 def call(name, args):
     """Run tool ``name`` with ``args`` and return its MCP result."""
     if name == "incr":
+        by = args.get("by", 1)
+        if not isinstance(by, int) or isinstance(by, bool):
+            raise TypeError(f"by must be an integer, not {by!r}")
         n = int(state.read_text()) if state.exists() else 0
-        n += args.get("by", 1)
+        n += by
         state.write_text(str(n))
         return {"content": [{"type": "text", "text": str(n)}]}
     if name == "echo":
@@ -51,15 +54,19 @@ for line in sys.stdin:
                 },
             ]
         }
-    elif method == "tools/call" and not isinstance(msg.get("params"), dict):
-        error = {"code": -32602, "message": "params must be an object"}
-        sys.stdout.write(
-            json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": error}) + "\n"
-        )
-        sys.stdout.flush()
-        continue
     elif method == "tools/call":
-        result = call(msg["params"]["name"], msg["params"].get("arguments", {}))
+        params = msg.get("params")
+        try:
+            if not isinstance(params, dict):
+                raise TypeError("params must be an object")
+            result = call(params.get("name"), params.get("arguments") or {})
+        except (ValueError, TypeError) as bad:  # MCP's invalid-params answer
+            error = {"code": -32602, "message": str(bad)}
+            sys.stdout.write(
+                json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": error}) + "\n"
+            )
+            sys.stdout.flush()
+            continue
     else:
         result = {}
     sys.stdout.write(

@@ -288,3 +288,26 @@ def test_a_closed_proxy_records_no_late_reply(tmp_path):
         proxy.server.kill()
         proxy.server.wait()
     assert Recording(rec.path).events == [] and out.getvalue() == b""
+
+
+def test_a_call_recorded_without_params_does_not_match_one_with_empty_params(tmp_path):
+    """Omitted params and ``{}`` are different calls, so the replay refuses the second
+    before running it."""
+    rec = tmp_path / "fake.jsonl"
+    bare = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
+    code, r = session(rec, tmp_path / "run1", init() + [bare])
+    assert code == 0 and r[1]["error"]["code"] == -32602
+    empty = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {}}
+    code, r = session(rec, tmp_path / "run2", init() + [empty])
+    assert code == DIVERGED_EXIT and "request differs" in r[1]["error"]["message"]
+
+
+def test_the_fake_server_refuses_a_non_integer_increment_and_goes_on(tmp_path):
+    """``by`` must be an integer: anything else gets -32602 and leaves the count."""
+    code, r = session(
+        tmp_path / "fake.jsonl",
+        tmp_path / "run1",
+        init() + [tool(1, "incr", by=1.5), tool(2, "incr", by="x"), tool(3, "incr")],
+    )
+    assert code == 0 and [r[i]["error"]["code"] for i in (1, 2)] == [-32602, -32602]
+    assert text(r[3]) == "1"

@@ -514,6 +514,9 @@ class ModelProxy:
                 if self.clock and "t" in event.meta:
                     self.clock.pin(event.meta["t"])
                 if not self.cursor.model_window() and self._live_since is None:
+                    # Review, shown invalid: the tools after this reply are charged
+                    # once, as the crashed attempt's time past its last recorded reply
+                    # was never saved; so replaying them here is not a second charge.
                     # the last replayed reply: the agent works live from here
                     self._go_live()
             return (

@@ -291,3 +291,10 @@
   status: pass
   method: "Review round 23: read the attempt-end paragraph against ModelProxy._messages (closed check before probing and forwarding) and the Tests paragraph against tests/ (129 unmarked items, 32 docker-marked). The rest of the note was not re-read."
   details: "A queued model request after close is not forwarded."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T03:02:56.363806Z"
+  kind: reread
+  status: pass
+  method: "Review round 24: read the Tests paragraph against tests/ (132 unmarked items, 33 docker-marked). The rest of the note was not re-read."
+  details: "Test counts 132 and 33."

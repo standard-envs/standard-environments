@@ -49,9 +49,9 @@ DIVERGED_EXIT = 3
 
 def tool_request(params: Any) -> Any:
     """What identifies a tool call: its params minus ``_meta`` (progress tokens and
-    other per-session ids); params that are not an object, as sent."""
-    if not isinstance(params, dict):
-        return {} if params is None else params  # the server answers it
+    other per-session ids); params that are not an object (or none), as sent."""
+    if not isinstance(params, dict):  # null or missing too: the server answers it
+        return params
     return {k: v for k, v in params.items() if k != "_meta"}
 
 
