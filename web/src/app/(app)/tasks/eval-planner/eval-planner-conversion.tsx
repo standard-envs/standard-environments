@@ -80,8 +80,10 @@ const QUALITY_BADGE = new Map<string, readonly [Tone, string]>([
   ["domain_only", ["neutral", "Narrow domain"]], ["schema_only", ["err", "Schema only"]], ["unusable", ["err", "Stub"]],
 ]);
 const NOTE_KIND_LABELS = new Map<string, string>([
-  ["replace_behavior", "Replace behavior"], ["expected_state", "Expected state"],
-  ["state_grabber", "State grabber"], ["wiring", "Wiring"],
+  ["replace_behavior", "Replace behavior"],
+  ["expected_state", "Expected state"],
+  ["state_grabber", "State grabber"],
+  ["wiring", "Wiring"],
 ]);
 const REUSED_RESOLUTIONS = new Set(["reuse_emulator", "reuse_gym_component"]);
 const CONTAINER_RESOLUTIONS = new Set(["keep_real_container", "runtime_boundary"]);
@@ -464,19 +466,13 @@ export function EvalPlannerConversion({
 
   /** Dispatch candidate selection to the parent callback or built-in write helper. */
   function handleOverride(nodeId: string, candidate: ConversionCandidate) {
-    if (onOverrideMatch) {
-      onOverrideMatch(nodeId, candidate);
-    } else if (canWrite) {
-      void saveOverride(nodeId, candidate.id);
-    }
+    if (onOverrideMatch) onOverrideMatch(nodeId, candidate);
+    else if (canWrite) void saveOverride(nodeId, candidate.id);
   }
   /** Dispatch fidelity change to the parent callback or built-in write helper. */
   function handleFidelity(nodeId: string, fidelity: FidelityChoice) {
-    if (onApplyScope) {
-      onApplyScope({ fidelity_overrides: { [nodeId]: fidelity } });
-    } else if (canWrite) {
-      void saveFidelity(nodeId, fidelity);
-    }
+    if (onApplyScope) onApplyScope({ fidelity_overrides: { [nodeId]: fidelity } });
+    else if (canWrite) void saveFidelity(nodeId, fidelity);
   }
   /** Replay the failed update, convert, or scope request verbatim. */
   function handleRetry() {
