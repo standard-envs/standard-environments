@@ -82,7 +82,8 @@ class Pome:
             message = "Missing required Linear scope: comments:create"
             return tool_result({"message": message}, error=True)
         if name == "list_issues":
-            if unknown := arguments.keys() - {"team", "state", "limit", "cursor"}:
+            known = {"team", "assignee", "state", "limit", "cursor", "query"}
+            if unknown := arguments.keys() - known:
                 message = f"Unrecognized key: {sorted(unknown)}"
                 return tool_result({"message": message}, error=True)
             start = int(arguments.get("cursor", 0))
@@ -132,7 +133,8 @@ def test_list_issues_project_filter_pages_and_limits(server, monkeypatch):
     pome = Pome(mixed_issues())
     monkeypatch.setattr(server, "OPENER", pome)
 
-    arguments = {"project": "Alpha", "team": "ENG", "limit": 2}
+    filters = {"team": "ENG", "assignee": "me", "state": "Todo", "query": "task"}
+    arguments = {"project": "Alpha", "limit": 2} | filters
     first = call(server, "list_issues", arguments)["structuredContent"]
     assert [issue["id"] for issue in first["issues"]] == ["i1", "i4"]
     rest = call(server, "list_issues", arguments | {"cursor": first["cursor"]})
@@ -142,7 +144,8 @@ def test_list_issues_project_filter_pages_and_limits(server, monkeypatch):
     assert json.loads(rest["content"][0]["text"]) == rest["structuredContent"]
 
     sent = pome.sent("list_issues")
-    assert all(args["team"] == "ENG" and "project" not in args for args in sent)
+    assert [args.keys() - {"limit", "cursor"} for args in sent] == [set(filters)] * 4
+    assert all(args.items() >= filters.items() for args in sent)
 
 
 @pytest.mark.parametrize("upstream", [1, 2, 3, 5])
