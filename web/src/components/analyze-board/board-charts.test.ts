@@ -981,7 +981,7 @@ it("uses the paper palette for stacked time and tool series", () => {
   };
   const configs = ["c0", "c1"].flatMap((id) => ["agent_execution_seconds", "wall_seconds"].map((key) => configRow(key, id, 30)));
   expect(fills("t-split", patched({ configs }))).toMatchObject({ "Agent working": "#123456" });
-  expect(fills("b-mix", readers(["codex", "codex", "codex"]))).toMatchObject({ Read: "#123456", Run: "#345678", Edit: "#567890" });
+  expect(fills("b-mix", readers(["codex", "codex", "codex"]))).toMatchObject({ Read: "#123456", Run: "#678901", Edit: "#567890" });
 });
 
 it("orders Tool mix by read share on a one-harness board and as the lineup stands on a mixed one", () => {

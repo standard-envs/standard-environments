@@ -27,7 +27,7 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useReportFallback } from "@/lib/page-reads";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
-/** Charts and their lineup stay on light paper in both app themes. */
+/** Charts stay on light paper in both app themes. */
 const PAPER = "paper rounded-xl p-5";
 
 /** Below the desktop width the cards stack, and an open lineup pinned over them covers most of a phone. */
@@ -72,14 +72,18 @@ function useCollapsedLineup(userId: string) {
 /** A small (i) that shows what a chart's metric is and why it matters; none when there is no text. */
 function Info({ m, infoKey, detail }: { m: Model; infoKey: string; detail?: string }) {
   const w = whatWhy(m, infoKey), tip = useId(), note = detail ? say(m, detail) : "";
-  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const open = hovered || focused;
   const anchor = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) return;
+    /** Dismiss until the next hover, focus or activation. */
+    const dismiss = () => { setHovered(false); setFocused(false); };
     /** Escape also dismisses help opened by hovering while focus is elsewhere. */
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") dismiss(); };
     /** Leave clicks inside the explanation alone. */
-    const outside = (event: MouseEvent) => { if (!anchor.current?.contains(event.target as Node)) setOpen(false); };
+    const outside = (event: MouseEvent) => { if (!anchor.current?.contains(event.target as Node)) dismiss(); };
     document.addEventListener("keydown", escape);
     document.addEventListener("click", outside, true);
     return () => {
@@ -89,9 +93,9 @@ function Info({ m, infoKey, detail }: { m: Model; infoKey: string; detail?: stri
   }, [open]);
   if (!w.what && !w.why && !note) return null;
   return <span ref={anchor} className="relative ml-1.5 inline-block align-middle max-sm:static"
-    onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
     <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip}
-      onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={() => setOpen(false)}
+      onFocus={() => setFocused(true)} onClick={() => setFocused(true)} onBlur={() => setFocused(false)}
       className="h-6 w-6 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
     <span id={tip} role="tooltip" hidden={!open} className="absolute left-0 top-full z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg max-sm:inset-x-0 max-sm:top-full max-sm:w-auto">
       {w.what ? <><b className="block">What it is</b><span className="mb-2 block text-muted">{w.what}</span></> : null}
@@ -696,7 +700,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const foldedSectorIds = new Set(detailedSectors.map(({ sector }) => sector.id));
   const foldedCards = CARDS.filter((c) => !foldedSectorIds.has(c.sector) && c.detailed && hasCard(c));
   const addConfigurationLabel = team ? "+ Add configuration" : say(m, "+ Add run group");
-  const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out.")} Open {addConfigurationLabel} and press Space on a checkbox to change the lineup. Hover or focus (i) for chart details.</p>;
+  const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out.")} {collapsed ? "Expand the lineup for keyboard controls." : `Open ${addConfigurationLabel} and press Space on a checkbox to change the lineup.`} Hover or focus (i) for chart details.</p>;
   /** Below the desktop width a sector link shows only in the open lineup: close and re-measure before the jump. */
   const clearForJump = () => {
     if (!narrow) return;
@@ -735,7 +739,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     {noRunGroup ? null : attention?.(m, read.data.computed_at)}
 
     {noRunGroup ? null : <>
-    <section ref={lineupElement} aria-label={selectedLabel} style={{ top: offsets.header }} data-theme="light" className={`${PAPER} sticky z-10 space-y-2`}>
+    <section ref={lineupElement} aria-label={selectedLabel} style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded-xl border border-border-soft border-b-field-border bg-panel p-3">
       <div className={`flex justify-between gap-2 ${oneLine ? "items-center" : "items-start"}`}>
         {oneLine ? <span className="min-w-0 text-sm text-text">{held}</span> : collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">{selectedLabel}</span>}
         <button type="button" aria-expanded={!collapsed} aria-controls={lineupControls} onClick={toggleCollapsed}

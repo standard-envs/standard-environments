@@ -413,14 +413,15 @@ it("draws no board for a group still building, and asks REST for none", async ()
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
 
-it("puts charts and the lineup on light paper with pill controls", async () => {
+it("puts charts on light paper and keeps the sticky lineup compact", async () => {
   serve();
   mount([row(A), row(B)]);
   const card = (await screen.findByRole("img", { name: "Reward against cost" })).closest("article")!;
-  for (const surface of [card, screen.getByRole("region", { name: "Lineup" })]) {
-    expect(surface).toHaveAttribute("data-theme", "light");
-    expect(surface).toHaveClass("paper", "rounded-xl", "p-5");
-  }
+  expect(card).toHaveAttribute("data-theme", "light");
+  expect(card).toHaveClass("paper", "rounded-xl", "p-5");
+  const lineup = screen.getByRole("region", { name: "Lineup" });
+  expect(lineup).not.toHaveAttribute("data-theme");
+  expect(lineup).toHaveClass("bg-panel", "p-3", "border-b-field-border");
   expect(within(card).getByRole("button", { name: "All" })).toHaveClass("rounded-full");
 });
 
@@ -450,6 +451,32 @@ it("dismisses chart help on Escape and outside click and lets the reader reopen 
   fireEvent.click(document.body);
   expect(tip).not.toBeVisible();
   expect(button).toHaveClass("h-6", "w-6");
+});
+
+it("keeps help open when the pointer leaves a focused trigger", async () => {
+  serve();
+  mount([row(A)]);
+  const [button] = await screen.findAllByRole("button", { name: /^About / });
+  const tip = document.getElementById(button.getAttribute("aria-describedby")!)!;
+  fireEvent.focus(button);
+  fireEvent.mouseEnter(button);
+  fireEvent.mouseLeave(button);
+  expect(tip).toBeVisible();
+  fireEvent.blur(button);
+  expect(tip).not.toBeVisible();
+});
+
+it("keeps help open when clicking inside the explanation until the pointer leaves", async () => {
+  const user = userEvent.setup();
+  serve();
+  mount([row(A)]);
+  const [button] = await screen.findAllByRole("button", { name: /^About / });
+  const tip = document.getElementById(button.getAttribute("aria-describedby")!)!;
+  await user.click(button);
+  await user.click(tip);
+  expect(tip).toBeVisible();
+  await user.unhover(tip);
+  expect(tip).not.toBeVisible();
 });
 
 it("points keyboard users to the lineup picker and toggles a run group with Space", async () => {
@@ -1389,6 +1416,7 @@ it("collapses the lineup without losing its picker, actions, selection or chart 
   const expand = screen.getByRole("button", { name: "Expand lineup" });
   expect(expand.getAttribute("aria-expanded")).toBe("false");
   expect(expand.parentElement?.textContent).toContain("Click a run group's mark or name");
+  expect(expand.parentElement?.textContent).not.toContain("+ Add run group");
   expect(within(screen.getByRole("region", { name: "Lineup" })).queryByText("Lineup")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Expand lineup" }));
   expect(controls.hidden).toBe(false);
