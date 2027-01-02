@@ -19,8 +19,9 @@ from ge_core.github_app import (
 
 def public_repo_name(value: str) -> str:
     """Normalize a GitHub HTTPS URL or owner/name for grouping and API lookup."""
-    name = value.removeprefix("https://github.com/").removesuffix("/")
-    if name.endswith(".git") and not name.endswith("/.git"):
+    prefix = "https://github.com/"
+    name = value.removeprefix(prefix).removesuffix("/")
+    if value.startswith(prefix) and not name.endswith("/.git"):
         name = name.removesuffix(".git")
     owner, _, repo = name.partition("/")
     if (

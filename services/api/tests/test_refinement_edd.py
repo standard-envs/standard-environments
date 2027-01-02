@@ -1287,3 +1287,16 @@ async def test_scan_diagnostics(
     assert answer.status_code == 422 and not boards.calls
     assert reason in answer.json()["detail"].lower()
     assert PRIVATE not in answer.text
+
+
+def test_bare_repository_name_preserves_git_suffix() -> None:
+    """Keep a literal owner/repo distinct from a clone URL naming another repo."""
+    request = refinement_edd.GenerateBoard.model_validate(
+        {
+            "repos": [
+                {"public_repo": "Org/Project.git", "folder": "app"},
+                {"public_repo": "https://github.com/Org/Project.git", "folder": "cli"},
+            ]
+        }
+    )
+    assert [repo.source for repo in request.repos] == ["org/project.git", "org/project"]
