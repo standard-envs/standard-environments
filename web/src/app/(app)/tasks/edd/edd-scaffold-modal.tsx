@@ -6,21 +6,28 @@ import { useState } from "react";
 
 import { Chip } from "@/components/ui/chip";
 import { Failure } from "@/components/workflow-refinement";
-import { previewEddScaffold, validateEddBoard } from "@/data/edd-client";
+import { type EddBoard, previewEddScaffold, validateEddBoard } from "@/data/edd-client";
+import { evalArtifactPullCommand } from "@/data/refinement-client";
 
+import { EddSavedLink } from "./edd-library";
 import { EddPaperMarkdown } from "./edd-paper-markdown";
 import {
-  copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL, eddErrorMessage, eddPreviewKeys,
+  boardArtifact, copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL, eddErrorMessage, eddPreviewKeys,
   formatBytes, humanToken, parsePortBase, parseScaffoldPreview, parseValidation, toneForStatus,
 } from "./edd-types";
 
 /** Validate & Scaffold Preview dialog using preview keys isolated from live board invalidation. */
-export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string; boardId: string; onClose: () => void }) {
+export function EddScaffoldModal({
+  userId, boardId, board, boardError = false, repoBusy = false, onOpenSave, onClose,
+}: {
+  userId: string; boardId: string; board?: EddBoard; boardError?: boolean; repoBusy?: boolean; onOpenSave?: () => void; onClose: () => void;
+}) {
   const [portInput, setPortInput] = useState("");
   const [port, setPort] = useState<number | null>(null);
   const [portError, setPortError] = useState<string>();
-  const [copiedKey, setCopiedKey] = useState<"prompt" | "cli" | null>(null);
-  const pullCmd = `se eval pull edd ${boardId}`;
+  const [copied, setCopied] = useState<{ key: "prompt" | "cli"; text: string } | null>(null);
+  const artifact = board ? boardArtifact(board) : null;
+  const pullCmd = artifact ? evalArtifactPullCommand("edd", artifact.id, artifact.revision) : null;
 
   const validateQuery = useQuery({
     queryKey: eddPreviewKeys.validate(userId, boardId, port),
@@ -39,14 +46,14 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
     setPortError(parsed.error);
     if (parsed.error) return;
     const next = parsed.value ?? null;
-    if (next !== port || target === "scaffold") setCopiedKey(null);
+    if (next !== port || target === "scaffold") setCopied(null);
     if (next !== port) setPort(next);
     else void (target === "validate" ? validateQuery : scaffoldQuery).refetch();
   }
 
-  /** Copy *text* and mark the pressed button until refreshed or closed. */
+  /** Copy *text* and mark the pressed button until refreshed, changed, or closed. */
   async function handleCopy(key: "prompt" | "cli", text: string) {
-    if (await copyToClipboard(text)) setCopiedKey(key);
+    if (await copyToClipboard(text)) setCopied({ key, text });
   }
 
   const parsedVal = validateQuery.data ? parseValidation(validateQuery.data) : undefined;
@@ -110,12 +117,32 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
           <section aria-label="Pull with CLI" className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-[13px] font-semibold text-text">Pull locally with CLI</h3>
-              <button type="button" className="button-secondary gap-1.5" onClick={() => void handleCopy("cli", pullCmd)}>
-                {copiedKey === "cli" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-                {copiedKey === "cli" ? "Copied" : "Copy command"}
-              </button>
+              {pullCmd && board ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <EddSavedLink board={board} />
+                  <button type="button" className="button-secondary gap-1.5" onClick={() => void handleCopy("cli", pullCmd)}>
+                    {copied?.key === "cli" && copied.text === pullCmd ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+                    {copied?.key === "cli" && copied.text === pullCmd ? "Copied" : "Copy command"}
+                  </button>
+                </div>
+              ) : board && onOpenSave ? (
+                <button type="button" className="button-secondary" disabled={repoBusy} onClick={onOpenSave}>
+                  Save to library
+                </button>
+              ) : null}
             </div>
-            <pre className="overflow-x-auto rounded-lg bg-bg px-3 py-2 font-mono text-[12px] text-text"><code>{pullCmd}</code></pre>
+            {pullCmd ? (
+              <pre className="overflow-x-auto rounded-lg bg-bg px-3 py-2 font-mono text-[12px] text-text"><code>{pullCmd}</code></pre>
+            ) : board ? (
+              <>
+                <p className="text-[12px] text-muted">Save this board to the Eval library first to get a revision-pinned CLI pull command.</p>
+                {repoBusy ? <p role="status" className="text-[12px] text-muted">Wait for the repository update to finish.</p> : null}
+              </>
+            ) : boardError ? (
+              <p className="text-[12px] text-muted">Could not verify whether this board is saved to the Eval library.</p>
+            ) : (
+              <p role="status" className="font-mono text-[11px] text-faint">Checking saved artifact status…</p>
+            )}
           </section>
 
           <section aria-label="Scaffold preview" className="grid min-w-0 gap-3">
@@ -173,8 +200,8 @@ export function EddScaffoldModal({ userId, boardId, onClose }: { userId: string;
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h4 className={EDD_LABEL}>SEED_AGENT_PROMPT.md</h4>
                       <button type="button" className="button-secondary gap-1.5" onClick={() => void handleCopy("prompt", scaffold.seedPromptMarkdown)}>
-                        {copiedKey === "prompt" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-                        {copiedKey === "prompt" ? "Copied" : "Copy prompt"}
+                        {copied?.key === "prompt" && copied.text === scaffold.seedPromptMarkdown ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+                        {copied?.key === "prompt" && copied.text === scaffold.seedPromptMarkdown ? "Copied" : "Copy prompt"}
                       </button>
                     </div>
                     <EddPaperMarkdown markdown={scaffold.seedPromptMarkdown} />

@@ -78,6 +78,9 @@ It also explains how to review the GitHub selections for **Generate board from r
 and recover from a failed lookup or a changed selection (STA-2116).
 The Repositories paragraph documents the optional **Subfolder** input, blank omission,
 nested slashes and spaces, and invalid path refusals (STA-2119).
+The EDD and Validate & Compose paragraphs document the Seed First saved State Pack picker
+(with pagination, retry, and manual ID entry) and guarding the CLI pull command until
+the board is saved to the Eval library (STA-2126).
 The Hub guide describes the owner-only Eval Planner catalog and draft API, its
 search filters, draft actions, version conflicts and live notice (STA-2072).
 It also describes workflow trace search, scope, checks, conversion and the

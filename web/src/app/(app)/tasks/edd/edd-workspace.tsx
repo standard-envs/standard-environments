@@ -232,7 +232,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           ) : null}
           {view === "seed" ? (
             <EddSeedView
-              board={{ ...board, ...nodesUpdate(board, draft.nodes) }} canWrite={boardCanWrite} dirty={nodesDirty} status={draft.status.nodes}
+              userId={userId} board={{ ...board, ...nodesUpdate(board, draft.nodes) }} canWrite={boardCanWrite} dirty={nodesDirty} status={draft.status.nodes}
               onEdit={(id, patch) => drafts.edit(board.id, "nodes", id, patch)} onSave={() => saveEdits(board.id, "nodes")} onDiscard={() => drafts.discard(board.id, "nodes")}
               onOpenBrief={() => setBriefStage("seed_world")} onOpenScaffold={() => setScaffoldOpen(true)}
             />
@@ -262,7 +262,13 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           </div>
         </div>
       ) : null}
-      {scaffoldOpen && openId ? <EddScaffoldModal userId={userId} boardId={openId} onClose={() => setScaffoldOpen(false)} /> : null}
+      {scaffoldOpen && openId ? (
+        <EddScaffoldModal
+          userId={userId} boardId={openId} board={board} boardError={!board && boardQuery.isError} repoBusy={repoWrites.busy}
+          onOpenSave={board ? () => { setScaffoldOpen(false); setSaveOpen(true); } : undefined}
+          onClose={() => setScaffoldOpen(false)}
+        />
+      ) : null}
       {saveOpen && board ? (
         <EddSaveModal
           board={board} library={library} repoBusy={repoWrites.busy}

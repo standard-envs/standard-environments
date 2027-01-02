@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "antigravity/sta-2126-edd-seed-picker-pull-guard"
+  at: "2027-01-01T23:18:22.625682Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0133, docs-authoring.md, docs_seed/tasks.json, edd-seed-view.tsx, edd-scaffold-modal.tsx, and edd-workspace.tsx against the STA-2126 diff; did not re-read unrelated OKF notes."
+  details: "STA-2126: added Eval library State Pack picker to EDD Seed First and guarded CLI pull command in Validate & Compose until saved."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-2126-edd-seed-picker-pull-guard"
+  at: "2027-01-01T23:18:22.625682Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0133, docs-authoring.md, docs_seed/tasks.json, edd-seed-view.tsx, edd-scaffold-modal.tsx, and edd-workspace.tsx against the STA-2126 diff; did not re-read unrelated OKF notes."
+  details: "STA-2126: added Eval library State Pack picker to EDD Seed First and guarded CLI pull command in Validate & Compose until saved."

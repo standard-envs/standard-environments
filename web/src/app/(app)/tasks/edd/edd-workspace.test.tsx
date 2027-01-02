@@ -8,6 +8,7 @@ import * as settingsSections from "@/app/(app)/settings/settings-sections";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as eddClient from "@/data/edd-client";
 import type { EddBoard } from "@/data/edd-client";
+import * as refinementClient from "@/data/refinement-client";
 import { refinementKeys } from "@/data/refinement-client";
 import * as statusClient from "@/data/refinement-status-client";
 import { createQueryClient } from "@/lib/query-client";
@@ -149,6 +150,11 @@ beforeEach(() => {
     boards: [{ id: "payments-eval", name: "Payments Eval", updated_at: "2027-01-01T01:00:00Z" }],
   });
   vi.spyOn(eddClient, "fetchEddBoard").mockResolvedValue(sampleBoard());
+  vi.spyOn(refinementClient, "fetchEvalArtifacts").mockResolvedValue({
+    items: [],
+    counts: { "eval-plans": 0, edd: 0, "state-packs": 0, "eval-builds": 0, total: 0 },
+    next: null,
+  });
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -784,6 +790,56 @@ describe("EddWorkspace", () => {
     expect(await screen.findByText("Seeding settings saved.")).toBeVisible();
   });
 
+  it("picks saved State Packs from Eval library, supports pagination and retry, and preserves custom IDs", /** Verify H4 saved State Pack picker and manual fallback. */ async () => {
+    const user = userEvent.setup();
+    const pack1 = {
+      section: "state-packs" as const, id: "pack_orders_v1", name: "Orders staging snapshot", description: "",
+      source: { kind: "state_pack" }, updatedAt: "2027-01-01T01:00:00Z", revision: "a".repeat(64),
+      fileCount: 6, totalBytes: 2048, availability: "ready", actions: ["pull", "delete"],
+    };
+    const pack2 = {
+      section: "state-packs" as const, id: "pack_billing_v2", name: "pack_billing_v2", description: "",
+      source: { kind: "state_pack" }, updatedAt: "2027-01-01T00:30:00Z", revision: "b".repeat(64),
+      fileCount: 5, totalBytes: 1024, availability: "missing", actions: ["pull", "delete"],
+    };
+    const counts = { "eval-plans": 0, edd: 0, "state-packs": 2, "eval-builds": 0, total: 2 };
+    const listSpy = vi.mocked(refinementClient.fetchEvalArtifacts)
+      .mockRejectedValueOnce(new DatasetRequestError("Temporarily unavailable", 503))
+      .mockResolvedValueOnce({ items: [pack1], counts, next: "cursor-2" })
+      .mockResolvedValueOnce({ items: [pack2], counts, next: null });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({
+      graph: {
+        nodes: [
+          { id: "agent-1", label: "Checkout Agent", kind: "agent", runtime_mode: "planned", seed_strategy: "state_pack", state_pack_id: "pack_custom_local" },
+        ],
+        edges: [],
+      },
+    }));
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
+      ...sampleBoard(), ...next, updated_at: "2027-01-01T02:00:00Z",
+    }));
+
+    renderWorkspace({ view: "seed" });
+    expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeVisible();
+    expect(screen.getByLabelText("State Pack ID")).toHaveValue("pack_custom_local");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const picker = await screen.findByLabelText("Saved State Pack for Checkout Agent");
+    expect(await within(picker).findByRole("option", { name: "Orders staging snapshot (pack_orders_v1)" })).toBeInTheDocument();
+    expect(screen.getByLabelText("State Pack ID")).toHaveValue("pack_custom_local");
+
+    await user.click(screen.getByRole("button", { name: "Load more saved packs" }));
+    expect(await within(picker).findByRole("option", { name: "pack_billing_v2 (unavailable)" })).toBeInTheDocument();
+    expect(listSpy).toHaveBeenLastCalledWith({ section: "state-packs" }, "cursor-2", expect.any(AbortSignal));
+
+    await user.selectOptions(picker, "pack_orders_v1");
+    expect(screen.getByLabelText("State Pack ID")).toHaveValue("pack_orders_v1");
+    await user.click(screen.getByRole("button", { name: "Save seeding" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const savedNodes = (updateSpy.mock.calls[0]![1].graph as { nodes: Array<{ id: string; state_pack_id?: string }> }).nodes;
+    expect(savedNodes.find((node) => node.id === "agent-1")).toMatchObject({ state_pack_id: "pack_orders_v1" });
+  });
+
   it("renders all 5 stage briefs, logs an iteration, and shows journal newest first without analyze-local form", async () => {
     const user = userEvent.setup();
     const briefSpy = vi.spyOn(eddClient, "previewEddBrief").mockResolvedValue({
@@ -856,12 +912,43 @@ describe("EddWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Validate & Compose" }));
     const dialog = await screen.findByRole("dialog", { name: "Validate and Compose Preview" });
     expect(await within(dialog).findByText("docker-compose.yaml")).toBeVisible();
-    expect(within(dialog).getByText("se eval pull edd payments-eval")).toBeVisible();
+    expect(within(dialog).queryByText(/se eval pull/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Save this board to the Eval library first to get a revision-pinned CLI pull command.")).toBeVisible();
     expect(within(dialog).getByText("Start billing-db first.")).toBeVisible();
+
+    await user.click(within(dialog).getByRole("button", { name: "Save to library" }));
+    expect(await screen.findByRole("dialog", { name: "Save to library" })).toBeVisible();
+  });
+
+  it("shows the revision-pinned CLI pull command in Validate & Compose once saved to library", /** Verify H5 CLI pull command appears after save. */ async () => {
+    const user = userEvent.setup();
+    const savedRevision = "a".repeat(64);
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({
+      eval_artifact: { section: "edd", id: "payments-eval", revision: savedRevision, saved_at: "2027-01-01T01:00:00Z", file_count: 4, total_bytes: 2048 },
+    }));
+    vi.spyOn(eddClient, "validateEddBoard").mockResolvedValue({
+      ok: true, verdict: "ready", summary: { blockers: 0, warnings: 0 }, checks: [],
+    });
+    vi.spyOn(eddClient, "previewEddScaffold").mockResolvedValue({
+      port_base: 18100, total_bytes: 2048, files: ["docker-compose.yaml"],
+      file_sizes: { "docker-compose.yaml": 2048 }, services: [],
+      validation: { verdict: "ready", checks: [] }, seed_prompt_markdown: "",
+    });
+
+    renderWorkspace({ canWrite: false });
+    await screen.findByDisplayValue("Primary checkout");
+    await user.click(screen.getByRole("button", { name: "Validate & Compose" }));
+    const dialog = await screen.findByRole("dialog", { name: "Validate and Compose Preview" });
+    const command = `se eval pull 'edd' 'payments-eval' --revision '${savedRevision}'`;
+    expect(await within(dialog).findByText(command)).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "Open saved artifact" })).toHaveAttribute(
+      "href",
+      "/tasks?section=eval-library&view=artifacts&artifactSection=edd&artifact=payments-eval",
+    );
 
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     await user.click(within(dialog).getByRole("button", { name: "Copy command" }));
-    expect(writeText).toHaveBeenCalledWith("se eval pull edd payments-eval");
+    expect(writeText).toHaveBeenCalledWith(command);
   });
 
   it("shows read-only Board nodes and edges summary", async () => {

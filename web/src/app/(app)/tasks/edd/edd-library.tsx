@@ -11,7 +11,7 @@ import type { EddBoard } from "@/data/edd-client";
 import { evalArtifactPullCommand, refinementKeys, saveEddArtifact, type SaveEddArtifactRequest } from "@/data/refinement-client";
 
 import { artifactWriteFailure } from "../eval-artifact-write";
-import { boardArtifact, copyToClipboard, EDD_DIALOG, eddKeys, parsePortBase } from "./edd-types";
+import { boardArtifact, copyToClipboard, EDD_DIALOG, eddKeys, evalLibraryArtifactsUrl, parsePortBase } from "./edd-types";
 
 /** One board's save options and what its last save is doing or answered. */
 interface EddLibrarySave {
@@ -83,8 +83,7 @@ export function useEddLibrary(userId: string) {
 export function EddSavedLink({ board }: { board: EddBoard }) {
   const artifact = boardArtifact(board);
   if (!artifact) return null;
-  const params = new URLSearchParams({ section: "eval-library", view: "artifacts", artifactSection: "edd", artifact: artifact.id });
-  return <Link className="text-[12.5px] text-accent underline" href={`/tasks?${params}`}>Open saved artifact</Link>;
+  return <Link className="text-[12.5px] text-accent underline" href={evalLibraryArtifactsUrl("edd", artifact.id)}>Open saved artifact</Link>;
 }
 
 /** Save to library dialog: the scaffold options, the last answer, and the saved copy's link and pull command. */
