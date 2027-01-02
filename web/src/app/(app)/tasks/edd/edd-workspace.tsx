@@ -291,7 +291,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           ) : null}
           {view === "board" ? (
             <EddBoardView
-              board={{ ...board, ...graphUpdate(board, draft.nodes, draft.edges, { preserveFallbackIds: true }) }} canWrite={boardCanWrite} dirty={graphDirty} status={draft.status.board}
+              board={{ ...board, ...graphUpdate(board, draft.nodes, draft.edges) }} canWrite={boardCanWrite} dirty={graphDirty} status={draft.status.board}
               onEditNode={(id, patch) => drafts.edit(board.id, "nodes", id, patch)}
               onEditEdge={(id, patch) => drafts.edit(board.id, "edges", id, patch)}
               onSave={() => saveEdits(board.id, "board")} onDiscard={() => drafts.discard(board.id, "board")}

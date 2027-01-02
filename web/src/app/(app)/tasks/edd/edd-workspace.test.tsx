@@ -1116,7 +1116,7 @@ describe("EddWorkspace", () => {
 
   it("keeps later id-less edge identities stable after deleting an earlier id-less edge and prunes dangling edges when Seed First discards added nodes", async () => {
     const user = userEvent.setup();
-    const twoIdlessEdgesBoard = () => sampleBoard({
+    const threeIdlessEdgesBoard = () => sampleBoard({
       graph: {
         nodes: [
           { id: "agent-1", label: "Checkout Agent", kind: "agent", runtime_mode: "planned" },
@@ -1125,13 +1125,16 @@ describe("EddWorkspace", () => {
         edges: [
           { source: "agent-1", target: "stripe-db", kind: "reads_writes", label: "first legacy edge" },
           { source: "stripe-db", target: "agent-1", kind: "calls_tool", label: "second legacy edge" },
+          { source: "agent-1", target: "stripe-db", kind: "calls_tool", label: "third untouched edge" },
         ],
       },
     });
-    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(twoIdlessEdgesBoard());
-    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
-      ...twoIdlessEdgesBoard(), ...next,
-    }));
+    let persisted = threeIdlessEdgesBoard();
+    vi.mocked(eddClient.fetchEddBoard).mockImplementation(async () => persisted);
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => {
+      persisted = { ...persisted, ...next };
+      return persisted;
+    });
 
     renderWorkspace({ view: "board" });
     const edgesRegion = await screen.findByRole("region", { name: "Board edges" });
@@ -1145,10 +1148,15 @@ describe("EddWorkspace", () => {
     const savedEdges = (updateSpy.mock.calls[0]![1].graph as { edges: Array<Record<string, unknown>> }).edges;
     expect(savedEdges).toEqual([
       expect.objectContaining({ id: "edge-1", source: "stripe-db", target: "agent-1", label: "kept second edge" }),
+      expect.objectContaining({ id: "edge-2", source: "agent-1", target: "stripe-db", label: "third untouched edge" }),
     ]);
 
+    // Deleting the saved second edge after reload must leave the untouched third edge intact.
+    await user.click(within(screen.getByRole("region", { name: "Board edges" })).getByRole("button", { name: "Delete edge kept second edge" }));
+    expect(within(screen.getByRole("region", { name: "Board edges" })).getByDisplayValue("third untouched edge")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+
     // Add a new node and a new edge pointing to it, then discard nodes in Seed First.
-    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(twoIdlessEdgesBoard());
     await user.click(screen.getByRole("button", { name: "Add node" }));
     await user.click(screen.getByRole("button", { name: "Add edge" }));
     const addedEdgeTargets = within(screen.getByRole("region", { name: "Board edges" })).getAllByLabelText(/^Target for edge /);
@@ -1160,7 +1168,7 @@ describe("EddWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Seed First" }));
     await user.click(screen.getByRole("button", { name: "Discard" }));
     await user.click(screen.getByRole("button", { name: "Board" }));
-    expect(within(await screen.findByRole("region", { name: "Board edges" })).getAllByLabelText(/^Label for edge /)).toHaveLength(1);
+    expect(within(await screen.findByRole("region", { name: "Board edges" })).getAllByLabelText(/^Label for edge /)).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
   });
 

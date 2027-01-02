@@ -65,11 +65,7 @@ function applyEdits(raw: unknown, edits: EddEdits): unknown[] {
 }
 
 /** Lay *edits* over raw graph edges using the same fallback `edge-${i}` identity as `boardEdges`. */
-function applyEdgeEdits(
-  raw: unknown,
-  edits: EddEdits,
-  options: { preserveFallbackIds?: boolean } = {},
-): unknown[] {
+function applyEdgeEdits(raw: unknown, edits: EddEdits): unknown[] {
   const present = new Set<string>();
   let validIndex = 0;
   const kept = (Array.isArray(raw) ? raw : []).flatMap((entry: unknown) => {
@@ -81,7 +77,7 @@ function applyEdgeEdits(
     validIndex += 1;
     present.add(id);
     if (!Object.hasOwn(edits, id)) {
-      return [options.preserveFallbackIds && id !== record.id ? { ...record, id } : entry];
+      return [id !== record.id ? { ...record, id } : entry];
     }
     const edit = edits[id];
     return edit ? [{ ...record, id, ...edit }] : [];
@@ -171,15 +167,17 @@ function prunePathsForDeletedNodes(rawPaths: unknown, deleted: ReadonlySet<strin
   return changed ? next : undefined;
 }
 
-/** Drop graph edges attached to any node in *deleted*, preserving non-object passthrough entries. */
+/** Drop graph edges attached to any node in *deleted*, preserving passthrough entries and fallback IDs. */
 function pruneEdgesForDeletedNodes(edges: unknown[], deleted: ReadonlySet<string>): unknown[] {
   if (deleted.size === 0) return edges;
-  return edges.filter((entry) => {
+  let validIndex = 0;
+  return edges.flatMap((entry) => {
     const edge = asRecord(entry);
-    if (!edge) return true;
-    const sourceDeleted = typeof edge.source === "string" && deleted.has(edge.source);
-    const targetDeleted = typeof edge.target === "string" && deleted.has(edge.target);
-    return !sourceDeleted && !targetDeleted;
+    if (!edge || typeof edge.source !== "string" || typeof edge.target !== "string") return [entry];
+    const id = asString(edge.id, `edge-${validIndex}`);
+    validIndex += 1;
+    if (deleted.has(edge.source) || deleted.has(edge.target)) return [];
+    return [id !== edge.id ? { ...edge, id } : entry];
   });
 }
 
@@ -212,15 +210,10 @@ export function nodesUpdate(board: EddBoard, edits: EddEdits): EddBoardUpdateInp
 }
 
 /** The board fields an Architecture Board save sends, dropping edges and path refs for deleted nodes. */
-export function graphUpdate(
-  board: EddBoard,
-  nodeEdits: EddEdits,
-  edgeEdits: EddEdits,
-  options: { preserveFallbackIds?: boolean } = {},
-): EddBoardUpdateInput {
+export function graphUpdate(board: EddBoard, nodeEdits: EddEdits, edgeEdits: EddEdits): EddBoardUpdateInput {
   const graph = asRecord(board.graph);
   const deleted = deletedNodeIds(nodeEdits);
-  const nextEdges = pruneEdgesForDeletedNodes(applyEdgeEdits(graph?.edges, edgeEdits, options), deleted);
+  const nextEdges = pruneEdgesForDeletedNodes(applyEdgeEdits(graph?.edges, edgeEdits), deleted);
   const prunedPaths = prunePathsForDeletedNodes(board.paths, deleted);
   const nextGraph = { ...graph, nodes: applyEdits(graph?.nodes, nodeEdits), edges: nextEdges };
   return prunedPaths ? { graph: nextGraph, paths: prunedPaths } : { graph: nextGraph };
