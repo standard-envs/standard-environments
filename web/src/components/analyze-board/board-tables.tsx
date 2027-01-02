@@ -52,7 +52,7 @@ function PagedTable({ v, noun, headers, rows, names, sorts, empty, matchesAll }:
     </div>
     {notice}
     {rows.length ? <div className={`table-scroll overflow-auto ${all ? "max-h-[36rem]" : ""}`}><table className="w-full text-sm">
-      <thead className="sticky top-0 bg-panel"><tr className="border-b border-border-soft">{headers.map((h, i) => <th key={i} className={headClass(h, i)}>{headText(h)}</th>)}</tr></thead>
+      <thead className="sticky top-0 bg-elev"><tr className="border-b border-border-soft">{headers.map((h, i) => <th key={i} className={headClass(h, i)}>{headText(h)}</th>)}</tr></thead>
       <tbody>{shown.map((r) => <tr key={r.key} className="border-b border-border-soft">{r.cells.map((c, i) => i ? <td key={i} className={cellClass(headers[i], i)}>{c}</td>
         : <td key={i} className="max-w-[22rem] truncate px-2 py-1.5 font-mono text-xs" title={r.search}>{c}</td>)}</tr>)}</tbody>
     </table></div> : null}

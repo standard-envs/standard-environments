@@ -226,7 +226,7 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
   expect(groupCheckboxes).toHaveLength(6);
   expect(groupCheckboxes[0]).toHaveAccessibleName(`Select run group ${linkedGroupId.slice(0, 8)}`);
   expect(groupsViewport).toHaveStyle({ maxHeight: "810px" });
-  expect(groupsViewport.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-panel");
+  expect(groupsViewport.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-elev");
   const pager = within(screen.getByText("1–6 of 7").parentElement!);
   const toolbar = within(screen.getByText("run groups").parentElement!);
   expect(groupsViewport).not.toContainElement(pager.getByRole("button", { name: "Next" }));

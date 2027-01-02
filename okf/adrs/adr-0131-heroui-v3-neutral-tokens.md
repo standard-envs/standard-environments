@@ -45,7 +45,9 @@ Design & Navigation Refresh Plan (HeroUI v3)" on 2027-01-01, with HeroUI's near-
 4. **Fill and text take different shades.** `bg-accent` and `bg-danger` are the solid fills.
    `text-accent` and `text-danger` read `--accent-soft-foreground` and `--err`, through
    `--text-color-*` in `@theme`. CSS that colors text or icons uses those variables directly.
-5. **Surfaces are flat.** A card is a fill and HeroUI's hairline shadow.
+5. **Surfaces are flat.** A card is a fill and HeroUI's hairline shadow. A table takes the card fill and
+   its `thead` the gray one from rules with no specificity in the base layer, so one that needs another
+   fill sets it with a class (STA-2150).
 6. **Buttons and chips are pills.** In `ui/button.tsx`, secondary actions use a blue label on a solid
    soft blue fill, and neutral actions stay gray (STA-2137, 2027-01-01). A soft danger button uses a
    10% red wash on hover to keep its label legible on dark surfaces.

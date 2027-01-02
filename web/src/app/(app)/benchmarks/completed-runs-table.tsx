@@ -342,11 +342,11 @@ export function CompletedRunsTable({
         <span role="status">pass@{ks[0]}–pass@{ks[ks.length - 1]} of pass@{ladder[ladder.length - 1]}</span>
         <Button size="sm" disabled={rateStart + ks.length >= ladder.length} onClick={() => setPassRateStart(rateStart + PASS_RATE_COLUMNS)}>Next pass rates</Button>
       </div> : null}
-      <table aria-label={ariaLabel} className="w-full text-left">
-        <thead className={scrollContained ? "sticky top-0 z-10 bg-panel" : undefined}>
-          <tr className="border-b border-border-soft text-faint">
+      <table aria-label={ariaLabel} className="w-full bg-panel text-left">
+        <thead className={scrollContained ? "sticky top-0 z-10 bg-elev" : "bg-elev"}>
+          <tr className="border-b border-border-soft">
             {headings.map((heading) => (
-              <th key={heading} scope="col" className="px-3 py-2 font-normal">
+              <th key={heading} scope="col" className="px-3 py-2 font-sans font-bold text-text">
                 {heading}
               </th>
             ))}
@@ -423,7 +423,7 @@ export function CompletedRunsTable({
               const runtime = elapsedLabel(row.startedAt, row.finishedAt);
               const queued = child ? null : elapsedLabel(row.submittedAt, row.startedAt);
               return <Fragment key={trialId ?? "summary"}><tr data-trial-row={child ? trialId : undefined}
-                className={`border-b border-border-soft align-top${child ? " bg-elev" : ""}`}>
+                className="border-b border-border-soft align-top">
                 <td className={`whitespace-nowrap py-2 pr-3 ${child ? "border-l-2 border-border pl-6" : "px-3"}`}>
                   {child ? <div className="text-faint">Trial {index}</div> : null}
                   {date ? <time dateTime={date} suppressHydrationWarning>{formatViewerTimestamp(date)}</time> : "—"}

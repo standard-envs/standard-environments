@@ -94,7 +94,7 @@ it.each([{ grouped: false }, { dataset: "example/bench-1" }])("shows four comple
   expect(within(viewport).getAllByRole("row")).toHaveLength(53);
   expect(within(viewport).getByText("diagnostic 4")).toBeInTheDocument();
   expect(within(viewport).getByRole("link", { name: "example/task-5" })).toHaveAttribute("href", `/trials/${items[4]!.trialIds[0]}`);
-  expect(viewport.querySelector("thead")).toHaveClass("sticky", "top-0");
+  expect(viewport.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-elev");
   expect(viewport).not.toContainElement(screen.getByRole("navigation", { name: "Run pages" }));
   viewport.scrollTop = 125;
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));

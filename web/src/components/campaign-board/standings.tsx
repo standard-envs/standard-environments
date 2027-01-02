@@ -62,7 +62,7 @@ function StandingsTable({ label, columns, children }: { label: string; columns: 
   return (
     <FourRowScroll label={label} rows={VISIBLE_ROWS}>
       <table className="w-full text-left font-mono text-[11px]">
-        <thead className="sticky top-0 z-10 bg-panel text-[10.5px] text-faint">
+        <thead className="sticky top-0 z-10 bg-elev text-[10.5px] text-faint">
           <tr>
             {columns.map(({ label: column, numeric }) => (
               <th key={column} className={cn("whitespace-nowrap py-1 pr-3 font-medium", numeric && "text-right")}>{column}</th>

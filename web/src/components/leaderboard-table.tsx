@@ -229,7 +229,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
           <LeaderboardColumns labels={columns.map((column) => column.label)} hidden={hidden} toggle={toggle} />
           <SortBar sort={sort} columns={columns} setSort={setSort} />
           <div className="overflow-x-auto">
-          <table aria-label="Ranked configurations" className="w-full bg-elev text-left font-mono text-xs">
+          <table aria-label="Ranked configurations" className="w-full text-left font-mono text-xs">
             <thead className="bg-elev2"><tr>{visible.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}{step && <th scope="col" className="p-2">Step score · {step}</th>}</tr></thead>
             <WorkflowTableRows rows={rows} competitor={comparisonCompetitor} groupBy={groupBy} step={step} columnCount={visible.length + Number(!!step)}
               render={/** Render one configuration and its evidence; an unfinished one in the lighter font. */ (row) => {

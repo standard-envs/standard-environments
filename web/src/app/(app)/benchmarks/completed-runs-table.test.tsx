@@ -790,6 +790,21 @@ it("expands five trials as sibling rows under one header without copying job tot
 });
 
 
+it.each([false, true])("keeps summary and trial rows white under a bold gray header (scrolling %s)", async (scrollContained) => {
+  const user = userEvent.setup();
+  renderTable(<CompletedRunsTable ariaLabel="Two trials" scrollContained={scrollContained} runs={[run({ trialIds: ["one", "two"], trialSummaries: {} })]} />);
+  await user.click(screen.getByRole("button", { name: "2 trials" }));
+  const table = screen.getByRole("table", { name: "Two trials" });
+  expect(table).toHaveClass("bg-panel");
+  expect(table.querySelector("thead")).toHaveClass("bg-elev");
+  expect(table.querySelector("thead")!.classList.contains("sticky")).toBe(scrollContained);
+  for (const heading of within(table).getAllByRole("columnheader")) expect(heading).toHaveClass("font-sans", "font-bold", "text-text");
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(3);
+  for (const row of rows) expect(row.className).not.toMatch(/\bbg-/);
+  expect(table.querySelector("[data-trial-row] > td")).toHaveClass("border-l-2", "pl-6");
+});
+
 /** The best trial supplies parent usage and each child keeps its own evidence. */
 it("selects best grouped usage and expands mixed groups independently", async () => {
   const user = userEvent.setup();
@@ -1035,6 +1050,7 @@ it("opens a preference run's votes under its row, naming each vote's reviewer, p
   await user.click(screen.getByRole("button", { name: "Preferred 0 of 1: show votes" }));
 
   const votes = await screen.findByRole("table", { name: "Votes" });
+  for (const heading of within(votes).getAllByRole("columnheader")) expect(heading).toHaveClass("font-sans", "font-bold", "text-text");
   const [vote, winner] = within(votes).getAllByRole("row").slice(1);
   expect(await within(vote!).findByText("Dev Admin")).toBeInTheDocument();
   expect(vote).not.toHaveTextContent("dev-admin");

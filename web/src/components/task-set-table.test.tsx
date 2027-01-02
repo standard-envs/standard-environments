@@ -187,6 +187,24 @@ describe("TaskSetTable", () => {
     expect(screen.getByText("expanded one").closest("td")).toHaveAttribute("colspan", "4");
   });
 
+  it.each([false, true])("frames white rows with an opaque gray header and expansion band (scrolling %s)", (scrollContained) => {
+    render(
+      <TaskSetTable
+        rows={[{ task: task(1) }]}
+        columns={[domainColumn()]}
+        actions={() => null}
+        expansion={() => <p>expanded one</p>}
+        scrollContained={scrollContained}
+      />,
+    );
+    const table = screen.getByRole("table");
+    expect(table).toHaveClass("bg-panel");
+    expect(table.querySelector("thead")).toHaveClass("bg-elev");
+    expect(table.querySelector("thead")!.classList.contains("sticky")).toBe(scrollContained);
+    expect(screen.getByText("expanded one").closest("tr")).toHaveClass("bg-elev");
+    expect(screen.getByRole("link", { name: /task-1/ }).closest("tr")).not.toHaveClass("bg-elev");
+  });
+
   it("adds a page's row attributes to a row and its expansion row, keeping the row styles", () => {
     const rowProps = vi.fn((row: { task: CorpusTask }, part: "row" | "expansion", expanded: boolean) => ({
       className: "extra",

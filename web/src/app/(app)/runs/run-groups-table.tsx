@@ -238,7 +238,7 @@ export function RunGroupsTable({
         <>
           <FourRowScroll label="Run groups" viewportRef={viewportRef} rowSelector="tr[data-group-row]" rowHeight={groupRowHeight}>
           <table className="w-full border-collapse text-[12.5px]">
-          <thead className="sticky top-0 z-10 bg-panel">
+          <thead className="sticky top-0 z-10 bg-elev">
             <tr className="border-b border-border-soft text-left">
               <th className="px-3.5 py-2">
                 <input
