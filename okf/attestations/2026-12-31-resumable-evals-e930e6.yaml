@@ -277,3 +277,10 @@
   status: pass
   method: "Review round 21: read the Tests paragraph against tests/ (126 unmarked test items, 31 docker-marked). The rest of the note was not re-read."
   details: "Test counts 126 and 31."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T02:19:22.809733Z"
+  kind: reread
+  status: pass
+  method: "Review round 22: read the container-start bullet against Episode._attempt (setup after start guarded, undo list, _unstarted) and the Tests paragraph against tests/ (128 unmarked items, 32 docker-marked). The rest of the note was not re-read."
+  details: "Setup failures after the start are failed attempts; test counts."

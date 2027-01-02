@@ -251,101 +251,131 @@ class Episode:
             rt = self.environment.start(boot_env)
         except (RuntimeError, OSError) as e:  # a crash in boot: retried like one later
             return _unstarted(n, recorded, f"environment did not start: {e}")
-        wait_env = (
-            boot_env
-            | {  # only the blocking waits see the waiter, never the harness
-                "RESUMABLE_EVALS_WAITER": rt.put(
-                    WAITER, (Path(__file__).parent / "waiter.py").read_text()
+        # Setup after the start: a failure tears down what exists, then counts as a
+        # failed attempt if it is one the environment or host can cause.
+        undo: list[Callable[[], object]] = []
+        try:
+            wait_env = (
+                boot_env
+                | {  # only the blocking waits see the waiter, never the harness
+                    "RESUMABLE_EVALS_WAITER": rt.put(
+                        WAITER, (Path(__file__).parent / "waiter.py").read_text()
+                    )
+                }
+            )
+            if self.ready and not self._wait_ready(rt, wait_env):
+                self.environment.stop()
+                late = f"environment not ready after {self.ready_timeout}s"
+                return _unstarted(n, recorded, late)
+            if self.random_lib:
+                self._end_boot(rt)
+            proxy = ModelProxy(recording, self.upstream, clock, self.upstream_headers)
+            undo.append(proxy.close)
+            if self.timeout and proxy.live_base is None:
+                raise ValueError(
+                    "the recording has no live working time (recorded before it was "
+                    "kept); resume it without --timeout, or rerun the episode"
                 )
-            }
-        )
-        if self.ready and not self._wait_ready(rt, wait_env):
-            self.environment.stop()
-            late = f"environment not ready after {self.ready_timeout}s"
-            return _unstarted(n, recorded, late)
-        if self.random_lib:
-            self._end_boot(rt)
-        proxy = ModelProxy(recording, self.upstream, clock, self.upstream_headers)
-        if self.timeout and proxy.live_base is None:
-            self.environment.stop()
-            raise ValueError(
-                "the recording has no live working time (recorded before it was kept); "
-                "resume it without --timeout, or rerun the episode"
+            if self.state_probes:
+                proxy.state_probe = lambda: self._probe(rt, boot_env)
+            if self.settle_timeout is not None:  # 0: neither processes nor idle wait
+                proxy.settle_timeout = self.settle_timeout
+            if self.settle_timeout:
+                proxy.processes = lambda: self._processes(rt)
+                proxy.wait_exits = lambda extra, timeout: self._wait_exits(
+                    rt, wait_env, extra, timeout
+                )
+            if self.idle:
+                proxy.idle = lambda: self._idle(rt, boot_env)
+            # Review, shown invalid: --idle-wait without --idle has nothing recorded to
+            # wait for, so it does nothing; refusing it would be a new run refusal (Code
+            # rule 14).
+            if self.idle_wait:
+                proxy.idle_wait = lambda timeout: self._idle_wait(rt, wait_env, timeout)
+            wake = (
+                threading.Event()
+            )  # an attempt's loop re-checks only when this is set
+            proxy.on_diverge = proxy.on_live = wake.set
+            httpd = proxy.serve(self.environment.proxy_bind)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            undo.append(httpd.server_close)
+            undo.append(httpd.shutdown)  # runs first: serving has started
+
+            # A tool call comes from the model reply recorded last, so it is that step.
+            listeners: dict[str, McpListener] = {}
+
+            def stop_listeners() -> None:
+                """Stop every MCP listener started so far."""
+                for lst in listeners.values():
+                    lst.stop()
+
+            undo.append(stop_listeners)
+            self._start_mcp(
+                rt,
+                boot_env | self.env,
+                wake.set,
+                lambda: max(proxy.steps - 1, 0),
+                listeners,
             )
-        if self.state_probes:
-            proxy.state_probe = lambda: self._probe(rt, boot_env)
-        if self.settle_timeout is not None:  # 0: neither processes nor idle wait
-            proxy.settle_timeout = self.settle_timeout
-        if self.settle_timeout:
-            proxy.processes = lambda: self._processes(rt)
-            proxy.wait_exits = lambda extra, timeout: self._wait_exits(
-                rt, wait_env, extra, timeout
-            )
-        if self.idle:
-            proxy.idle = lambda: self._idle(rt, boot_env)
-        # Review, shown invalid: --idle-wait without --idle has nothing recorded to wait
-        # for, so it does nothing; refusing it would be a new run refusal (Code rule
-        # 14).
-        if self.idle_wait:
-            proxy.idle_wait = lambda timeout: self._idle_wait(rt, wait_env, timeout)
-        wake = threading.Event()  # an attempt's loop re-checks only when this is set
-        proxy.on_diverge = proxy.on_live = wake.set
-        httpd = proxy.serve(self.environment.proxy_bind)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-
-        # A tool call comes from the model reply recorded last, so it is that step.
-        listeners = self._start_mcp(
-            rt, boot_env | self.env, wake.set, lambda: max(proxy.steps - 1, 0)
-        )
-        subst = {
-            "workdir": rt.workdir,
-            "mcp_config": self._put_mcp_config(rt, listeners),
-        }
-        # The proxy's URL goes last: an --env value for it would route around the
-        # recording.
-        env = (
-            boot_env
-            | self.env
-            | {
-                "ANTHROPIC_BASE_URL": f"http://{rt.model_host}:{httpd.server_address[1]}"
+            subst = {
+                "workdir": rt.workdir,
+                "mcp_config": self._put_mcp_config(rt, listeners),
             }
-        )
-        argv, host_env, cwd = rt.command([_expand(a, subst) for a in self.harness], env)
-        record: dict[str, Any] = {
-            "attempt": n,
-            "started": time.time(),
-            "resumed_from_step": recorded or None,
-        }
-        # Clocks and the fault hook are set before the harness can make a request.
-        proxy.start_live_clock()
-        deadline = (
-            time.monotonic() + self.attempt_timeout
-            if self.attempt_timeout is not None
-            else None
-        )
-        reason: str | None = None
-        proc: subprocess.Popen | None = None
-        if (after := self.fault_after_steps) is not None and n == 0:
+            # The proxy's URL goes last: an --env value for it would route around the
+            # recording.
+            env = (
+                boot_env
+                | self.env
+                | {
+                    "ANTHROPIC_BASE_URL": f"http://{rt.model_host}:{httpd.server_address[1]}"
+                }
+            )
+            argv, host_env, cwd = rt.command(
+                [_expand(a, subst) for a in self.harness], env
+            )
+            record: dict[str, Any] = {
+                "attempt": n,
+                "started": time.time(),
+                "resumed_from_step": recorded or None,
+            }
+            # Clocks and the fault hook are set before the harness can make a request.
+            proxy.start_live_clock()
+            deadline = (
+                time.monotonic() + self.attempt_timeout
+                if self.attempt_timeout is not None
+                else None
+            )
+            reason: str | None = None
+            proc: subprocess.Popen | None = None
+            if (after := self.fault_after_steps) is not None and n == 0:
 
-            def fault(steps: int) -> None:
-                """Fail the attempt once ``after`` model steps are recorded."""
-                nonlocal reason
-                if steps >= after and reason is None:
-                    reason = f"fault injected ({self.fault}) after step {steps}"
-                    if self.fault == "environment":
-                        self.environment.kill()
-                    if proc is not None:
-                        _kill(proc)
+                def fault(steps: int) -> None:
+                    """Fail the attempt once ``after`` model steps are recorded."""
+                    nonlocal reason
+                    if steps >= after and reason is None:
+                        reason = f"fault injected ({self.fault}) after step {steps}"
+                        if self.fault == "environment":
+                            self.environment.kill()
+                        if proc is not None:
+                            _kill(proc)
 
-            proxy.on_record = fault
+                proxy.on_record = fault
 
-        proc = subprocess.Popen(
-            argv,
-            cwd=cwd,
-            env=host_env,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+            proc = subprocess.Popen(
+                argv,
+                cwd=cwd,
+                env=host_env,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except BaseException as e:
+            for step in reversed(undo):
+                with contextlib.suppress(Exception):
+                    step()
+            self.environment.stop()
+            if isinstance(e, (RuntimeError, OSError)):
+                return _unstarted(n, recorded, f"attempt setup failed: {e}")
+            raise
 
         def reap() -> None:
             """Wake the attempt's loop when the harness exits."""
@@ -597,19 +627,18 @@ class Episode:
         env: dict[str, str],
         on_diverge: Callable[[], None],
         step: Callable[[], int],
-    ) -> dict[str, McpListener]:
-        """An MCP proxy per server, here on the host, waiting for the harness's
-        relay."""
-        return {
-            name: McpListener(
+        listeners: dict[str, McpListener],
+    ) -> None:
+        """Add to ``listeners`` an MCP proxy per server, here on the host, waiting
+        for the harness's relay; those made before a failure stay listed."""
+        for name, argv in self.mcp_servers.items():
+            listeners[name] = McpListener(
                 self.dir / f"mcp-{name}.jsonl",
                 rt.command([_expand(a, {"workdir": rt.workdir}) for a in argv], env),
                 self.environment.proxy_bind,
                 on_diverge,
                 step,
             )
-            for name, argv in self.mcp_servers.items()
-        }
 
     def _put_mcp_config(self, rt: Runtime, listeners: dict[str, McpListener]) -> str:
         """Put the relay and the harness's MCP config in the environment; return the

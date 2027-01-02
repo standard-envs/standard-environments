@@ -357,6 +357,7 @@ static void *feeder(void *arg) {
 
 /* Returns a readable fd, or -2 if not pinned (caller opens the real device). */
 static int random_dev_fd(int flags) {
+    if ((flags & O_ACCMODE) != O_RDONLY) return -2;  /* writes go to the real device */
     struct device *d = malloc(sizeof *d);
     if (!d) return -2;
     pthread_mutex_lock(&lock);
@@ -441,9 +442,15 @@ static FILE *pipe_stream(int fd) {
     return f;
 }
 
+/* open flags for an fopen mode, as far as the device swap needs them. */
+static int fopen_flags(const char *mode) {
+    int rw = mode[0] == 'r' && !strchr(mode, '+') ? O_RDONLY : O_RDWR;
+    return rw | (strchr(mode, 'e') ? O_CLOEXEC : 0);
+}
+
 FILE *fopen(const char *path, const char *mode) {
     if (is_random_dev(AT_FDCWD, path)) {
-        int fd = random_dev_fd(strchr(mode, 'e') ? O_CLOEXEC : 0);
+        int fd = random_dev_fd(fopen_flags(mode));
         if (fd != -2) return pipe_stream(fd);
     }
     REAL(fopen, fopen_fn);
@@ -452,7 +459,7 @@ FILE *fopen(const char *path, const char *mode) {
 
 FILE *fopen64(const char *path, const char *mode) {
     if (is_random_dev(AT_FDCWD, path)) {
-        int fd = random_dev_fd(strchr(mode, 'e') ? O_CLOEXEC : 0);
+        int fd = random_dev_fd(fopen_flags(mode));
         if (fd != -2) return pipe_stream(fd);
     }
     REAL(fopen64, fopen_fn);

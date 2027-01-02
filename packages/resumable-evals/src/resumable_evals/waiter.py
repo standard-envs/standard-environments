@@ -77,6 +77,8 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
     wds: set[int] = set()  # every watch held: the nearest directories and ancestors
     regex = re.compile(pattern)
     while True:  # each pass watches, reads the file once, then waits for the next event
+        # Review, shown invalid: a directory watch reports IN_MODIFY and IN_CLOSE_WRITE
+        # for the files in it (inotify(7)), so a write to an existing file wakes it.
         # the path's directory, and the directory of the file a symlink resolves to
         dirs = tuple(dict.fromkeys(map(_nearest, (here, os.path.realpath(here)))))
         if dirs != watched:  # a directory or link target changed: watch the new ones

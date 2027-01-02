@@ -145,12 +145,18 @@ PASSTHROUGH: frozenset[tuple[str, str]] | None = frozenset(
 )
 
 
+def messages_of(body: dict[str, Any]) -> list[Any]:
+    """The request's messages; none when the field is missing or not a list."""
+    messages = body.get("messages")
+    return messages if isinstance(messages, list) else []
+
+
 def shape(body: dict[str, Any]) -> dict[str, Any]:
     """The parts of a request that must replay identically; content may vary."""
     return {
         "model": body.get("model"),
         "stream": bool(body.get("stream")),
-        "messages": len(body.get("messages") or []),
+        "messages": len(messages_of(body)),
     }
 
 
@@ -161,7 +167,7 @@ def tool_results(body: dict[str, Any]) -> list[dict[str, Any]]:
     message, but a harness can add its own after it (Claude Code appends a
     system message when a step has taken a while), so all of them count.
     """
-    messages = body.get("messages") or []
+    messages = messages_of(body)
     i = len(messages)
     while i > 0 and not (
         isinstance(messages[i - 1], dict) and messages[i - 1].get("role") == "assistant"
@@ -189,7 +195,7 @@ def assistant_turns(body: dict[str, Any]) -> list[Any]:
     """The conversation's earlier model turns, as the harness sends them back."""
     return [
         m.get("content")
-        for m in body.get("messages") or []
+        for m in messages_of(body)
         if isinstance(m, dict) and m.get("role") == "assistant"
     ]
 

@@ -990,6 +990,19 @@ def test_pinned_getrandom_rejects_flags_the_kernel_rejects(image):
     assert shim_run(image, script) == "EINVAL\nEINVAL\n8\n"
 
 
+def test_the_random_device_opened_for_writing_is_the_real_device(image):
+    """Only a read-only open gets the pinned pipe; a write open keeps the device's
+    write support (writes add entropy and succeed)."""
+    script = (
+        "import os\n"
+        "fd = os.open('/dev/urandom', os.O_WRONLY)\n"
+        "print(os.write(fd, b'x'))\n"
+        "with open('/dev/urandom', 'r+b', buffering=0) as f:\n"
+        "    print(f.write(b'y'), len(f.read(4)))"
+    )
+    assert shim_run(image, script) == "1\n1 4\n"
+
+
 def test_a_watched_path_through_a_replaced_symlink_is_watched_again(waiter_box):
     """A symlinked ancestor swapped atomically to a new tree sends the old target no
     event; the waiter watches the link itself too and follows the new one."""

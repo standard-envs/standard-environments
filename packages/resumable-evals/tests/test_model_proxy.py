@@ -43,7 +43,9 @@ class FakeUpstream:
                     return self._send(
                         up.fail_next.pop(0), "application/json", b'{"type":"error"}'
                     )
-                if not isinstance(body, dict):  # as the Messages API answers one
+                if not isinstance(body, dict) or not isinstance(
+                    body.get("messages", []), list
+                ):  # as the Messages API answers a malformed request
                     return self._send(400, "application/json", b'{"type":"error"}')
                 n = len(up.hits)
                 if body.get("stream"):
@@ -680,4 +682,14 @@ def test_a_messages_body_that_is_not_an_object_gets_the_apis_answer(
     conn.close()
     assert status == 400 and len(upstream.hits) == 1
     assert Recording(tmp_path / "model.jsonl").events == []
+    proxy.httpd.shutdown()
+
+
+def test_a_request_whose_messages_is_not_a_list_gets_the_apis_answer(
+    tmp_path, upstream
+):
+    """A ``messages`` field that is not a list reaches the API, whose 400 the harness
+    gets, instead of failing in the proxy."""
+    proxy, port = start(tmp_path / "model.jsonl", upstream)
+    assert call(port, 1)[0] == 400 and len(upstream.hits) == 1
     proxy.httpd.shutdown()

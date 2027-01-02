@@ -759,3 +759,34 @@ def test_the_live_clock_starts_before_the_harness_can_ask(
     monkeypatch.setattr(orch.subprocess, "Popen", popen)
     assert episode(tmp_path, base, upstream).run()["status"] == "completed"
     assert order == ["live", "harness"]
+
+
+def test_a_setup_failure_after_the_start_tears_down_and_is_retried(
+    tmp_path, base, upstream, monkeypatch
+):
+    """A failure between the start and the harness stops the MCP listeners already
+    made, is recorded as a failed attempt, and the next attempt runs."""
+    import resumable_evals.orchestrator as orch
+
+    ep = episode(tmp_path, base, upstream, max_attempts=2)
+    real_put, stops, puts = ep._put_mcp_config, [], []
+    real_stop = orch.McpListener.stop
+
+    def put(rt, listeners):
+        """Fail the first attempt's setup, as a failed copy into it would."""
+        puts.append(rt)
+        if len(puts) == 1:
+            raise RuntimeError("docker exec failed")
+        return real_put(rt, listeners)
+
+    def stop(self):
+        """Count listener stops."""
+        stops.append(self)
+        real_stop(self)
+
+    monkeypatch.setattr(ep, "_put_mcp_config", put)
+    monkeypatch.setattr(orch.McpListener, "stop", stop)
+    meta = ep.run()
+    assert [a["outcome"] for a in meta["attempts"]] == ["failed", "completed"]
+    assert "docker exec failed" in meta["attempts"][0]["reason"]
+    assert len(stops) == 2 * len(MCP)  # the failed attempt's listeners, then the last
