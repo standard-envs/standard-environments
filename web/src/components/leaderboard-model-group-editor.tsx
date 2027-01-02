@@ -16,7 +16,9 @@ export const SECONDARY = buttonVariants({ variant: "secondary" });
 export const GHOST = buttonVariants({ variant: "ghost" });
 /** The gray utility fill, for Reload. */
 export const UTILITY = buttonVariants();
-/** The destructive fill, for Delete. */
+/** The soft fill that opens a delete confirmation. */
+export const DANGER_SOFT = buttonVariants({ variant: "danger-soft" });
+/** The destructive fill, for the confirmation itself. */
 export const DANGER = buttonVariants({ variant: "danger" });
 const INPUT = "input w-full text-sm font-normal text-text";
 const FIELD = "flex min-w-0 flex-col gap-1 text-xs font-medium text-muted";
@@ -172,7 +174,7 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evi
       <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-4">
         <button type="button" className={PRIMARY} onClick={/** Persist the setup and refresh its aggregate page. */ () => void submit("save")}>Save model groups</button>
         <button type="button" className={SECONDARY} onClick={/** Preview this unsaved setup. */ () => void submit("preview")}>Preview</button>
-        {existing && <button type="button" className={`${DANGER} ml-auto`} onClick={/** Ask before removing this saved group. */ () => setConfirmDelete(true)}>Delete model group</button>}
+        {existing && <button type="button" className={`${DANGER_SOFT} ml-auto`} onClick={/** Ask before removing this saved group. */ () => setConfirmDelete(true)}>Delete model group</button>}
       </div>
       {confirmDelete && <p className="flex flex-wrap items-center gap-2 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Delete this model group? <button type="button" className={DANGER} onClick={/** Persist the list without the selected group. */ () => void submit("delete")}>Confirm delete model group</button><button type="button" className={GHOST} onClick={/** Keep the group and return to its draft. */ () => setConfirmDelete(false)}>Keep model group</button></p>}
     </fieldset>

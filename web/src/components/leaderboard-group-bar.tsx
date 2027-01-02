@@ -15,7 +15,7 @@ import { groupChangedAt, hiddenResult, pageReadResult, useLeaderboardRestEnabled
 import { useLeaderboardStepFilters, useRememberLeaderboardSteps } from "@/lib/workflow-scope-url";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
-import { DANGER, GHOST, SECONDARY } from "@/components/leaderboard-model-group-editor";
+import { DANGER, DANGER_SOFT, GHOST, SECONDARY } from "@/components/leaderboard-model-group-editor";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
@@ -404,7 +404,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
           {onCreateModelGroup && canEdit && !groupSettings.archived && <button className={SECONDARY} disabled={editorLoading} onClick={onCreateModelGroup}>Create model group</button>}
           <button className={SECONDARY} disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
           <button className={SECONDARY} disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
-          {owner.remove && <button className={DANGER} disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}
+          {owner.remove && <button className={DANGER_SOFT} disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}
         </>}
       </div>
       {showEditing && <>
