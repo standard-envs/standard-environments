@@ -96,3 +96,24 @@
   status: pass
   method: "Re-read the copilot-sdk sentence of the Harbor 0.32 section against copilot_sdk.py, which declares no MODEL_CONNECTION and whose session_config option can still carry a provider. The rest of the note was not re-read."
   details: "Says what the adapter resolves instead of that a GitHub token is the only way in."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/agent1"
+  at: "2027-01-02T12:05:13.252635Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for provider_support, Harbor pins and the three new agents. The matrix states an older pin in its own text and names none of the three agents. The rest was not read."
+  details: "provider_support.py gained three blocked rows; no existing row changed."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "claude/agent1"
+  at: "2027-01-02T12:05:16.591570Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for provider_support and read the one passage, which says the file keeps no per-module digests. The rest was not read."
+  details: "provider_support.py gained three blocked rows."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/agent1"
+  at: "2027-01-02T12:05:19.932907Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for uv.lock and read those lines, which copy the lock or quote a recorded hash of it. The rest was not read."
+  details: "uv.lock moved with the Harbor pin."
