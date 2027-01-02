@@ -7,6 +7,7 @@ timestamp: "2027-01-01"
 tags: [adr, refinement, evaluations]
 sources:
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-catalog.tsx"
+  - "web/src/app/(app)/tasks/eval-planner/eval-planner-header.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-previews.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-repos.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-scope.tsx"
@@ -22,6 +23,8 @@ related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/architectures/live-events.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-2183"
+  - "https://linear.app/standard-environments/issue/STA-2179"
   - "https://linear.app/standard-environments/issue/STA-2127"
   - "https://linear.app/standard-environments/issue/STA-2120"
   - "https://linear.app/standard-environments/issue/STA-2117"
@@ -75,37 +78,63 @@ keep their code and any integer version.
 
 ## Workspace
 
-Open `/tasks?section=eval-planner` for the App Library. A `plan` parameter
-selects Plan unless `view` is `catalog`, `plan`, `traces`, `convert`, `seeds`
-or `previews`. An unrecognized view uses the same default. Changing a draft from
-Convert, Seeds or Previews keeps that view.
-The workspace checks ID syntax before reading a draft. A malformed ID or a
-404 on a draft read, refresh, save or delete shows “Draft not found.” in Plan
-without retry, save or delete controls for that draft.
+The page has the local planner's six tabs, in its order (STA-2183):
 
-Signed-in owners can create drafts, save a version to the
-[Eval library](adr-0132-eval-library-artifacts.md) and confirm deletion.
+| Tab | `view` | Beside its name |
+| --- | --- | --- |
+| Scope & Situation | `scope` | components in scope out of all |
+| Canvas | `canvas` | components in scope, and notes when there are any |
+| Convert & Gaps | `convert` | gaps, or Ready at zero |
+| Seeds & Grabbers | `seeds` | Live capture, when the seed plan's schedule is `run_start_or_daily_capture` |
+| Rehearse & Export | `export` | verified checks out of all, or Scaffold saved |
+| App library | `catalog` | the catalog's indexed total |
+
+Notes are not counted as components. A plan without a conversion gap count shows
+none. Canvas says it is not ready yet.
+
+`/tasks?section=eval-planner` without a `plan` puts the first plan of the
+service's list, its newest, in the URL, so a later reorder does not change the
+open plan. It waits while the new-plan form is open. Without `view` the page
+opens Scope & Situation. With no plans, or when the list cannot be read and the
+link names none, App library is the one tab. Saved links keep working: `plan`
+and `traces` open Scope & Situation, and `previews` opens Rehearse & Export. An
+unrecognized view opens Scope & Situation. Choosing another plan keeps the tab.
+
+The workspace checks ID syntax before reading a plan. A malformed ID or a
+404 on a plan read, refresh, save or delete shows “Plan not found.” without
+plan actions, and no other plan replaces it.
+
+The header stays above every tab. It holds the plan list with each plan's scope
+and gap counts, New plan, Sources, Deep scan brief, the two save buttons, Delete
+plan, and the names of the plan's repositories.
+
+Signed-in owners can create plans, save a version to the
+[Eval library](adr-0132-eval-library-artifacts.md) and confirm deletion, after
+which the next plan opens. Save to Evals, called Update in Evals once a copy
+exists, and Save for Eval Builder make the same save, with the builder scaffold.
+The second then links to Workflows, because the builder's form belongs to a
+workflow round and takes no plan from its URL.
 Retry save repeats the original request UUID, version and scaffold choice
 after a lost reply while the workspace stays open. A newer-version conflict
-offers Reload draft before the owner tries again.
+offers Reload plan before the owner tries again.
 
-The App Library and draft controls share the workspace's refinement status
+The App library and plan controls share the workspace's refinement status
 check. The standalone catalog checks availability when it mounts.
 
-Traces lists the owner's workflows and searches the selected workflow's recorded
-sessions. A selected session stays in the view until the workflow changes; only
-Add session changes the draft's scope. Convert and Seeds display the selected
-draft's data. Previews renders a brief, scaffold or gym for the selected draft
-and version, offers copy and download actions for the displayed brief or file,
-and lets the owner choose an optional catalog `gym_id` override and `world` mode
-(`captured` or `invented`) for scaffold and gym previews.
-These three views prompt for a draft when none is selected.
+Scope & Situation lists the owner's workflows under Recorded sessions and
+searches the selected workflow's sessions. A selected session stays in the view
+until the workflow changes; only Add session changes the plan's scope. Convert &
+Gaps and Seeds & Grabbers display the selected plan's data. Rehearse & Export
+renders a brief, scaffold or gym for the selected plan and version, offers copy
+and download actions for the displayed brief or file, and lets the owner choose
+an optional catalog `gym_id` override and `world` mode (`captured` or
+`invented`) for scaffold and gym previews.
 
 ## Repository review
 
-New draft and Plan without a selection share a name for blank and GitHub
-creation. They share a create lock and keep separate retries. Plan pairs saved
-sources with current connections by UUID. The public draft omits the branch,
+New plan takes one name for blank and GitHub creation. The two share a create
+lock and keep separate retries. Sources pairs saved sources with current
+connections by UUID. The public draft omits the branch,
 so the owner must enter it again or accept the current default.
 
 The owner reviews the complete replacement list and removals before a rescan.
@@ -115,9 +144,13 @@ can repeat the same request ID and selectors. A moved branch can change the
 service fingerprint. After `newer_version` or `different_form`, the owner
 reloads before reviewing a new request.
 
+A finished rescan closes Sources and leaves a notice with the repositories read,
+the components in scope and excluded, and the scan's warnings. The notice shows
+until the owner dismisses it or the plan moves past the scanned version.
+
 ## Scope changes
 
-App Library, Plan, Traces and Convert share one tray of unapplied scope changes
+Scope & Situation, Convert & Gaps and App library share one tray of unapplied scope changes
 (STA-2118). It is kept per draft in the page, so a view or draft switch keeps
 it, and leaving the Planner or changing account drops it. Nothing is written
 until Apply scope. The standalone catalog offers no additions.
@@ -125,7 +158,7 @@ until Apply scope. The standalone catalog offers no additions.
 A drag carries a private type whose value is a random UUID. The drop is taken
 only when the page that started the drag still shows that row, draft and
 version, and the payload holds no other type. The Add buttons make the same
-change. The App Library offers `mcp_servers` rows of the emulator, fake app and
+change. The App library offers `mcp_servers` rows of the emulator, fake app and
 action library tiers, by the exact ID the service sent.
 
 Apply scope sends changed fields alone, and sends the saved goal again when the
@@ -138,7 +171,7 @@ cannot be added while a saved row has a missing or repeated ID or a connection
 to a missing component.
 
 Scope, recompute, rescan, save and delete share one lock per draft. Reload
-latest and Reload draft hold the draft the same way while they read. An
+latest and Reload plan hold the draft the same way while they read. An
 uncertain reply offers the same request again. A newer version or a reused
 request keeps the changes and offers Reload latest, which carries them to the
 version read and drops choices for components that are gone. Until the newer

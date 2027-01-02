@@ -1,0 +1,54 @@
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "claude/sta-2183-planner-ui-1-shell"
+  at: "2027-01-02T10:35:40.630395Z"
+  kind: reread
+  status: pass
+  method: "Read the Workspace, Repository review and Scope changes sections against eval-planner-header.tsx and eval-planner-workspace.tsx in full, and the plan sort in the service's store_plans.py. Did not re-check the proxy, GitHub sources or Rollout sections."
+  details: "Newest plan opened, six tabs and counts, old links, header actions, builder save, scan notice."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-2183-planner-ui-1-shell"
+  at: "2027-01-02T10:35:48.519286Z"
+  kind: reread
+  status: pass
+  method: "Read the Eval planner passage against useMarkContent in eval-planner-workspace.tsx and eval-planner-catalog.tsx, and the plan, list and workflow reads in the workspace. Did not review the rest of the note."
+  details: "Page timing and reads follow the new tabs."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-2183-planner-ui-1-shell"
+  at: "2027-01-02T10:35:48.519286Z"
+  kind: reread
+  status: pass
+  method: "Read the Eval planner passage against useMarkContent in eval-planner-workspace.tsx and eval-planner-catalog.tsx, and the plan, list and workflow reads in the workspace. Did not review the rest of the note."
+  details: "Page timing and reads follow the new tabs."
+- note: "okf/adrs/adr-0132-persistent-left-navigation.md"
+  by: "claude/sta-2183-planner-ui-1-shell"
+  at: "2027-01-02T10:35:55.285668Z"
+  kind: reread
+  status: pass
+  method: "Read the Eval planner sentences against eval-planner-workspace.tsx, eval-planner-header.tsx and the tasks-eval-planner guide blocks. Did not review the rest of the note."
+  details: "Landing page, tabs and guide coverage."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-2183-planner-ui-1-shell"
+  at: "2027-01-02T10:35:55.285668Z"
+  kind: reread
+  status: pass
+  method: "Read the Eval planner sentences against eval-planner-workspace.tsx, eval-planner-header.tsx and the tasks-eval-planner guide blocks. Did not review the rest of the note."
+  details: "Landing page, tabs and guide coverage."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2183-planner-ui-1-shell"
+  at: "2027-01-02T10:35:55.285668Z"
+  kind: reread
+  status: pass
+  method: "Read the Eval planner sentences against eval-planner-workspace.tsx, eval-planner-header.tsx and the tasks-eval-planner guide blocks. Did not review the rest of the note."
+  details: "Landing page, tabs and guide coverage."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-2183-planner-ui-1-shell"
+  at: "2027-01-02T10:36:00.593806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these because gcp-control-plane.md changed its Eval planner page timing. Searched both for eval planner, page_load, page-reads, useMarkContent and time to content: no matches. Did not read the full notes."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-2183-planner-ui-1-shell"
+  at: "2027-01-02T10:36:00.593806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these because gcp-control-plane.md changed its Eval planner page timing. Searched both for eval planner, page_load, page-reads, useMarkContent and time to content: no matches. Did not read the full notes."

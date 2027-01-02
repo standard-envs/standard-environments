@@ -1178,15 +1178,15 @@ Selecting an artifact or changing the section or committed search clears the not
 The save and delete controls accept one submission at a time.
 
 In [Eval planner](../adrs/adr-0134-hosted-eval-planner.md), `refinement_evals:<user_id>`
-refreshes the owner's draft list and selected draft. Catalog queries use separate keys.
+refreshes the owner's plan list and the open plan. Catalog queries use separate keys.
 A 401 or 403 on a draft read hides its cached content. A 503 keeps a loaded draft
 visible with Retry. The receipt links to Saved artifacts with `artifactSection=eval-plans`
 and the saved copy's ID in `artifact`.
-Convert, Seeds and Previews use the same selected draft and its read state. Traces
+Every tab uses that plan and its read state. Recorded sessions, in Scope & Situation,
 reads the viewer's workflow list, filters it to owned workflows and refreshes that
 list on `trace_folders:<user_id>`. A session selection stays local to its workflow;
 Add session stages it for the selected draft's scope (STA-2118).
-A newer draft leaves staged repository edits pending review in Plan (STA-2120).
+A newer draft leaves staged repository edits pending review in Sources (STA-2120).
 
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
