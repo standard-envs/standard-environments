@@ -20,6 +20,7 @@ import {
   type HarnessView,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
+import { SITE_NAME } from "@/lib/site";
 import { tabListKeyDown, underlineTabClass } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { useZeroReadStarting } from "@/lib/zero-connection";
@@ -205,30 +206,42 @@ export function HarnessSource({
       setCopyError("Could not copy. Try again or use Raw / download.");
     }
   }
-  useEffect(() => {
+  useEffect(/** Sync the browser tab title once private version metadata loads. */ () => {
     if (privateVersion && version.data?.name) {
-      document.title = `${version.data.name} — Standard Environments`;
+      document.title = `${version.data.name} — ${SITE_NAME}`;
     }
   }, [privateVersion, version.data?.name]);
-  const archiveDownload = privateVersion ? (
-    <PaidDownloadLink
-      className={buttonVariants({ variant: "secondary" })}
-      href={privateHarnessUrl(name, "archive")}
-      fallbackFilename={`harness-${name}.tar.gz`}
-      onError={setDownloadError}
-    >
-      Download archive
-    </PaidDownloadLink>
-  ) : displayedTree ? (
-    <PaidDownloadLink
-      className={buttonVariants({ variant: "secondary" })}
-      href={harnessArchiveUrl(name, view, displayedTree)}
-      fallbackFilename={`${name}-${view}.tar.gz`}
-      onError={setDownloadError}
-    >
-      Download archive
-    </PaidDownloadLink>
-  ) : null;
+  /** Build one archive download pill shared by the page header and preview errors. */
+  function renderArchiveDownload(label: string) {
+    if (privateVersion) {
+      return (
+        <PaidDownloadLink
+          className={buttonVariants({ variant: "secondary" })}
+          href={privateHarnessUrl(name, "archive")}
+          fallbackFilename={`harness-${name}.tar.gz`}
+          onError={setDownloadError}
+        >
+          {label}
+        </PaidDownloadLink>
+      );
+    }
+    if (!displayedTree) return null;
+    return (
+      <PaidDownloadLink
+        className={buttonVariants({ variant: "secondary" })}
+        href={harnessArchiveUrl(name, view, displayedTree)}
+        fallbackFilename={`${name}-${view}.tar.gz`}
+        onError={setDownloadError}
+      >
+        {label}
+      </PaidDownloadLink>
+    );
+  }
+  const publicArchiveLabel = view === "adapter"
+    ? "Download adapter source"
+    : installedSource
+      ? "Download installed source"
+      : "Download harness source";
   return (
     <div data-docs-target={privateVersion ? "harnesses-mine" : "harnesses-source"} tabIndex={-1} className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1500px] space-y-5 p-6">
@@ -247,30 +260,7 @@ export function HarnessSource({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            {privateVersion && (
-              <PaidDownloadLink
-                className={buttonVariants({ variant: "secondary" })}
-                href={privateHarnessUrl(name, "archive")}
-                fallbackFilename={`harness-${name}.tar.gz`}
-                onError={setDownloadError}
-              >
-                Download version
-              </PaidDownloadLink>
-            )}
-            {!privateVersion && displayedTree && (
-              <PaidDownloadLink
-                className={buttonVariants({ variant: "secondary" })}
-                href={harnessArchiveUrl(name, view, displayedTree)}
-                fallbackFilename={`${name}-${view}.tar.gz`}
-                onError={setDownloadError}
-              >
-                {view === "adapter"
-                  ? "Download adapter source"
-                  : installedSource
-                    ? "Download installed source"
-                    : "Download harness source"}
-              </PaidDownloadLink>
-            )}
+            {renderArchiveDownload(privateVersion ? "Download version" : publicArchiveLabel)}
             {repository && (
               <>
                 <a
@@ -393,7 +383,7 @@ export function HarnessSource({
               key={`${name}-${view}-${displayedTree.revision}`}
               tree={displayedTree} path={path} onSelect={selectFile}
               content={file.data} loading={file.isFetching} error={file.error}
-              errorAction={archiveDownload}
+              errorAction={renderArchiveDownload("Download archive")}
               copied={copied} onCopy={copy}
               rawUrl={path ? privateVersion
                 ? `${privateHarnessUrl(name, "file", path)}&raw=true`

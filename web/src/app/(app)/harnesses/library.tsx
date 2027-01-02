@@ -87,10 +87,17 @@ export function HarnessLibrary() {
   const searchParams = useSearchParams();
   const catalog = useAgentCatalog(identity.userId);
   const [query, setQuery] = useState("");
-  const [mine, setMine] = useState(/** Start on My harnesses when ?tab=mine is in the URL. */ () => searchParams.get("tab") === "mine");
+  const tabParam = searchParams.get("tab");
+  const [prevTabParam, setPrevTabParam] = useState(tabParam);
+  const [mine, setMine] = useState(/** Start on My harnesses when ?tab=mine is in the URL. */ () => tabParam === "mine");
+  if (tabParam !== prevTabParam) {
+    setPrevTabParam(tabParam);
+    setMine(tabParam === "mine");
+  }
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [copiedCli, setCopiedCli] = useState(false);
+  const [cliError, setCliError] = useState<string | null>(null);
   const [downloadFailure, setDownloadFailure] = useScopedDownloadError<{ id: string; message: string }>(
     `${mine}:${offset}:${query}`,
   );
@@ -101,20 +108,24 @@ export function HarnessLibrary() {
   /** Switch tabs while keeping ?tab=mine synced in the browser URL. */
   function selectTab(nextMine: boolean) {
     setMine(nextMine);
+    setPrevTabParam(nextMine ? "mine" : null);
+    setCopiedCli(false);
+    setCliError(null);
     const params = new URLSearchParams(window.location.search);
     if (nextMine) params.set("tab", "mine");
     else params.delete("tab");
     const suffix = params.toString();
     window.history.replaceState(null, "", suffix ? `${window.location.pathname}?${suffix}` : window.location.pathname);
   }
-  /** Copy the CLI push snippet with brief inline confirmation. */
+  /** Copy the CLI push snippet with feedback scoped beside the button. */
   async function copyCli() {
     setCopiedCli(false);
+    setCliError(null);
     try {
       await navigator.clipboard.writeText(CLI_PUSH_COMMAND);
       setCopiedCli(true);
     } catch {
-      setError("Could not copy command. Copy it manually.");
+      setCliError("Could not copy command. Copy it manually.");
     }
   }
   const repositories = useQuery({
@@ -191,7 +202,7 @@ export function HarnessLibrary() {
               role="tab"
               id="harnesses-library-tab"
               aria-selected={!mine}
-              aria-controls="harnesses-library-panel"
+              aria-controls={!mine ? "harnesses-library-panel" : undefined}
               tabIndex={!mine ? 0 : -1}
               data-docs-follow-target="harnesses-library"
               onClick={/** Show the public harness catalog. */ () => selectTab(false)}
@@ -204,7 +215,7 @@ export function HarnessLibrary() {
               role="tab"
               id="harnesses-mine-tab"
               aria-selected={mine}
-              aria-controls="harnesses-mine-panel"
+              aria-controls={mine ? "harnesses-mine-panel" : undefined}
               tabIndex={mine ? 0 : -1}
               data-docs-follow-target="harnesses-mine"
               onClick={/** Show the user’s private harness versions. */ () => selectTab(true)}
@@ -259,6 +270,7 @@ export function HarnessLibrary() {
                     {copiedCli ? "Copied" : "Copy"}
                   </Button>
                   <span>Versions are private.</span>
+                  {cliError ? <span role="alert" className="text-xs text-warn">{cliError}</span> : null}
                 </p>
                 <label className={cn(
                   buttonVariants({ variant: "secondary" }),

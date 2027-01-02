@@ -365,7 +365,13 @@ it("keeps Download source and pinned Raw / download visible when file preview fa
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("Binary file");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Binary file");
+  expect(alert.querySelector("a")).toHaveAttribute(
+    "href",
+    "/api/ge/mcp-catalog/github-mcp/archive",
+  );
+  expect(alert.querySelector("a")).toHaveTextContent("Download archive");
   expect(await screen.findByRole("link", { name: "Download source" })).toHaveAttribute(
     "href",
     "/api/ge/mcp-catalog/github-mcp/archive",

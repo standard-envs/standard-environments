@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
+import { buttonVariants } from "@/components/ui/button";
 import {
   fetchMcpFile,
   fetchMcpServer,
@@ -240,6 +241,16 @@ export function McpSource({
               content={file.data}
               loading={file.isFetching}
               error={file.error}
+              errorAction={
+                <PaidDownloadLink
+                  href={mcpArchiveUrl(slug)}
+                  fallbackFilename={`${slug}.tar.gz`}
+                  className={buttonVariants({ variant: "secondary" })}
+                  onError={setDownloadError}
+                >
+                  Download archive
+                </PaidDownloadLink>
+              }
               copied={!!copyFileKey && copiedPath === copyFileKey}
               onCopy={/** Copy the currently previewed MCP source file. */ (value) =>
                 copyText(value, "file", copyFileKey ?? undefined)

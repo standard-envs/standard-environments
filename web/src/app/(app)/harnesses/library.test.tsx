@@ -82,7 +82,9 @@ it("opens on the library controls without a second header", /** Keep a page head
   expect(screen.getByRole("heading", { level: 1, name: "Harnesses" })).toBeVisible();
   expect(screen.getByRole("heading", { level: 1, name: "Harnesses" })).not.toHaveClass("sr-only");
   expect(screen.getByRole("tab", { name: "Library", selected: true })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Library" })).toHaveAttribute("aria-controls", "harnesses-library-panel");
   expect(screen.getByRole("tab", { name: "My harnesses" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "My harnesses" })).not.toHaveAttribute("aria-controls");
   expect(screen.getByRole("tab", { name: "Library" })).toHaveClass("font-bold", "border-accent", "text-accent");
   expect(screen.getByRole("tab", { name: "My harnesses" })).toHaveClass("font-bold", "border-transparent");
   const search = screen.getByRole("searchbox", { name: "Search harnesses" });
