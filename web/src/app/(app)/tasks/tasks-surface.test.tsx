@@ -635,10 +635,11 @@ describe("TasksSurface sidebar and category views", () => {
   it.each(["edd", "eval-planner"] as const)("gives %s a full-height, uncapped container", /** Check the height chain a canvas fills. */ (section) => {
     renderPage({ section });
     const heading = screen.getByRole("heading", { name: "Workspace", level: 1 });
-    expect(heading.parentElement).toHaveClass("h-full", "min-h-0", "flex", "flex-col");
-    expect(heading.parentElement).not.toHaveClass("overflow-y-auto");
+    // The outer element stays the only scroller, so a sticky top-0 child still pins to its top edge.
+    expect(heading.parentElement).toHaveClass("h-full", "min-h-0", "overflow-y-auto", "flex", "flex-col");
     const content = heading.nextElementSibling;
-    expect(content).toHaveClass("flex", "min-h-0", "flex-1", "flex-col", "overflow-y-auto", "*:shrink-0");
+    expect(content).toHaveClass("flex", "flex-1", "shrink-0", "flex-col");
+    expect(content).not.toHaveClass("overflow-y-auto");
     expect(content).not.toHaveClass("max-w-[1440px]");
   });
 

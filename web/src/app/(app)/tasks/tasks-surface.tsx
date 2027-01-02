@@ -444,16 +444,16 @@ function IdentityTasksSurface({
     }
   }
 
-  // Canvas sections need a height to fill; their children keep their own size so long pages still scroll.
-  const fullHeight = section === "eval-planner" || section === "edd";
+  // A canvas needs a height to fill; the outer element still scrolls, so sticky children pin as before.
+  const fullHeight = current?.fullHeight;
 
   return (
-    <div className={`h-full min-h-0 min-w-0 ${fullHeight ? "flex flex-col" : "overflow-y-auto"}`}>
+    <div className={`h-full min-h-0 min-w-0 overflow-y-auto${fullHeight ? " flex flex-col" : ""}`}>
       <h1 className="sr-only">Workspace</h1>
       <div
         className={
           fullHeight
-            ? "flex min-h-0 w-full flex-1 flex-col overflow-y-auto p-4 *:shrink-0 sm:p-5"
+            ? "flex flex-1 shrink-0 flex-col p-4 sm:p-5"
             : "mx-auto max-w-[1440px] p-4 sm:p-5"
         }
       >
