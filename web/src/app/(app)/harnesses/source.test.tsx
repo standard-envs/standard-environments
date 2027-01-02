@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loads, loadsSent, visitFresh } from "@/test/beacons";
@@ -8,7 +8,6 @@ import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { holdRequests } from "@/test/held-requests";
 import { ZeroReadStartingContext } from "@/lib/zero-connection";
-import { selectSourcePath } from "@/components/source-browser";
 import { HarnessSource } from "./source";
 
 const catalog = vi.hoisted(/** Share the upstream URL and pending state with hoisted catalog mocks. */ () => ({
@@ -70,19 +69,8 @@ it("renders original Python with revision-bound downloads", /** Verify Python hi
 
 it("draws the source views bold with an underline on the shown one", async () => {
   renderSource("github");
-  const originalTab = await screen.findByRole("tab", { name: "Original source" });
-  const adapterTab = screen.getByRole("tab", { name: "Harbor adapter" });
-  expect(originalTab).toHaveClass("font-bold", "border-accent", "text-accent");
-  expect(originalTab).toHaveAttribute("aria-controls", "harness-view-panel");
-  expect(adapterTab).toHaveClass("font-bold", "border-transparent");
-  expect(adapterTab).not.toHaveAttribute("aria-controls");
-  expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", originalTab.id);
-});
-
-it("ranks source files and extensionless entry files ahead of YAML, data, and lock files", () => {
-  expect(selectSourcePath({ paths: [".github/workflows/ci.yml", "Dockerfile", "agent.py"] }, null)).toBe("agent.py");
-  expect(selectSourcePath({ paths: ["data/results.csv", "uv.lock", "Dockerfile"] }, null)).toBe("Dockerfile");
-  expect(selectSourcePath({ paths: ["concurrent_probe.bin", "se.toml"] }, null)).toBe("se.toml");
+  expect(await screen.findByRole("button", { name: "Original source" })).toHaveClass("font-bold", "border-accent", "text-accent");
+  expect(screen.getByRole("button", { name: "Harbor adapter" })).toHaveClass("font-bold", "border-transparent");
 });
 
 it("uses the source kind despite a renamed label and hides unsafe links", /** Check source kind controls installed downloads and hides unsafe links. */ async () => {
@@ -129,10 +117,10 @@ it("clears an archive refusal when the source view changes", /** Check one view'
   await userEvent.click(await screen.findByRole("link", { name: "Download installed source" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
 
-  await userEvent.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   expect(await screen.findByRole("link", { name: "Download adapter source" })).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("tab", { name: "Original source" }));
+  await userEvent.click(screen.getByRole("button", { name: "Original source" }));
   expect(await screen.findByRole("link", { name: "Download installed source" })).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
@@ -162,7 +150,7 @@ it("opens a harness whose original can't be browsed on its Harbor adapter, askin
   }));
   const { container } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
   await waitFor(/** Wait for the adapter source to render. */ () => expect(container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
-  expect(screen.getByRole("tab", { name: "Harbor adapter" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("button", { name: "Harbor adapter" })).toHaveAttribute("aria-pressed", "true");
   expect(views).toEqual(["adapter"]);
 });
 
@@ -176,7 +164,7 @@ it.each([
   vi.stubGlobal("fetch", fetch);
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" initialView={view} /></QueryClientProvider>);
   expect(await screen.findByText(reason)).toHaveClass("text-muted");
-  expect(screen.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("button", { name: tab })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.queryByText("Reading source tree…")).not.toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalled();
@@ -210,7 +198,7 @@ it("stays on Original source when neither view can be browsed",/** With no brows
   vi.stubGlobal("fetch", vi.fn());
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
   expect(await screen.findByText(NO_ORIGINAL)).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Original source" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("button", { name: "Original source" })).toHaveAttribute("aria-pressed", "true");
 });
 
 it("reports clipboard denial and lets the user retry copying", /** Verify visible clipboard denial and successful retry. */ async () => {
@@ -224,52 +212,9 @@ it("reports clipboard denial and lets the user retry copying", /** Verify visibl
   expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Copy" }));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Copied" })).toHaveLength(1);
-  expect(screen.getByRole("button", { name: "Copy clone command" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Copied" })).toHaveLength(2);
   expect(writeText).toHaveBeenNthCalledWith(1, "print(42)\n");
   expect(writeText).toHaveBeenNthCalledWith(2, "print(42)\n");
-});
-
-it("scopes clone copy feedback separately from file copy, clears on view or path change, and shows manual clone text on failure", /** Verify F2 clipboard scoping and clone failure recovery. */ async () => {
-  const user = userEvent.setup();
-  const writeText = vi.spyOn(navigator.clipboard, "writeText")
-    .mockResolvedValueOnce(undefined)
-    .mockRejectedValueOnce(new Error("Clipboard access denied"));
-  vi.stubGlobal("fetch", vi.fn(/** Serve two files in original and one in adapter. */ async (url: string) => {
-    const req = new URL(url, "http://localhost");
-    const adapter = req.searchParams.get("view") === "adapter";
-    if (req.pathname.endsWith("/tree")) {
-      return Response.json({
-        kind: "github",
-        repository: "https://github.com/example/source",
-        revision: adapter ? "b".repeat(40) : "a".repeat(40),
-        paths: adapter ? ["adapter.py"] : ["src/main.py", "src/other.py"],
-        sizes: adapter ? { "adapter.py": 10 } : { "src/main.py": 10, "src/other.py": 10 },
-        entrypoints: [adapter ? "adapter.py" : "src/main.py"],
-        view: adapter ? "adapter" : "original",
-      });
-    }
-    return new Response("print(42)\n");
-  }));
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
-  await user.click(await screen.findByRole("button", { name: "Copy clone command" }));
-  expect(screen.getAllByRole("button", { name: "Copied" })).toHaveLength(1);
-  expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
-  expect(writeText).toHaveBeenNthCalledWith(1, "git clone https://github.com/example/source.git");
-
-  await user.click(screen.getByRole("button", { name: /other\.py/ }));
-  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
-
-  await user.click(screen.getByRole("button", { name: "Copy clone command" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Could not copy. Copy manually: git clone https://github.com/example/source.git",
-  );
-  expect(screen.getByRole("alert")).not.toHaveTextContent("Raw / download");
-
-  await user.click(screen.getByRole("tab", { name: "Harbor adapter" }));
-  await screen.findByRole("button", { name: /adapter\.py/ });
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
 });
 
 
@@ -283,7 +228,7 @@ it("offers external source browsing without GitHub-only controls or requests", /
   expect(screen.queryByRole("link", { name: "Fork" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Download harness source" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Refresh upstream" })).not.toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "Harbor adapter" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Harbor adapter" })).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -341,11 +286,11 @@ it("switches between original source and Harbor adapter with their own revisions
   expect(screen.getByRole("link", { name: "Download harness source" }))
     .toHaveAttribute("href", originalDownload);
 
-  await user.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await user.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await waitFor(/** Wait for the adapter implementation to render. */ () => expect(container.querySelector("code.harness-code"))
     .toHaveTextContent('print("adapter")'));
-  expect(screen.getByRole("tab", { name: "Harbor adapter" }))
-    .toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("button", { name: "Harbor adapter" }))
+    .toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("link", { name: "Download adapter source" }))
     .toHaveAttribute("href", `/api/ge/harnesses/test/archive?${new URLSearchParams({
       view: "adapter", revision: adapterRevision,
@@ -357,11 +302,11 @@ it("switches between original source and Harbor adapter with their own revisions
   expect(screen.queryByRole("link", { name: "Download harness source" }))
     .not.toBeInTheDocument();
 
-  await user.click(screen.getByRole("tab", { name: "Original source" }));
+  await user.click(screen.getByRole("button", { name: "Original source" }));
   await waitFor(/** Wait for the original implementation to return. */ () => expect(container.querySelector("code.harness-code"))
     .toHaveTextContent('print("original")'));
-  expect(screen.getByRole("tab", { name: "Original source" }))
-    .toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("button", { name: "Original source" }))
+    .toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("link", { name: "Download harness source" }))
     .toHaveAttribute("href", originalDownload);
   expect(screen.getByRole("link", { name: "Raw / download" }))
@@ -408,35 +353,11 @@ it("makes private raw files downloadable even when preview is refused", /** Chec
     return Response.json({ version_id: "1b13b47f-d38e-4d3f-a88d-c935976449dc", name: "private", digest: "sha256:abc", parent: null, entrypoint: null, upstream_url: null, upstream_revision: null, created_at: "2026-10-14T12:00:00Z" });
   }));
   render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="private-id" privateVersion /></QueryClientProvider>);
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("File is binary");
-  expect(alert.querySelector("a")).toHaveAttribute(
-    "href", "/api/ge/harnesses/versions/private-id/archive",
-  );
-  expect(alert.querySelector("a")).toHaveTextContent("Download archive");
+  expect(await screen.findByRole("alert")).toHaveTextContent("File is binary");
   expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute(
     "href", "/api/ge/harnesses/versions/private-id/file?path=data.bin&raw=true",
   );
-  expect(screen.getByRole("link", { name: "← Harnesses" })).toHaveAttribute(
-    "href", "/harnesses?tab=mine",
-  );
   expect(screen.queryByText("Integration details")).not.toBeInTheDocument();
-});
-
-it("prefers text and config files over binary files on private version load and updates document title", /** Avoid HTTP 422 on load when a readable file exists. */ async () => {
-  const requests: string[] = [];
-  vi.stubGlobal("fetch", vi.fn(/** Serve a binary file sorted before se.toml. */ async (url: string) => {
-    requests.push(url);
-    if (url.includes("/tree")) return Response.json({ kind: "private", repository: "Private upload", revision: "sha256:abc", paths: ["concurrent_probe.bin", "se.toml"], sizes: { "concurrent_probe.bin": 100, "se.toml": 24 }, entrypoints: [], view: "private" });
-    if (url.includes("/file")) return new Response("[harness]\nname = 'demo'\n");
-    return Response.json({ version_id: "1b13b47f-d38e-4d3f-a88d-c935976449dc", name: "my-demo-version", digest: "sha256:abc", parent: null, entrypoint: null, upstream_url: null, upstream_revision: null, created_at: "2026-10-14T12:00:00Z" });
-  }));
-  render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="private-id" privateVersion /></QueryClientProvider>);
-  expect(await screen.findByRole("button", { name: /se\.toml/ })).toHaveAttribute("aria-current", "true");
-  expect(requests.some((url) => url.includes("concurrent_probe.bin"))).toBe(false);
-  expect(screen.queryByRole("button", { name: "Previous files" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Next files" })).not.toBeInTheDocument();
-  await waitFor(() => expect(document.title).toBe("my-demo-version — Standard Environments"));
 });
 
 it("opens a deep-linked file on its page at the requested revision", /** Verify deep links select the requested file and revision. */ async () => {
@@ -511,7 +432,7 @@ it("cancels an abandoned tree request when switching views and loads the next vi
     <HarnessSource name="test" />
   </QueryClientProvider>);
   await waitFor(/** Wait for the pending original tree request to start. */ () => expect(fetcher).toHaveBeenCalledOnce());
-  await user.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await user.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await waitFor(/** Wait for the original request to receive cancellation. */ () => expect(aborted).toHaveBeenCalledOnce());
   await waitFor(/** Wait for replacement adapter content to render. */ () => expect(container.querySelector("code.harness-code"))
     .toHaveTextContent('print("adapter loaded")'));
@@ -545,19 +466,17 @@ it("retains integration metadata in collapsed secondary details", /** Check reta
   renderSource("github");
   expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
   const summary = screen.getByText("Integration details");
-  const details = summary.closest("details")!;
+  const details = summary.closest("details");
   expect(details).not.toHaveAttribute("open");
-  expect(within(summary.closest("summary")!).getByText("Blocked")).toBeVisible();
   expect(screen.getByText("Docker required")).not.toBeVisible();
   expect(screen.getByRole("link", { name: "Download harness source" })).toBeVisible();
   await user.click(summary);
-  const list = within(details.querySelector("dl")!);
   for (const value of [
     "Integration status", "Blocked", "Coding tools", "Benchmark-native", "A retained integration description",
     "Provider credential required", "MIT", "reviewed-commit", "integration/main.py", "fast-mode",
     "Docker required", "docs/proof.md", "docs/harness.md", "javascript:alert(1)",
   ]) {
-    const field = list.getByText(value);
+    const field = screen.getByText(value);
     expect(field).toBeVisible();
     expect(details).toContainElement(field);
   }
@@ -675,9 +594,9 @@ function openSource(props: Partial<Parameters<typeof HarnessSource>[0]> = {}, st
 /** Check both controls and the description before and after a view is selected. */
 function expectSourceView(view?: "original" | "adapter") {
   for (const [id, name] of [["original", "Original source"], ["adapter", "Harbor adapter"]] as const) {
-    const button = screen.getByRole("tab", { name });
+    const button = screen.getByRole("button", { name });
     expect(button).toBeEnabled();
-    expect(button).toHaveAttribute("aria-selected", String(id === view));
+    expect(button).toHaveAttribute("aria-pressed", String(id === view));
     expect(button).toHaveClass(id === view ? "text-accent" : "text-muted");
   }
   if (!view) expect(screen.queryByText(/^(Original implementation from upstream|Installed Harbor implementation|Harbor integration source)\.$/)).toBeNull();
@@ -736,7 +655,7 @@ it.each([
   catalog.isPending = true;
   visitFresh("/harnesses/test");
   const page = openSource();
-  await userEvent.click(screen.getByRole("tab", { name }));
+  await userEvent.click(screen.getByRole("button", { name }));
   expectSourceView(view);
   expect(window.location.search).toBe(`?view=${view}`);
   page.answerCatalog({ originalUnavailable });
@@ -828,7 +747,7 @@ it("skips the default's file once the reader has picked the other view", /** A t
   const page = openSource();
   await server.sent(1); // The default read leaves at mount.
   expect(server.urls).toHaveLength(1);
-  await userEvent.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await server.answer("/tree", Response.json(githubTree("original")));
   await act(/** Let the page react to the answer. */ async () => undefined);
   expect(server.files()).toEqual([]);
@@ -879,7 +798,7 @@ it("reads a dropped default's view from the API when the reader opens it later",
   await server.answer("/tree?view=original", Response.json(githubTree("original")));
   await server.answer("/file?view=original", new Response("print(42)\n"));
   expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
-  await userEvent.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await server.answer("/tree?view=adapter", Response.json({ ...ADAPTER_TREE, revision: "sha256:def" }));
   await server.answer("/file?view=adapter&revision=sha256%3Adef", new Response('print("adapter")\n'));
   await appears(/** The adapter read from the API renders. */ () => page.container.querySelector("code.harness-code")?.textContent?.includes('print("adapter")'));
@@ -895,11 +814,11 @@ it("reads the adopted view's tree from the API once its cached copy is gone", /*
   await server.answer("/file", new Response("print(42)\n"));
   page.answerCatalog();
   expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
-  await userEvent.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
   page.client.removeQueries({ queryKey: ["harness-source", "owner", "test", "original"] });
-  await userEvent.click(screen.getByRole("tab", { name: "Original source" }));
+  await userEvent.click(screen.getByRole("button", { name: "Original source" }));
   await server.answer("/tree?view=original", Response.json(githubTree("original")));
   expect(server.trees().filter((url) => url.includes("view=original"))).toHaveLength(1);
 });
@@ -1020,7 +939,7 @@ it("holds the picked view's tree until the default tree settles, then reads it",
   await server.sent(1); // The default read leaves at mount.
   expect(server.urls).toHaveLength(1);
   page.answerCatalog();
-  await userEvent.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   expect(server.trees()).toHaveLength(1);
   await server.answer("/tree", Response.json(githubTree("original")));
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
@@ -1037,7 +956,7 @@ it("starts the picked view's tree without waiting for the default's file, and it
   await server.answer("/tree", Response.json(githubTree("original")));
   await server.sent(2); // The default's file is on its way.
   expect(server.files()).toHaveLength(1);
-  await userEvent.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   page.answerCatalog();
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
   expect(await appears(() => screen.queryByText("Installed Harbor source", { exact: false }))).toBeVisible();
@@ -1108,10 +1027,10 @@ it("keeps Refresh, refetch and view switches on the page's own reads after adopt
   await server.answer("/file", new Response("print(42)\n"));
   page.answerCatalog();
   expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
-  await userEvent.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
   await server.answer("/tree?view=adapter", Response.json(ADAPTER_TREE));
   await server.answer("/file?view=adapter", new Response('print("adapter")\n'));
-  await userEvent.click(screen.getByRole("tab", { name: "Original source" }));
+  await userEvent.click(screen.getByRole("button", { name: "Original source" }));
   await server.answer("/file?view=original", new Response("print(42)\n"));
   expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
   // Back on the original, its cached tree shows and its file is read again from the API, as before; the early file is not served twice.

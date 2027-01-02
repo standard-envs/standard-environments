@@ -133,14 +133,14 @@ export function FileTree({
                     type="button"
                     aria-expanded={open.has(entry.path)}
                     onClick={() => toggle(entry.path)}
-                    className="flex min-h-7 w-full min-w-0 items-center text-left font-mono text-[12px]"
+                    className="block w-full text-left font-mono text-[12px]"
                     style={{ paddingLeft: pathPadding(entry.path) }}
                     title={entry.path}
                   >
-                    <span className="mr-1.5 shrink-0 text-faint">
+                    <span className="mr-1.5 text-faint">
                       {open.has(entry.path) ? "▾" : "▸"}
                     </span>
-                    <span className="min-w-0 truncate text-muted">
+                    <span className="text-muted">
                       {basename(entry.path)}/
                     </span>
                   </button>
@@ -149,28 +149,28 @@ export function FileTree({
                     type="button"
                     aria-current={selectedPath === entry.path ? "true" : undefined}
                     onClick={() => onSelectFile(entry)}
-                    className={`flex min-h-7 w-full min-w-0 items-center rounded px-1 py-1 text-left font-mono text-[12px] transition-colors ${selectedPath === entry.path ? "bg-accent-dim text-accent" : "hover:text-accent"}`}
+                    className={`block w-full rounded px-1 py-0.5 text-left font-mono text-[12px] transition-colors ${selectedPath === entry.path ? "bg-accent-dim text-accent" : "hover:text-accent"}`}
                     style={{ paddingLeft: pathPadding(entry.path) }}
                     title={entry.path}
                   >
-                    <span className="mr-1.5 shrink-0 text-faint">·</span>
-                    <span className="min-w-0 truncate">{basename(entry.path)}</span>
+                    <span className="mr-1.5 text-faint">·</span>
+                    <span>{basename(entry.path)}</span>
                   </button>
                 ) : (
                   <span
-                    className="flex min-h-7 min-w-0 items-center font-mono text-[12px]"
+                    className="font-mono text-[12px]"
                     style={{ paddingLeft: pathPadding(entry.path) }}
                     title={entry.path}
                   >
-                    <span className="mr-1.5 shrink-0 text-faint">·</span>
-                    <span className="min-w-0 truncate">{basename(entry.path)}</span>
+                    <span className="mr-1.5 text-faint">·</span>
+                    <span>{basename(entry.path)}</span>
                   </span>
                 )}
               </td>
               {!compact ? <td className="px-3.5 py-1.5 font-mono text-[11px] text-faint">
                 {entry.mode ?? "—"}
               </td> : null}
-              <td className="whitespace-nowrap px-3.5 py-1.5 text-right font-mono text-[11px] tabular-nums text-muted">
+              <td className="px-3.5 py-1.5 text-right font-mono text-[11px] text-muted">
                 {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
                 {entry.directory && onSelectDirectory ? (
                   <button

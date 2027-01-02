@@ -174,17 +174,6 @@ describe("FileTree", () => {
     expect(cells.slice(1).map((cell) => cell.textContent)).toEqual(["—", "—", "—"]);
   });
 
-  it("keeps compact rows at least 28px tall with non-wrapping tabular sizes", () => {
-    const { rerender } = render(<FileTree entries={ENTRIES} onSelectFile={vi.fn()} selectedPath="task.toml" compact />);
-    expect(screen.getByRole("button", { name: /task\.toml/ })).toHaveClass("min-h-7", "min-w-0");
-    expect(screen.getByRole("button", { name: /tests\// })).toHaveClass("min-h-7", "min-w-0");
-    const sizeCell = screen.getByText("512 B").closest("td");
-    expect(sizeCell).toHaveClass("whitespace-nowrap", "tabular-nums");
-
-    rerender(<FileTree entries={ENTRIES} compact />);
-    expect(screen.getByTitle("task.toml")).toHaveClass("min-h-7", "min-w-0");
-  });
-
   it("says so when the manifest is empty rather than rendering a bare table", () => {
     render(<FileTree entries={[]} />);
 

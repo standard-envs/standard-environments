@@ -1,13 +1,12 @@
 import Link from "next/link";
-import { Chip } from "@/components/ui/chip";
 import type { AgentCatalogEntry } from "@/data/agent-catalog-client";
 
 const STATUS = {
-  discovered: ["Discovered", "Harbor integration has not been validated.", "neutral"],
-  adapting: ["Adapting", "Harbor integration evidence is still in progress.", "warn"],
-  validated: ["Validated", "Integration evidence is recorded. Availability depends on your credentials, model route, and task.", "ok"],
-  blocked: ["Blocked", "Integration is blocked. See the blockers below.", "err"],
-} satisfies Record<AgentCatalogEntry["status"], [string, string, "neutral" | "warn" | "ok" | "err"]>;
+  discovered: ["Discovered", "Harbor integration has not been validated."],
+  adapting: ["Adapting", "Harbor integration evidence is still in progress."],
+  validated: ["Validated", "Integration evidence is recorded. Availability depends on your credentials, model route, and task."],
+  blocked: ["Blocked", "Integration is blocked. See the blockers below."],
+} satisfies Record<AgentCatalogEntry["status"], [string, string]>;
 
 /** Catalog provenance links navigate only to HTTP or HTTPS destinations. */
 function evidenceHref(value: string): string | null {
@@ -40,11 +39,8 @@ export function SourceIntegration({ harness }: { harness?: AgentCatalogEntry }) 
   ] : [];
   const upstream = harness?.upstreamUrl ? evidenceHref(harness.upstreamUrl) : null;
   return (
-    <details data-docs-target="harnesses-integration" tabIndex={-1} className="surface-card px-5 py-4 text-sm">
-      <summary className="flex cursor-pointer items-center gap-2.5 font-medium text-text">
-        <span>Integration details</span>
-        {status ? <Chip tone={status[2]}>{status[0]}</Chip> : null}
-      </summary>
+    <details data-docs-target="harnesses-integration" tabIndex={-1} className="text-sm">
+      <summary className="cursor-pointer text-muted">Integration details</summary>
       <div className="mt-3 space-y-4 text-muted">
         {harness && <dl className="grid gap-3 break-words">
           {status && <div>

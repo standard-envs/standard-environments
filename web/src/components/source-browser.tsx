@@ -12,53 +12,11 @@ import { FileTree } from "@/components/file-tree";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { SourceCode } from "@/components/source-code";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { CODE_LANGUAGE_METADATA } from "@/lib/code-language-metadata";
+import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 500;
 const MAX_TREE_ENTRIES = 2000;
-
-const BINARY_EXTENSIONS = new Set([
-  "bin", "zip", "tar", "gz", "tgz", "xz", "bz2", "7z", "png", "jpg", "jpeg", "gif", "webp",
-  "ico", "avif", "pdf", "woff", "woff2", "ttf", "otf", "so", "dylib", "dll", "exe", "wasm",
-  "pyc", "pyo", "class", "jar", "parquet", "sqlite", "db", "pt", "pth", "onnx", "safetensors",
-  "npy", "npz", "mp3", "mp4", "wav", "ogg", "webm", "mov",
-]);
-
-const SOURCE_EXTENSIONS = new Set([
-  ...CODE_LANGUAGE_METADATA
-    .filter((lang) => !["json", "yaml"].includes(lang.id))
-    .flatMap((lang) => [...(lang.extensions ?? []), ...(lang.aliases ?? [])]),
-  "md", "txt", "cfg", "conf",
-]);
-
-const DATA_OR_LOCK_EXTENSIONS = new Set(["lock", "csv", "xml", "html", "sql", "json", "yaml", "yml"]);
-
-/** Return the lowercase file extension without its leading dot, or empty string. */
-function extensionOf(path: string): string {
-  const base = path.slice(path.lastIndexOf("/") + 1);
-  const dot = base.lastIndexOf(".");
-  return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
-}
-
-/** Identify archive, image, media, and compiled extensions that cannot preview as UTF-8 text. */
-function isLikelyBinaryPath(path: string): boolean {
-  return BINARY_EXTENSIONS.has(extensionOf(path));
-}
-
-/** Identify source code, script, and doc extensions preferred over data or lock files. */
-function isPreferredSourcePath(path: string): boolean {
-  return SOURCE_EXTENSIONS.has(extensionOf(path));
-}
-
-/** Identify common extensionless entry files such as Dockerfile and Makefile. */
-function isEntryFileName(path: string): boolean {
-  return /(^|\/)(Dockerfile|Makefile)$/i.test(path);
-}
-
-/** Identify data, markup, and lock extensions ranked behind source files. */
-function isDataOrLockPath(path: string): boolean {
-  return DATA_OR_LOCK_EXTENSIONS.has(extensionOf(path));
-}
+const actionClassName = "border border-border bg-panel";
 
 /** Build only one page's ancestors; unusually deep paths use the flat list. */
 function pageEntries(paths: string[], sizes: Record<string, number>): ManifestEntry[] | null {
@@ -129,12 +87,10 @@ function PageSteps({ page, total, unit, previous, next, onPage }: {
   return (
     <>
       <p>{total ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, total)} of {total} {unit}</p>
-      {total > PAGE_SIZE ? (
-        <div className="flex justify-between gap-3">
-          <Button type="button" variant="default" disabled={page === 0} onClick={/** Show the rows before these. */ () => onPage(page - 1)}>{previous}</Button>
-          <Button type="button" variant="default" disabled={start + PAGE_SIZE >= total} onClick={/** Show the rows after these. */ () => onPage(page + 1)}>{next}</Button>
-        </div>
-      ) : null}
+      <div className="flex justify-between gap-3">
+        <Button type="button" variant="secondary" size="sm" disabled={page === 0} onClick={/** Show the rows before these. */ () => onPage(page - 1)} className={actionClassName}>{previous}</Button>
+        <Button type="button" variant="secondary" size="sm" disabled={start + PAGE_SIZE >= total} onClick={/** Show the rows after these. */ () => onPage(page + 1)} className={actionClassName}>{next}</Button>
+      </div>
     </>
   );
 }
@@ -231,29 +187,22 @@ export function safeHttpsUrl(
   }
 }
 
-/** Choose the explicit path, else a non-binary entrypoint, README, config, text, or first path. */
+/** Choose the explicit path when available, otherwise entrypoint, README, or first path. */
 export function selectSourcePath(
   tree: { paths: readonly string[]; entrypoints?: readonly string[] } | undefined,
   selected: string | null,
 ): string | undefined {
   if (!tree) return undefined;
   if (selected && tree.paths.includes(selected)) return selected;
-  const entrypoint = tree.entrypoints?.[0];
   return (
-    (entrypoint && !isLikelyBinaryPath(entrypoint) ? entrypoint : undefined) ??
+    tree.entrypoints?.[0] ??
     tree.paths.find(/** Match README as default preview file. */ (entry) => /(^|\/)README\.md$/i.test(entry)) ??
-    tree.paths.find(/** Match project manifest config before other files. */ (entry) => /(^|\/)(se|ge|task)\.toml$/i.test(entry)) ??
-    tree.paths.find(/** Match source code and doc extensions ahead of data or lock files. */ (entry) => isPreferredSourcePath(entry)) ??
-    tree.paths.find(/** Match extensionless entry files before data or lock files. */ (entry) => isEntryFileName(entry)) ??
-    tree.paths.find(/** Prefer non-binary non-data files before YAML/JSON/lock/CSV files. */ (entry) => !isLikelyBinaryPath(entry) && !isDataOrLockPath(entry)) ??
-    tree.paths.find(/** Skip known binary extensions when any other file exists. */ (entry) => !isLikelyBinaryPath(entry)) ??
-    entrypoint ??
     tree.paths[0]
   );
 }
 
 /** Keep source selection, preview and raw download together without expanding the full repository. */
-export function SourceBrowser({ tree, path, details, onSelect, content, loading, error, errorAction, rawUrl, onDownload, copied, onCopy }: {
+export function SourceBrowser({ tree, path, details, onSelect, content, loading, error, rawUrl, onDownload, copied, onCopy }: {
   tree: SourceTree;
   path?: string;
   /** Facts about the open file shown beside its path, such as its mode and digest. */
@@ -262,8 +211,6 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
   content?: string;
   loading: boolean;
   error: Error | null;
-  /** Optional inline action rendered beside a preview error, such as Download archive. */
-  errorAction?: ReactNode;
   rawUrl?: string;
   /** Saves the whole file when there is no raw URL, from text the page already read. */
   onDownload?: () => void;
@@ -280,7 +227,7 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
           <span className="mr-auto break-all font-mono">{path}</span>
           {details}
           {content !== undefined && (
-            <Button type="button" variant="secondary"
+            <Button type="button" variant="secondary" size="sm" className={actionClassName}
               onClick={/** Copy the full source text. */ () => void onCopy(content)}>
               {copied ? "Copied" : "Copy"}
             </Button>
@@ -289,25 +236,21 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
             <PaidDownloadLink
               href={rawUrl}
               fallbackFilename={fallbackFilename}
-              className={buttonVariants({ variant: "secondary" })}
+              className={cn(buttonVariants({ variant: "secondary", size: "sm" }), actionClassName)}
               onError={setDownloadError}
             >
               Raw / download
             </PaidDownloadLink>
           ) : onDownload ? (
-            <Button type="button" variant="secondary" onClick={onDownload}>
+            <Button type="button" variant="secondary" size="sm" className={actionClassName} onClick={onDownload}>
               Raw / download
             </Button>
           ) : null}
         </div>
         {downloadError ? <p role="alert" className="border-b border-border px-4 py-2 text-xs text-err"><CreditRefusalText text={downloadError} /></p> : null}
         {loading ? <p className="p-5 text-muted">Loading file…</p>
-          : error ? (
-            <div role="alert" className="flex flex-wrap items-center gap-3 p-5 text-sm text-warn">
-              <span>{error.message}</span>
-              {errorAction}
-            </div>
-          ) : <SourceCode content={content ?? ""} path={path ?? ""} download={Boolean(rawUrl || onDownload)} />}
+          : error ? <p role="alert" className="p-5 text-warn">{error.message}</p>
+            : <SourceCode content={content ?? ""} path={path ?? ""} download={Boolean(rawUrl || onDownload)} />}
       </section>
     </div>
   );

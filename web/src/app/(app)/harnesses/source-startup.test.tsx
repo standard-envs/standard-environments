@@ -72,12 +72,12 @@ it("hydrates with neither source selected until the replica answers", /** Server
   const root = await act(async () => hydrateRoot(container, page(), { onRecoverableError }));
   try {
     expect(onRecoverableError).not.toHaveBeenCalled();
-    expect(html.match(/aria-selected="false"/g)).toHaveLength(2);
+    expect(html.match(/aria-pressed="false"/g)).toHaveLength(2);
     expect(html).not.toContain("Original implementation from upstream.");
-    expect(screen.getAllByRole("tab", { selected: false })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(2);
     expect(container).not.toHaveTextContent("Original implementation from upstream.");
     await finishLoad(server, container);
-    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Harbor adapter");
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("Harbor adapter");
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -89,7 +89,7 @@ it("selects the known adapter while the replica starts with a cached catalog", /
   const client = new QueryClient();
   client.setQueryData(["agent-catalog", "alice"], catalogFromRows([ROW]));
   render(<QueryClientProvider client={client}><ZeroReadProvider><HarnessSource name="claude-code" /></ZeroReadProvider></QueryClientProvider>);
-  expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Harbor adapter");
+  expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("Harbor adapter");
   expect(server.trees()).toEqual(["/api/ge/harnesses/claude-code/tree?view=adapter&refresh=false"]);
 });
 

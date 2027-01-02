@@ -312,8 +312,8 @@ describe("TaskFiles", () => {
     expect(rail).toHaveClass("border-b", "lg:border-b-0");
     expect(rail).not.toHaveClass("lg:border-r");
     expect(within(preview).getByRole("button", { name: "Copy" }).parentElement).toHaveClass("border-b", "border-border");
-    expect(within(preview).getByRole("button", { name: "Copy" })).toHaveClass("bg-action-soft", "text-action-soft-fg");
-    expect(within(preview).getByRole("button", { name: "Raw / download" })).toHaveClass("bg-action-soft", "text-action-soft-fg");
+    expect(within(preview).getByRole("button", { name: "Copy" })).toHaveClass("border", "border-border");
+    expect(within(preview).getByRole("button", { name: "Raw / download" })).toHaveClass("border", "border-border");
     expect(file).not.toHaveBeenCalledWith(TASK_ID, "task.toml", expect.anything());
     await userEvent.click(screen.getByRole("button", { name: /task\.toml/ }));
     await waitFor(() => expect(screen.getByLabelText("Preview task.toml")).toHaveTextContent('docker_image = "ge-composed:abc123"'));
