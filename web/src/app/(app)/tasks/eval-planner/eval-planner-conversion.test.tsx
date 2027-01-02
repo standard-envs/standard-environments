@@ -659,4 +659,14 @@ it("hides Retry on 422 refusals, keeps convert-failed alerts visible after refre
   );
   expect(screen.getByText(/Override saved, but gaps are out of date/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+  // The error banner stays visible even when a refresh clears conversion.
+  rerender(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={samplePlan(null, sampleGraph())} planVersion={4} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("No conversion generated yet")).toBeVisible();
+  expect(screen.getByText(/Override saved, but gaps are out of date/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
 });

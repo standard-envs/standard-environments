@@ -462,6 +462,18 @@ export function EvalPlannerConversion({
     </div>
   );
 
+  const failureInfo = activeError ? plannerWriteFailure(activeError.error) : null;
+  const canReload = failureInfo?.recovery === "reload" && Boolean(onReload || writes);
+  const canRetry = Boolean(activeError?.retry && failureInfo?.recovery === "retry" && !stale && (planVersion === undefined || planVersion <= activeError.expectedVersion));
+  const errorBanner = activeError ? (
+    <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-err-dim px-3 py-2 text-[12.5px] text-err">
+      <span>{activeError.customMessage ?? failureInfo?.message ?? ""}</span>
+      {canRetry ? <Button type="button" variant="secondary" size="sm" disabled={pending} onClick={handleRetry}>Retry</Button> : null}
+      {canReload ? <Button type="button" variant="secondary" size="sm" onClick={() => { setWriteError(null); if (onReload) onReload(); else writes?.refresh(plan.id); }}>Reload draft</Button> : null}
+      <Button type="button" variant="ghost" size="sm" onClick={() => setWriteError(null)}>Dismiss</Button>
+    </div>
+  ) : null;
+
   if (!conversion) {
     return (
       <section aria-label="Eval Planner conversion" className="grid min-w-0 gap-4">
@@ -469,6 +481,7 @@ export function EvalPlannerConversion({
           {headerTitle}
           {onRecompute ? <Button type="button" variant="secondary" disabled={locked} onClick={onRecompute}><RefreshCw size={13} /> Recompute conversion</Button> : null}
         </header>
+        {errorBanner}
         <div className="surface-card grid min-w-0 justify-items-start gap-3 rounded-2xl p-6">
           <h3 className="text-[15px] font-semibold text-text">No conversion generated yet</h3>
           <p className="max-w-[65ch] text-[13px] text-muted">
@@ -484,9 +497,6 @@ export function EvalPlannerConversion({
   const collectors = conversion.items.filter((i) => i.kind === "state_collector" && !i.needs_agent_action);
   const reused = conversion.items.filter((i) => i.kind !== "state_collector" && REUSED_RESOLUTIONS.has(i.resolution));
   const containers = conversion.items.filter((i) => CONTAINER_RESOLUTIONS.has(i.resolution));
-  const failureInfo = activeError ? plannerWriteFailure(activeError.error) : null;
-  const canReload = failureInfo?.recovery === "reload" && Boolean(onReload || writes);
-  const canRetry = Boolean(activeError?.retry && failureInfo?.recovery === "retry" && !stale && (planVersion === undefined || planVersion <= activeError.expectedVersion));
 
   return (
     <section aria-label="Eval Planner conversion" className="grid min-w-0 gap-4">
@@ -509,14 +519,7 @@ export function EvalPlannerConversion({
       </header>
 
       {conversion.dropped_count > 0 ? <Failure text={`${conversion.dropped_count} conversion ${conversion.dropped_count === 1 ? "entry" : "entries"} could not be displayed.`} /> : null}
-      {activeError ? (
-        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-err-dim px-3 py-2 text-[12.5px] text-err">
-          <span>{activeError.customMessage ?? failureInfo?.message ?? ""}</span>
-          {canRetry ? <Button type="button" variant="secondary" size="sm" disabled={pending} onClick={handleRetry}>Retry</Button> : null}
-          {canReload ? <Button type="button" variant="secondary" size="sm" onClick={() => { setWriteError(null); if (onReload) onReload(); else writes?.refresh(plan.id); }}>Reload draft</Button> : null}
-          <Button type="button" variant="ghost" size="sm" onClick={() => setWriteError(null)}>Dismiss</Button>
-        </div>
-      ) : null}
+      {errorBanner}
       {conversion.excluded_count > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-elev px-3.5 py-2.5 text-[12.5px] text-text">
           <span>
