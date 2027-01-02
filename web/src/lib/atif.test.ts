@@ -1123,10 +1123,17 @@ describe("normalizeAtif on v2", () => {
   });
 
   it("reads past a torn or unusable line and skips a record type it does not know", () => {
-    const text = ndjson(V2_EVENTS_META, eventLine(1, { step: { source: "user", content: [{ text: "hi" }] } }), { type: "later" }, { type: "step", trajectory_id: "t" });
+    const text = ndjson(
+      V2_EVENTS_META,
+      eventLine(1, { step: { source: "user", content: [{ text: "hi" }] } }),
+      { type: "later" },
+      { type: "step", trajectory_id: "t" },
+      { type: "step", trajectory_id: "t", step: { step_id: 2, source: "agent", content: [null] } },
+      eventLine(2, { step: { source: "agent", content: [null] } }),
+    );
     const { trajectories: [run], unreadLines } = normalizeAtif(`${text}{"type":"ev`);
     expect(run.steps.map((step) => step.message)).toEqual(["hi"]);
-    expect(unreadLines).toEqual([4, 5]);
+    expect(unreadLines).toEqual([4, 5, 6, 7]);
   });
 });
 
@@ -1213,9 +1220,10 @@ describe("normalizeAtif on a v2 event stream", () => {
       eventLine(2, { action: { name: "Bash", output: [{ text: "first" }] } }),
       eventLine(3, { action: { action_id: "", name: "Bash", output: [{ text: "second" }] } }),
       eventLine(4, { action: { action_id: 123, name: "Bash", output: [{ text: "third" }] } }),
+      eventLine(5, { event_id: 1, step: { source: "agent", content: [{ text: "numeric" }] } }),
     ));
     expect(run.steps.map((step) => step.message)).toEqual(["go"]);
-    expect(unreadLines).toEqual([3, 4, 5]);
+    expect(unreadLines).toEqual([3, 4, 5, 6]);
   });
 
   it("follows the branch in force after a rewind, and keeps a late result off it", () => {

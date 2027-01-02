@@ -1304,11 +1304,17 @@ interface TrajectoryDraft {
   readonly tree: EventTree;
 }
 
-/** Whether *event* has its id and exactly one payload, or a rewind alone, and a nonempty id on any action. */
+/** Whether *value* is absent or a list holding only JSON objects. */
+function isObjectList(value: unknown): boolean {
+  return value == null || (Array.isArray(value) && value.every((item) => asObject(item) !== null));
+}
+
+/** Whether *event* has nonempty string ids and exactly one payload, or a rewind alone. */
 function isUsable(event: AtifV2Event): boolean {
   const payloads = [event.session, event.trajectory, event.step, event.action].filter((payload) => payload != null).length;
+  const eventOk = typeof event.event_id === "string" && event.event_id.length > 0;
   const actionOk = event.action == null || (typeof event.action.action_id === "string" && event.action.action_id.length > 0);
-  return Boolean(event.event_id) && (payloads === 1 || (payloads === 0 && event.branch != null)) && actionOk;
+  return eventOk && (payloads === 1 || (payloads === 0 && event.branch != null)) && actionOk;
 }
 
 /** Read a v2 document line by line; a line that is no usable record is listed and the rest still read. */
@@ -1320,10 +1326,13 @@ function readV2(body: string) {
   /** Take one record, or say it cannot be used. */
   const take = (line: Json): boolean => {
     const type = String(line.type);
+    // Review, shown invalid: `meta` and unknown minor-version record types are skipped rather than marked unread.
     if (!["event", "session", "trajectory", "step", "extension"].includes(type)) return "type" in line;
     const payload = asObject(line[type]);
     const event = type === "event" ? (payload as AtifV2Event | null) : null;
     if (!payload || (event && !isUsable(event))) return false;
+    const stepPayload = type === "step" ? payload : asObject(event?.step);
+    if (stepPayload && !isObjectList(stepPayload.content)) return false;
     if (type === "extension") return extensions.push(payload as unknown as AtifV2Extension) > 0;
     const session = type === "session" ? payload : asObject(event?.session);
     const [sessionId, id] = [asText(line.session_id), asText(line.trajectory_id)];
