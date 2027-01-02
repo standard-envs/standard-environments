@@ -510,7 +510,7 @@ export function EvalStatePackUpload({
               {uploading ? "Uploading…" : failure?.retryable ? (failure.resetSession ? "Start new upload" : "Retry upload") : "Upload state pack"}
             </Button>
             {uploading ? (
-              <Button type="button" variant="danger-soft" disabled={cancelling} onClick={() => void handleCancel()}>Cancel</Button>
+              <Button type="button" variant="secondary" disabled={cancelling} onClick={() => void handleCancel()}>Cancel</Button>
             ) : null}
           </div>
         </div>
