@@ -26,3 +26,10 @@
   status: pass
   method: "Read the whole note again after one bullet changed. Checked that bullet against OPENER, NoRedirect and service_url in server.py, and a test that sets a dead proxy and a redirect. The other statements were checked earlier today and their code did not change. Not re-read: Pome's source and the STA-1031 research."
   details: "The adapter rule now also says proxy settings are ignored."
+- note: "okf/adrs/adr-0139-isolated-linear-and-github-mcp-packages.md"
+  by: "claude/sta-2173-pome-linear-package"
+  at: "2027-01-02T11:56:29.291975Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note again after the paging sentences changed. Checked them against project_issues in server.py, its paging test, and a timed listing of 1,000 and 5,000 issues on real Pome 0.3.3. The other statements were checked earlier today. Not re-read: Pome's other source and the STA-1031 research."
+  details: "Says when the project filter stops reading, and that its cursor keeps the place."

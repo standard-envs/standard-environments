@@ -23,7 +23,8 @@ def seed(path: Path) -> None:
     except (OSError, ValueError):
         raise ADAPTER.AdapterError(f"Cannot read JSON from {path}") from None
     # Review, shown invalid: "require the token". A guarded service answers 403 without
-    # it, and refusing here would not guard an open one.
+    # it, and refusing here would not guard an open one. Also "refuse a seed without
+    # strictScopes": the trial's author chooses it, and the README says what it does.
     headers = {}
     if os.environ.get("TWIN_ADMIN_TOKEN"):
         headers["X-Admin-Token"] = ADAPTER.setting("TWIN_ADMIN_TOKEN")

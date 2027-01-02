@@ -52,7 +52,8 @@ The Pome Linear package is the first. The GitHub package follows the same rules.
 
 The adapter's tool list is a copy, so a new Pome version needs a new comparison
 with the service's own list. Filtering by project reads the board in pages
-of 250 issues until the requested page is full or the board ends.
+of 250 issues until it finds one match more than it returns, or the board ends.
+The cursor it returns keeps that place, so the next call goes on from there.
 
 The host check covers only the adapter and its seed helper. Each trial still
 needs a network policy for its agents and services. npm marks Pome's package deprecated, so a later

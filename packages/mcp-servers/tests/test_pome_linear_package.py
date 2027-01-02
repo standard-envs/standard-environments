@@ -145,6 +145,29 @@ def test_list_issues_project_filter_pages_and_limits(server, monkeypatch):
     assert all(args["team"] == "ENG" and "project" not in args for args in sent)
 
 
+@pytest.mark.parametrize("upstream", [1, 2, 3, 5])
+@pytest.mark.parametrize("limit", [1, 2, 3])
+def test_project_filter_goes_on_from_the_page_it_stopped_in(
+    server, monkeypatch, upstream, limit
+):
+    """Each match comes once, and a later call never rereads an earlier page."""
+    pome = Pome(mixed_issues(), upstream)
+    monkeypatch.setattr(server, "OPENER", pome)
+    seen, arguments, stopped = [], {"project": "Alpha", "limit": limit}, 0
+    while True:
+        pome.requests.clear()
+        value = call(server, "list_issues", arguments)["structuredContent"]
+        starts = [int(a.get("cursor", 0)) for a in pome.sent("list_issues")]
+        assert starts[0] == stopped
+        stopped = starts[-1]
+        seen += [issue["id"] for issue in value["issues"]]
+        if "cursor" not in value:
+            break
+        assert len(value["issues"]) == limit
+        arguments["cursor"] = value["cursor"]
+    assert seen == ["i1", "i4", "i5"]
+
+
 def test_list_issues_without_project_is_forwarded_unchanged(server, monkeypatch):
     """A plain list keeps Pome's own arguments, paging and cursor."""
     pome = Pome(mixed_issues())
@@ -164,8 +187,8 @@ def test_list_issues_without_project_is_forwarded_unchanged(server, monkeypatch)
         ({"project": "Alpha", "limit": True}, "limit"),
         ({"project": "Alpha", "limit": 1.5}, "limit"),
         ({"project": "Alpha", "cursor": "2"}, "cursor"),
-        ({"project": "Alpha", "cursor": "project:-1"}, "cursor"),
-        ({"project": "Alpha", "cursor": "project:" + "9" * 5000}, "cursor"),
+        ({"project": "Alpha", "cursor": "project:-1:"}, "cursor"),
+        ({"project": "Alpha", "cursor": f"project:{'9' * 5000}:"}, "cursor"),
     ],
 )
 def test_project_filter_reports_bad_arguments(server, monkeypatch, extra, expected):

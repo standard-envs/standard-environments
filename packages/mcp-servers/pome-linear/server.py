@@ -311,26 +311,28 @@ def project_issues(arguments: dict[str, Any]) -> dict[str, Any]:
     filters = dict(arguments)
     limit, cursor = (
         filters.pop("limit", PAGE_DEFAULT),
-        filters.pop("cursor", "project:0"),
+        filters.pop("cursor", "project:0:"),
     )
     if isinstance(limit, float) and limit.is_integer():
         limit = int(limit)
     if type(limit) is not int or not 1 <= limit <= PAGE_MAX:
         raise AdapterError(f"limit must be a whole number from 1 to {PAGE_MAX}")
-    # Pome signs its cursors for its own query, so the filtered list counts its own.
+    # This cursor is Pome's own for the page the last call stopped in, after the number
+    # of matches already returned from that page.
     try:
-        kind, position = str(cursor).split(":")
-        start = int(position)
+        kind, position, upstream = str(cursor).split(":", 2)
+        skip = int(position)
     except ValueError:
         raise AdapterError("Invalid pagination cursor") from None
-    if kind != "project" or start < 0:
+    if kind != "project" or skip < 0:
         raise AdapterError("Invalid pagination cursor")
     project = forward("get_project", {"query": filters.pop("project")})
     if project.get("isError"):
         return project
     wanted = project["structuredContent"]["id"]
-    matches: list[dict[str, Any]] = []
-    page: dict[str, Any] = {"limit": PAGE_MAX}
+    issues: list[dict[str, Any]] = []
+    value: dict[str, Any] = {"issues": issues}
+    page = {"limit": PAGE_MAX} | ({"cursor": upstream} if upstream else {})
     # Review, shown invalid: "a null or repeated cursor loops". Pome 0.3.3 omits the key
     # on the last page and signs a growing offset (read live at 0 to 5,000 issues).
     # Also "a write between pages can hide an issue": true of Pome's own paging, which
@@ -340,13 +342,15 @@ def project_issues(arguments: dict[str, Any]) -> dict[str, Any]:
         if found.get("isError"):
             return found
         listed = found["structuredContent"]
-        matches += [i for i in listed["issues"] if i["projectId"] == wanted]
-        if "cursor" not in listed or len(matches) > start + limit:
+        matches = [i for i in listed["issues"] if i["projectId"] == wanted][skip:]
+        taken = matches[: limit - len(issues)]
+        issues += taken
+        if len(taken) < len(matches):
+            value["cursor"] = f"project:{skip + len(taken)}:{page.get('cursor', '')}"
             break
-        page["cursor"] = listed["cursor"]
-    value: dict[str, Any] = {"issues": matches[start : start + limit]}
-    if len(matches) > start + limit:
-        value["cursor"] = f"project:{start + limit}"
+        if "cursor" not in listed:
+            break
+        page["cursor"], skip = listed["cursor"], 0
     return {**tool_text(json.dumps(value)), "structuredContent": value}
 
 
