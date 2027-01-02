@@ -11,7 +11,7 @@
   kind: reread
   status: pass
   method: "Read lines 160-185 and 600-630 and checked the new STA-2157 sentence against services/api/src/ge_api/docs_seed/analyze.json analyze-cost-p (line 40). The rest of the note was not re-read."
-  details: "analyze-cost-p now documents the Efficiency card and Cache write tokens on Per round and Retries and relaunches per round when populated."
+  details: "analyze-cost-p now documents the Efficiency card (Cache write tokens, Uncached input tokens, Cache hit rate, Thinking share)."
 - note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
   by: "antigravity/sta-2157-analyze-board-efficiency-metrics"
   at: "2027-01-02T07:46:05.447158Z"

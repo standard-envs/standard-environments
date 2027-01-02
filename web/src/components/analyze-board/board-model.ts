@@ -52,7 +52,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   output_tokens: [null, null, "What the model writes, reasoning included; output is the most expensive token class."],
   reasoning_tokens: [null, null, "Thinking spent before acting; shows how much of the output budget goes to reasoning."],
   cache_write_tokens: [null, null, "Tokens written to the provider's cache; priced apart from reads and only pays off when later turns reuse them."],
-  uncached_input_tokens: [null, null, "Input processed at the full rate; lower means more context came from the cache."],
+  uncached_input_tokens: [null, null, "Input processed at the full rate; lower can reflect shorter prompts or more caching (see Cache hit rate)."],
   thinking_share: [null, null, "Share of output tokens spent on reasoning rather than visible text or tool calls."],
   cache_hit_rate: [null, null, "Share of input tokens served from cache; higher means less input billed at the full rate."],
   wall_seconds: [null, null, "How long a person or pipeline waits for one trial."],
