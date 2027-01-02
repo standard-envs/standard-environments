@@ -28,3 +28,9 @@
   kind: reread
   status: pass
   method: "Compared the saved eval paragraph with the section and ID checks, manifest, stream, member verification, publication and cleanup in _eval.py. Other downloads were outside this check."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2134"
+  at: "2027-01-02T02:06:13.679469Z"
+  kind: reread
+  status: pass
+  method: "Compared the CLI finalize retry and cancellation receipt checks with _state_pack_upload.py, the GE cancel route and the companion cancel_session response. Live storage and unrelated sections were outside this check."

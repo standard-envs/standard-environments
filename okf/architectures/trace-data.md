@@ -1042,8 +1042,9 @@ including files the service may reuse. It sends each requested digest
 with an exact length to its signed staging path at `storage.googleapis.com`.
 After a lost PUT reply or a 412, finalize determines which files still need
 uploading. The CLI retries a lost control request once with the same IDs and
-checks the final receipt against the session revision. It removes the local
-copy on exit.
+checks the final receipt against the session revision. If both finalize replies
+are lost, the CLI tries to cancel and accepts a saved receipt that matches
+the pack and session revision. It removes the local copy on exit.
 
 On every lane, the following POSTs under `/refinement/eval-artifacts` require
 a browser session (API keys get 403). The app signs for the caller as acting

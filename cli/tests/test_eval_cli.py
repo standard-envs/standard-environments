@@ -955,6 +955,49 @@ def test_direct_pack_recovers_missing_files(
     assert list(snapshot_cache.iterdir()) == []
 
 
+@pytest.mark.parametrize("outcome", ["committed", "cancelled", "wrong-revision"])
+def test_direct_pack_lost_finalize(
+    exported: Path, snapshot_cache: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """After both finalize replies are lost, only a matching receipt proves success."""
+    monkeypatch.setattr(_eval, "_PACK_EXPANDED", 1)
+    request_id = ""
+    attempts = 0
+
+    def control(request: httpx.Request) -> httpx.Response:
+        """Return the final state of the same upload on cancellation."""
+        nonlocal request_id, attempts
+        if request.url.path == _UPLOADS:
+            request_id = request.url.params["request_id"]
+            return httpx.Response(200, json=_opened([]))
+        assert json.loads(request.content) == {"request_id": request_id}
+        if request.url.path == f"{_SESSION}/finalize":
+            attempts += 1
+            raise httpx.ReadError("lost reply")
+        assert request.url.path == f"{_SESSION}/cancel" and attempts == 2
+        if outcome == "cancelled":
+            return httpx.Response(200, json={"cancelled": True})
+        if outcome == "wrong-revision":
+            return httpx.Response(200, json={**_RECEIPT, "revision": "c" * 64})
+        return httpx.Response(200, json=_RECEIPT)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(control))
+    )
+    result = CliRunner().invoke(app, [*PUSH, str(exported)])
+    assert list(snapshot_cache.iterdir()) == []
+    if outcome == "committed":
+        assert result.exit_code == 0, result.output
+        assert (
+            "se eval pull state-packs demo.v1 --revision " + "b" * 64 in result.output
+        )
+    else:
+        assert result.exit_code == 2, result.output
+        assert (
+            "lost connection" in result.output and "se eval pull" not in result.output
+        )
+
+
 @pytest.mark.parametrize(
     ("problem", "message"),
     [

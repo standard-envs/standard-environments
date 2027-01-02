@@ -180,6 +180,7 @@ def upload(pack_id: str, raw: bytes, blobs: dict[str, Path]) -> str:
                     return
             raise _push.PushRefused("State Pack upload kept failing")
 
+        recover_revision: str | None = None
         try:
             revision = opened.get("revision")
             if not isinstance(revision, str) or not _REVISION.fullmatch(revision):
@@ -194,9 +195,15 @@ def upload(pack_id: str, raw: bytes, blobs: dict[str, Path]) -> str:
                     needed = _needed(exc.needed, blobs)
                     if not needed:
                         raise _push.PushRefused("missing State Pack digests") from None
+                except _push.PushRefused:
+                    # Cancel returns the saved receipt if finalize already committed.
+                    recover_revision = revision
+                    raise
                 else:
                     return receipt_revision(receipt, pack_id, revision)
         except BaseException:
             with suppress(_push.PushRefused):
-                post(session + "/cancel", body)
+                result = post(session + "/cancel", body)
+                if recover_revision is not None and "cancelled" not in result:
+                    return receipt_revision(result, pack_id, recover_revision)
             raise
