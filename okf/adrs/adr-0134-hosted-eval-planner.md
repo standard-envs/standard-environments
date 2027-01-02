@@ -114,7 +114,7 @@ which the next plan opens. Save to Evals, called Update in Evals once a copy
 exists, and Save for Eval Builder make the same save, with the builder scaffold.
 The second then links to Workflows, because the builder's form belongs to a
 workflow round and takes no plan from its URL.
-Retry save repeats the original request UUID, version and scaffold choice
+Retry save repeats the original request UUID and version
 after a lost reply while the workspace stays open. A newer-version conflict
 offers Reload plan before the owner tries again.
 

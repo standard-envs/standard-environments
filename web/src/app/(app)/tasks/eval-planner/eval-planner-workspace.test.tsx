@@ -21,14 +21,16 @@ const WORKFLOW = "12345678-1234-4234-8234-123456789abc";
 const SECOND_WORKFLOW = "87654321-4321-4321-8321-cba987654321";
 const UUID = expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
 
+/** The query string Next has told its readers about, which can trail the URL. */
+const told = vi.hoisted(() => ({ search: "" }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
-  /** Next notifies search parameter readers when replaceState changes the URL. */
+  /** Next notifies search parameter readers after replaceState changes the URL. */
   function subscribe(listener: () => void) {
     window.addEventListener("popstate", listener);
     return () => window.removeEventListener("popstate", listener);
   }
-  return { useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)) };
+  return { useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => told.search)) };
 });
 
 /** Return the versioned owner projection with distinct graph and conversion counts. */
@@ -78,6 +80,7 @@ function open(search = "", answers: Record<string, () => Response | Promise<Resp
     throw new Error(`Unexpected ${method} ${path}`);
   });
   visitFresh(ROOT + search);
+  tellSearch();
   const { Wrapper, client } = liveWrapper();
   render(<EvalPlannerWorkspace userId={USER} />, { wrapper: Wrapper });
   return { writes, reads, routes, client, urls };
@@ -101,6 +104,12 @@ async function opened(plan: string) {
   });
 }
 
+/** Let search parameter readers see the current URL. */
+function tellSearch() {
+  told.search = window.location.search;
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
 /** Send a live notice to the mounted owner. */
 function refresh() {
   act(() => emitChange([NOTICE]));
@@ -112,7 +121,7 @@ beforeEach(() => {
   const replace = window.history.replaceState.bind(window.history);
   vi.spyOn(window.history, "replaceState").mockImplementation((...args) => {
     replace(...args);
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    tellSearch();
   });
 });
 
@@ -1603,6 +1612,27 @@ it("leaves the new-plan form open when the plan list arrives after it", async ()
   expect(new URLSearchParams(location.search).get("plan")).toBeNull();
   press("Cancel");
   await opened("shop");
+});
+
+it("keeps a plan just created open while Next has not reported its URL", async () => {
+  const list = Promise.withResolvers<void>();
+  open("", {
+    ["GET " + PLANS]: async () => {
+      await list.promise;
+      return Response.json({ format: 1, plans: [SHOP] });
+    },
+    ["POST " + PLANS]: () => Response.json(detail(1, OTHER)),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "New plan" }));
+  await act(async () => list.resolve());
+  await screen.findByLabelText("Eval plan");
+  vi.mocked(window.history.replaceState).mockImplementation((...args) => History.prototype.replaceState.apply(window.history, args));
+  fireEvent.change(screen.getByLabelText("Plan name"), { target: { value: "Refunds" } });
+  press("Create plan");
+  await waitFor(() => expect(screen.queryByLabelText("Plan name")).toBeNull());
+  act(tellSearch);
+  await opened("bank");
+  expect(new URLSearchParams(location.search).get("plan")).toBe("bank");
 });
 
 it("opens the deep scan brief from any tab, and again after another stage was read", async () => {

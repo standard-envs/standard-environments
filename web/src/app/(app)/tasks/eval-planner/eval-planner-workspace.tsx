@@ -106,7 +106,8 @@ function Workspace({ userId }: { userId: string }) {
   // The service lists the newest plan first. Its ID goes in the URL, so a later reorder cannot swap the open plan.
   const newest = id === null && !creating ? plans?.[0]?.id : undefined;
   useEffect(() => {
-    if (newest !== undefined) show(newest);
+    // A plan just created is in the URL before useSearchParams returns it.
+    if (newest !== undefined && !new URLSearchParams(window.location.search).has("plan")) show(newest);
   }, [newest]);
 
   const writes = useDraftWrites(userId);
@@ -273,9 +274,9 @@ function Workspace({ userId }: { userId: string }) {
     show(plan, "export");
   }
 
-  /** A finished rescan closes the sources it was started from, leaving the notice. */
   const sourcesForm: typeof repoForm = {
     ...repoForm,
+    /** A finished rescan closes the sources it was started from, leaving the notice. */
     setSuccess(value) {
       repoForm.setSuccess(value);
       setPanel((old) => old?.kind === "sources" && old.plan === id ? null : old);
