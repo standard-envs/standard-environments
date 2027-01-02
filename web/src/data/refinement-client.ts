@@ -2174,8 +2174,8 @@ export async function fetchEvalLibraryTask(taskId: string, signal?: AbortSignal)
   return evalLibraryTaskDetailOf(await datasetJson(path, signal));
 }
 
-/** The four hosted saved artifact sections, in display order. */
-export const ARTIFACT_SECTIONS = ["eval-plans", "edd", "state-packs", "eval-builds"] as const;
+/** The five hosted saved artifact sections, in display order. */
+export const ARTIFACT_SECTIONS = ["eval-plans", "edd", "state-packs", "eval-builds", "state-items"] as const;
 export type EvalArtifactSection = (typeof ARTIFACT_SECTIONS)[number];
 
 /** URL-safe artifact ID grammar used by the API proxy. */
@@ -2206,6 +2206,7 @@ const artifactCountsSchema = z.object({
   edd: countSchema,
   "state-packs": countSchema,
   "eval-builds": countSchema,
+  "state-items": countSchema.optional(),
   total: countSchema,
 });
 const artifactListSchema = z.object({
@@ -2271,6 +2272,7 @@ export interface EvalArtifactCounts {
   readonly edd: number;
   readonly "state-packs": number;
   readonly "eval-builds": number;
+  readonly "state-items"?: number;
   readonly total: number;
 }
 
@@ -2284,6 +2286,7 @@ export interface EvalArtifactListPage {
 /** Optional filters of the saved artifact list. */
 export interface EvalArtifactFilters {
   readonly section?: EvalArtifactSection;
+  readonly includeSections?: readonly EvalArtifactSection[];
   readonly q?: string;
   readonly limit?: number;
 }
@@ -2379,7 +2382,7 @@ export interface EvalArtifactFilePreview {
   readonly text: string | null;
 }
 
-/** Check whether a value is one of the four hosted artifact sections. */
+/** Check whether a value is one of the five hosted artifact sections. */
 export function isArtifactSection(value: string | null | undefined): value is EvalArtifactSection {
   return value !== null && value !== undefined && (ARTIFACT_SECTIONS as readonly string[]).includes(value);
 }
@@ -2431,6 +2434,11 @@ export async function fetchEvalArtifacts(
 ): Promise<EvalArtifactListPage> {
   const query = new URLSearchParams();
   if (filters.section !== undefined) query.set("section", filters.section);
+  if (filters.includeSections !== undefined) {
+    for (const included of filters.includeSections) {
+      query.append("include_sections", included);
+    }
+  }
   if (filters.q !== undefined && filters.q !== "") query.set("q", filters.q);
   if (before) query.set("before", before);
   if (filters.limit !== undefined) query.set("limit", String(filters.limit));
