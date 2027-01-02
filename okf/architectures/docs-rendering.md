@@ -232,8 +232,8 @@ finding that tab already selected counts as the click, so a tab the user picks n
 section cannot mount, and a second benchmark or a benchmark reopened after the library still gets its Analyze tab;
 following ignores that click. The nine Analyze rows are not hosted on an
 analysis report (`/benchmarks/analyses/<id>`), which has no tab strip or board, so a reveal there opens `/benchmarks`. A
-button carrying the target's own `data-docs-follow-target` and `aria-pressed`, as the Harnesses Library and My harnesses
-buttons do, is clicked the same way. A trial page carries `trial-transcript` (its transcript pane), `trial-grades` (its grades pane)
+button carrying the target's own `data-docs-follow-target` and `aria-pressed` or `aria-selected`, as the Harnesses Library and My harnesses
+tabs do, is clicked the same way. A trial page carries `trial-transcript` (its transcript pane), `trial-grades` (its grades pane)
 and `trial-analyze` (the SE analyze control, drawn once the run has finished, on the control's own span, which
 `empty:hidden` hides while it draws nothing, so a reveal shows the notice then) on `/trials`, which has no
 guide of its own, so a reveal elsewhere opens `/tasks` with a notice. A custom benchmark's tab strip carries

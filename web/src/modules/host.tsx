@@ -26,7 +26,7 @@ import { pillTabClass, tabListKeyDown } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 
 import { MODULE_COMPONENTS, MODULE_REGISTRY } from "./registry";
-import { ACTION_CAPABILITY } from "./types";
+import { ACTION_CAPABILITY, NOOP_ASYNC, NOOP_SYNC } from "./types";
 import type {
   ActionEnvelope,
   ActionKey,
@@ -114,10 +114,6 @@ export function projectData(
   }
   return missing.length > 0 ? { ok: false, missing } : { ok: true, data };
 }
-
-/** A write that exists in the contract but is not available to this viewer. */
-const NOOP_ASYNC = async () => {};
-const NOOP_SYNC = () => {};
 
 export function projectActions(
   writes: readonly ActionKey[],

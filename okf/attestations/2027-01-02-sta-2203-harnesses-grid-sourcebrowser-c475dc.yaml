@@ -1,0 +1,35 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-2203-harnesses-grid-sourcebrowser"
+  at: "2027-01-02T10:58:55.909439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for file-tree, revealControl, aria-pressed, aria-selected, runGate, Run gate, NOOP_ASYNC, hasWiredAction, docs-context, verifier-panel; did not re-read full notes."
+  details: "STA-2203 changes only FileTree row sizing/wrapping, docs-context revealControl selector for aria-selected tabs, and VerifierPanel hiding unwired Run gate via shared NOOP_ASYNC/hasWiredAction."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "antigravity/sta-2203-harnesses-grid-sourcebrowser"
+  at: "2027-01-02T10:58:55.909439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for file-tree, revealControl, aria-pressed, aria-selected, runGate, Run gate, NOOP_ASYNC, hasWiredAction, docs-context, verifier-panel; did not re-read full notes."
+  details: "STA-2203 changes only FileTree row sizing/wrapping, docs-context revealControl selector for aria-selected tabs, and VerifierPanel hiding unwired Run gate via shared NOOP_ASYNC/hasWiredAction."
+- note: "okf/adrs/adr-0132-persistent-left-navigation.md"
+  by: "antigravity/sta-2203-harnesses-grid-sourcebrowser"
+  at: "2027-01-02T10:58:55.909439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for file-tree, revealControl, aria-pressed, aria-selected, runGate, Run gate, NOOP_ASYNC, hasWiredAction, docs-context, verifier-panel; did not re-read full notes."
+  details: "STA-2203 changes only FileTree row sizing/wrapping, docs-context revealControl selector for aria-selected tabs, and VerifierPanel hiding unwired Run gate via shared NOOP_ASYNC/hasWiredAction."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-2203-harnesses-grid-sourcebrowser"
+  at: "2027-01-02T10:58:55.909439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for file-tree, revealControl, aria-pressed, aria-selected, runGate, Run gate, NOOP_ASYNC, hasWiredAction, docs-context, verifier-panel; did not re-read full notes."
+  details: "STA-2203 changes only FileTree row sizing/wrapping, docs-context revealControl selector for aria-selected tabs, and VerifierPanel hiding unwired Run gate via shared NOOP_ASYNC/hasWiredAction."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-2203-harnesses-grid-sourcebrowser"
+  at: "2027-01-02T11:00:48.243071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for aria-pressed, aria-selected, data-docs-follow-target, harnesses; did not re-read full note."
+  details: "Cascaded from docs-rendering.md line 235 update reflecting aria-selected tab reveal support."

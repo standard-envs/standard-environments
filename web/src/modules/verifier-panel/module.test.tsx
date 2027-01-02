@@ -432,6 +432,47 @@ describe("the gate ladder", () => {
     expect(screen.getAllByText(/measures nothing/).length).toBeGreaterThanOrEqual(1);
   });
 
+  it("hides the gate button when the host supplies no task.runGate action or blocks writes", async () => {
+    const { ModuleHost } = await import("../host");
+    const { diagnosticsLayout } = await import("@/data/layouts");
+    const resources = {
+      verifier: artifactsOf(CODEX),
+      validityGate: {
+        ...PASS_GATE,
+        outcome: "not_run" as const,
+        passed: false,
+        nopReward: null,
+        oracleReward: null,
+      },
+    };
+    const { unmount } = render(
+      <ModuleHost
+        layout={diagnosticsLayout}
+        slot="diagnostics"
+        resources={resources}
+        actions={{}}
+        capabilities={{ canWrite: true, canReview: false, isAdmin: false, isOwner: false }}
+      />,
+    );
+    expect(await screen.findByText("validity gate")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Run gate/ })).not.toBeInTheDocument();
+    unmount();
+
+    const runGate = vi.fn(() => Promise.resolve());
+    render(
+      <ModuleHost
+        layout={diagnosticsLayout}
+        slot="diagnostics"
+        resources={resources}
+        actions={{ "task.runGate": runGate }}
+        capabilities={CAPS}
+      />,
+    );
+    expect(await screen.findByText("validity gate")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Run gate/ })).not.toBeInTheDocument();
+    expect(runGate).not.toHaveBeenCalled();
+  });
+
   it("offers the gate run exactly while nothing has run", async () => {
     // Principal ruling (2026-08-26): nop/oracle are first-run options — a
     // recorded gate makes rerunning them pointless, so the button yields.

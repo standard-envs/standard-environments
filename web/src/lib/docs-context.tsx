@@ -51,7 +51,10 @@ function isInactive(item: HTMLElement): boolean {
 /** Find the visible control that brings a target on screen, its own toggle or its view's tab, an inactive one first. */
 function revealControl(key: string): HTMLElement | undefined {
   const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === key);
-  const selectors = [`[data-docs-follow-target="${key}"][aria-pressed]`];
+  const selectors = [
+    `[data-docs-follow-target="${key}"][aria-pressed]`,
+    `[data-docs-follow-target="${key}"][aria-selected]`,
+  ];
   // Review finding shown invalid: only a benchmark page draws data-docs-view, and a tab for the row's view
   // on any page is the one to open, so scoping the lookup to a strip would add nothing.
   if (target && "view" in target) selectors.push(`[data-docs-view="${target.view}"][aria-selected]`);

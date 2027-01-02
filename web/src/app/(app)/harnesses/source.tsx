@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import {
   defaultHarnessView,
@@ -19,7 +20,7 @@ import {
   type HarnessView,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
-import { underlineTabClass } from "@/lib/tabs";
+import { tabListKeyDown, underlineTabClass } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { useZeroReadStarting } from "@/lib/zero-connection";
 import { queryView, useMarkContent } from "@/lib/page-reads";
@@ -204,15 +205,39 @@ export function HarnessSource({
       setCopyError("Could not copy. Try again or use Raw / download.");
     }
   }
+  useEffect(() => {
+    if (privateVersion && version.data?.name) {
+      document.title = `${version.data.name} — Standard Environments`;
+    }
+  }, [privateVersion, version.data?.name]);
+  const archiveDownload = privateVersion ? (
+    <PaidDownloadLink
+      className={buttonVariants({ variant: "secondary" })}
+      href={privateHarnessUrl(name, "archive")}
+      fallbackFilename={`harness-${name}.tar.gz`}
+      onError={setDownloadError}
+    >
+      Download archive
+    </PaidDownloadLink>
+  ) : displayedTree ? (
+    <PaidDownloadLink
+      className={buttonVariants({ variant: "secondary" })}
+      href={harnessArchiveUrl(name, view, displayedTree)}
+      fallbackFilename={`${name}-${view}.tar.gz`}
+      onError={setDownloadError}
+    >
+      Download archive
+    </PaidDownloadLink>
+  ) : null;
   return (
     <div data-docs-target={privateVersion ? "harnesses-mine" : "harnesses-source"} tabIndex={-1} className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1500px] space-y-5 p-6">
-        <Link href="/harnesses" className="text-sm text-muted">
+        <Link href={privateVersion ? "/harnesses?tab=mine" : "/harnesses"} className="inline-flex min-h-7 items-center text-sm text-muted hover:text-text">
           ← Harnesses
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-semibold">
+            <h1 className="text-[22px] font-semibold leading-[1.3]">
               {version.data?.name ?? harness?.name ?? name}
             </h1>
             {displayedView && (
@@ -221,10 +246,10 @@ export function HarnessSource({
               </p>
             )}
           </div>
-          <div className="flex flex-wrap gap-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             {privateVersion && (
               <PaidDownloadLink
-                className="text-accent"
+                className={buttonVariants({ variant: "secondary" })}
                 href={privateHarnessUrl(name, "archive")}
                 fallbackFilename={`harness-${name}.tar.gz`}
                 onError={setDownloadError}
@@ -234,7 +259,7 @@ export function HarnessSource({
             )}
             {!privateVersion && displayedTree && (
               <PaidDownloadLink
-                className="rounded border border-border px-3 py-1 text-accent"
+                className={buttonVariants({ variant: "secondary" })}
                 href={harnessArchiveUrl(name, view, displayedTree)}
                 fallbackFilename={`${name}-${view}.tar.gz`}
                 onError={setDownloadError}
@@ -252,7 +277,7 @@ export function HarnessSource({
                   href={repository}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-accent"
+                  className={buttonVariants({ variant: "ghost" })}
                 >
                   Upstream ↗
                 </a>
@@ -262,16 +287,17 @@ export function HarnessSource({
                       href={`${repository}/fork`}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-accent"
+                      className={buttonVariants({ variant: "ghost" })}
                     >
                       Fork
                     </a>
-                    <button
+                    <Button
+                      type="button"
+                      variant="secondary"
                       onClick={/** Copy the upstream repository clone command. */ () => void copy(`git clone ${repository}.git`)}
-                      className="text-accent"
                     >
                       {copied ? "Copied" : "Copy clone command"}
-                    </button>
+                    </Button>
                   </>
                 )}
               </>
@@ -280,24 +306,34 @@ export function HarnessSource({
         </div>
         {!privateVersion && (
           <div className="flex flex-wrap items-center gap-5 border-b border-border pb-3">
-            {HARNESS_VIEWS.map(/** Render the original and Harbor adapter view controls. */ (tab) => (
-              <button
-                key={tab}
-                aria-pressed={displayedView === tab}
-                onClick={/** Switch source views and clear the previous revision selection. */ () => {
-                  setView(tab);
-                  setSelected(null);
-                  setRefresh(false);
-                  setBaseline(null);
-                  window.history.replaceState(null, "", `?view=${tab}`);
-                }}
-                className={cn("py-1", underlineTabClass(displayedView === tab))}
-              >
-                {tab === "original" ? "Original source" : "Harbor adapter"}
-              </button>
-            ))}
-            {browsable && <button
-              className="ml-auto text-sm text-muted"
+            <div role="tablist" aria-label="Source views" onKeyDown={tabListKeyDown} className="flex flex-wrap items-center gap-5">
+              {HARNESS_VIEWS.map(/** Render the original and Harbor adapter view tabs. */ (tab) => {
+                const active = displayedView === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    tabIndex={active || (!displayedView && tab === HARNESS_VIEWS[0]) ? 0 : -1}
+                    onClick={/** Switch source views and clear the previous revision selection. */ () => {
+                      setView(tab);
+                      setSelected(null);
+                      setRefresh(false);
+                      setBaseline(null);
+                      window.history.replaceState(null, "", `?view=${tab}`);
+                    }}
+                    className={cn("min-h-7 py-1 text-[13px]", underlineTabClass(active))}
+                  >
+                    {tab === "original" ? "Original source" : "Harbor adapter"}
+                  </button>
+                );
+              })}
+            </div>
+            {browsable && <Button
+              type="button"
+              variant="default"
+              className="ml-auto"
               onClick={/** Fetch the latest upstream revision while retaining the comparison baseline. */ () => {
                 if (!refresh) {
                   setBaseline(tree.data?.revision ?? null);
@@ -306,7 +342,7 @@ export function HarnessSource({
               }}
             >
               {installedSource ? "Reload source" : "Refresh upstream"}
-            </button>}
+            </Button>}
           </div>
         )}
         {refresh && !installedSource && baseline && displayedTree && repository && (
@@ -357,6 +393,7 @@ export function HarnessSource({
               key={`${name}-${view}-${displayedTree.revision}`}
               tree={displayedTree} path={path} onSelect={selectFile}
               content={file.data} loading={file.isFetching} error={file.error}
+              errorAction={archiveDownload}
               copied={copied} onCopy={copy}
               rawUrl={path ? privateVersion
                 ? `${privateHarnessUrl(name, "file", path)}&raw=true`

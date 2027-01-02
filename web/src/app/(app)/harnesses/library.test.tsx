@@ -50,7 +50,8 @@ const savedVersion = {
   entrypoint: null,
   created_at: "2026-10-14T12:00:00Z",
 };
-beforeEach(/** Reset catalog and version responses before each test. */ () => {
+beforeEach(/** Reset catalog, URL query, and version responses before each test. */ () => {
+  window.history.replaceState(null, "", "/harnesses");
   catalog.initialData = true;
   catalog.fetch.mockReset().mockResolvedValue({ items: catalog.items });
   vi.stubGlobal("fetch", vi.fn(/** Serve the initial private-version list. */ async () => Response.json([savedVersion])));
@@ -78,11 +79,12 @@ it("owns its scroll container because the app shell clips overflow", /** Verify 
 it("opens on the library controls without a second header", /** Keep a page heading for screen readers. */ () => {
   const { container } = renderLibrary();
   expect(container.querySelector(".workspace-header")).toBeNull();
-  expect(screen.getByRole("heading", { level: 1, name: "Harnesses" })).toHaveClass("sr-only");
-  expect(screen.getByRole("button", { name: "Library", pressed: true })).toBeVisible();
-  expect(screen.getByRole("button", { name: "My harnesses" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Library" })).toHaveClass("font-bold", "border-accent", "text-accent");
-  expect(screen.getByRole("button", { name: "My harnesses" })).toHaveClass("font-bold", "border-transparent");
+  expect(screen.getByRole("heading", { level: 1, name: "Harnesses" })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 1, name: "Harnesses" })).not.toHaveClass("sr-only");
+  expect(screen.getByRole("tab", { name: "Library", selected: true })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "My harnesses" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Library" })).toHaveClass("font-bold", "border-accent", "text-accent");
+  expect(screen.getByRole("tab", { name: "My harnesses" })).toHaveClass("font-bold", "border-transparent");
   const search = screen.getByRole("searchbox", { name: "Search harnesses" });
   expect(search).toBeVisible();
   expect(search).toHaveClass("border-field-border");
@@ -104,7 +106,7 @@ it("searches a compact harness library and links to source files", /** Check cat
 
 it("makes uploaded private versions browsable and downloadable", /** Check private versions expose browsing and archive links. */ async () => {
   renderLibrary();
-  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
   expect(await screen.findByRole("link", { name: "my-codex" })).toHaveAttribute(
     "href",
     "/harnesses/versions/1b13b47f-d38e-4d3f-a88d-c935976449dc",
@@ -119,7 +121,7 @@ it("shows the HTTP 402 remedy when downloading a private harness version is refu
   const remedy =
     "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
   renderLibrary();
-  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
   const link = await screen.findByRole("link", { name: "Download version" });
   vi.stubGlobal(
     "fetch",
@@ -139,12 +141,12 @@ it("clears a refused version download when the list changes", /** Check the refu
   vi.stubGlobal("fetch", vi.fn(/** List the version and refuse its archive. */ async (url: string) =>
     url.endsWith("/archive") ? Response.json({ detail: remedy }, { status: 402 }) : Response.json([savedVersion])));
   renderLibrary();
-  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
   await userEvent.click(await screen.findByRole("link", { name: "Download version" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
 
-  await userEvent.click(screen.getByRole("button", { name: "Library" }));
-  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Library" }));
+  await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
   const link = await screen.findByRole("link", { name: "Download version" });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
@@ -176,7 +178,7 @@ it("imports the selected connected repository revision and refreshes saved versi
   const user = userEvent.setup();
   const request = mutationResponse();
   renderLibrary();
-  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await user.click(screen.getByRole("tab", { name: "My harnesses" }));
   await screen.findByRole("option", { name: "owner/harness" });
   await user.selectOptions(screen.getByRole("combobox", { name: "Connected repository" }), "source-one");
   await user.type(screen.getByRole("textbox", { name: "Repository revision" }), "release/v2");
@@ -198,7 +200,7 @@ it("uploads archive bytes and refreshes the private version list", /** Verify up
   const user = userEvent.setup();
   const request = mutationResponse();
   renderLibrary();
-  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await user.click(screen.getByRole("tab", { name: "My harnesses" }));
   const file = new File([new Uint8Array([31, 139, 8])], "harness.tar.gz", { type: "application/gzip" });
   await user.upload(screen.getByLabelText("Upload .tar.gz"), file);
   expect(request.fetch).toHaveBeenCalledWith("/api/ge/harnesses/versions", {
@@ -217,7 +219,7 @@ it.each(["import", "upload"])("recovers from a refused %s and allows retry", /**
   const user = userEvent.setup();
   const request = mutationResponse();
   renderLibrary();
-  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await user.click(screen.getByRole("tab", { name: "My harnesses" }));
   await screen.findByRole("option", { name: "owner/harness" });
   await user.selectOptions(screen.getByRole("combobox", { name: "Connected repository" }), "source-one");
   const file = new File(["archive"], "harness.tar.gz", { type: "application/gzip" });
@@ -240,7 +242,7 @@ it("shows an actionable error for malformed private-version metadata", /** Check
     Response.json([{ ...savedVersion, name: null }]),
   ));
   renderLibrary();
-  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Harness response was invalid. Reload and try again.",
   );
@@ -261,7 +263,7 @@ it("pages beyond 200 saved versions and searches across pages", /** Verify pagin
   });
   vi.stubGlobal("fetch", fetch);
   renderLibrary();
-  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await user.click(screen.getByRole("tab", { name: "My harnesses" }));
   await screen.findByRole("link", { name: "version-0" });
   await user.click(screen.getByRole("button", { name: "Next page" }));
   expect(await screen.findByRole("link", { name: "older-version" })).toBeVisible();
@@ -285,7 +287,7 @@ it.each(["import", "upload"])("returns to fresh first-page results after %s on a
     return Response.json(offset === "200" ? [{ ...savedVersion, name: "older-version" }] : published ? [savedVersion] : first);
   }));
   renderLibrary();
-  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await user.click(screen.getByRole("tab", { name: "My harnesses" }));
   await screen.findByRole("link", { name: "version-0" });
   await user.click(screen.getByRole("button", { name: "Next page" }));
   await screen.findByRole("link", { name: "older-version" });
@@ -312,13 +314,39 @@ it("cancels a superseded private-version search request", /** Verify search chan
   });
   vi.stubGlobal("fetch", fetch);
   renderLibrary();
-  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await user.click(screen.getByRole("tab", { name: "My harnesses" }));
   await waitFor(/** Wait for the initial list request to start. */ () => expect(fetch).toHaveBeenCalledTimes(1));
   await user.type(screen.getByRole("searchbox", { name: "Search harnesses" }), "m");
   expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
   expect(firstSignal?.aborted).toBe(true);
 });
 
+
+it("shows catalog loading in a persistent status region without premature zero count", /** Check pending catalog data suppresses 0 harnesses and announces state. */ async () => {
+  catalog.initialData = false;
+  catalog.fetch.mockImplementation(/** Hold catalog loading open for pending-state assertions. */ () => new Promise(/** Leave the catalog response pending for loading assertions. */ () => {}));
+  renderLibrary();
+  const status = screen.getByRole("status");
+  expect(status).toHaveTextContent("Loading harnesses…");
+  expect(status).not.toHaveTextContent("0 harnesses");
+  expect(screen.queryByText("No harnesses match your search.")).not.toBeInTheDocument();
+});
+
+it("persists My harnesses tab selection in ?tab=mine and groups Library into TileGrid categories", /** Check URL persistence and categorized grid rendering. */ async () => {
+  window.history.replaceState(null, "", "/harnesses");
+  const { unmount } = renderLibrary();
+  expect(screen.getByRole("heading", { level: 1, name: "Harnesses" })).not.toHaveClass("sr-only");
+  expect(screen.getByRole("heading", { level: 2, name: /Harbor built-ins/ })).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: /Benchmark-native/ })).toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
+  expect(window.location.search).toBe("?tab=mine");
+  unmount();
+
+  renderLibrary();
+  expect(screen.getByRole("tab", { name: "My harnesses", selected: true })).toBeVisible();
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  window.history.replaceState(null, "", "/harnesses");
+});
 
 it("shows catalog loading without a premature empty state", /** Check pending catalog data does not imply an empty library. */ async () => {
   catalog.initialData = false;
@@ -354,7 +382,7 @@ it("keeps a catalog failure out of the private-version view", /** Check catalog 
   catalog.fetch.mockRejectedValue(new Error("Catalog temporarily unavailable"));
   renderLibrary();
   await screen.findByRole("alert");
-  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
   expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
@@ -397,7 +425,7 @@ it("activates the My harnesses tab and focuses its panel when revealed from Docs
     expect(minePanel).toBeInTheDocument();
     expect(minePanel).toHaveFocus();
   });
-  expect(screen.getByRole("button", { name: "My harnesses" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("tab", { name: "My harnesses" })).toHaveAttribute("aria-selected", "true");
 });
 
 it("sends one page_load once the harness catalog appears, and not before", /** Verify page_load waits for pending catalog data before firing. */ async () => {
@@ -463,7 +491,7 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     catalog.fetch.mockImplementation(/** Keep catalog pending before switching tabs. */ () => new Promise(() => undefined));
     vi.stubGlobal("fetch", vi.fn(/** Keep private versions pending. */ () => new Promise<Response>(() => undefined)));
     renderLibrary();
-    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
     expect(screen.getByText("Loading your harnesses…")).toBeVisible();
   },
   "private versions read failed": async () => {
@@ -471,7 +499,7 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     catalog.fetch.mockImplementation(/** Keep catalog pending before switching tabs. */ () => new Promise(() => undefined));
     vi.stubGlobal("fetch", vi.fn(/** Fail the private versions fetch. */ async () => Response.json({ detail: "Private list failed" }, { status: 500 })));
     renderLibrary();
-    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
     await screen.findByRole("alert");
   },
   "private versions empty": async () => {
@@ -479,14 +507,14 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     catalog.fetch.mockImplementation(/** Keep catalog pending before switching tabs. */ () => new Promise(() => undefined));
     vi.stubGlobal("fetch", vi.fn(/** Serve an empty private version list. */ async () => Response.json([])));
     renderLibrary();
-    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
     await screen.findByText(/Your modified harnesses will appear here/);
   },
   "private versions read": async () => {
     catalog.initialData = false;
     catalog.fetch.mockImplementation(/** Keep catalog pending before switching tabs. */ () => new Promise(() => undefined));
     renderLibrary();
-    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
     await screen.findByRole("link", { name: "my-codex" });
   },
   "private versions cached with a retained failure": async () => {
@@ -503,7 +531,7 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const ui = <QueryClientProvider client={client}><HarnessLibrary /></QueryClientProvider>;
     const first = render(ui);
-    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
     await screen.findByRole("link", { name: "my-codex" });
     await act(/** Refetch private versions to retain cached rows alongside an error. */ async () => {
       await client.refetchQueries({ queryKey: ["harness-versions", "owner", 0, ""] });
@@ -513,7 +541,7 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     vi.mocked(navigator.sendBeacon).mockClear();
     visitFresh("/harnesses");
     render(ui);
-    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await userEvent.click(screen.getByRole("tab", { name: "My harnesses" }));
     await screen.findByRole("alert");
     expect(screen.getByRole("link", { name: "my-codex" })).toBeVisible();
   },

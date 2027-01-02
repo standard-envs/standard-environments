@@ -133,7 +133,7 @@ export function FileTree({
                     type="button"
                     aria-expanded={open.has(entry.path)}
                     onClick={() => toggle(entry.path)}
-                    className="block w-full text-left font-mono text-[12px]"
+                    className="flex min-h-7 w-full items-center text-left font-mono text-[12px]"
                     style={{ paddingLeft: pathPadding(entry.path) }}
                     title={entry.path}
                   >
@@ -149,7 +149,7 @@ export function FileTree({
                     type="button"
                     aria-current={selectedPath === entry.path ? "true" : undefined}
                     onClick={() => onSelectFile(entry)}
-                    className={`block w-full rounded px-1 py-0.5 text-left font-mono text-[12px] transition-colors ${selectedPath === entry.path ? "bg-accent-dim text-accent" : "hover:text-accent"}`}
+                    className={`flex min-h-7 w-full items-center rounded px-1 py-1 text-left font-mono text-[12px] transition-colors ${selectedPath === entry.path ? "bg-accent-dim text-accent" : "hover:text-accent"}`}
                     style={{ paddingLeft: pathPadding(entry.path) }}
                     title={entry.path}
                   >
@@ -170,7 +170,7 @@ export function FileTree({
               {!compact ? <td className="px-3.5 py-1.5 font-mono text-[11px] text-faint">
                 {entry.mode ?? "—"}
               </td> : null}
-              <td className="px-3.5 py-1.5 text-right font-mono text-[11px] text-muted">
+              <td className="whitespace-nowrap px-3.5 py-1.5 text-right font-mono text-[11px] tabular-nums text-muted">
                 {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
                 {entry.directory && onSelectDirectory ? (
                   <button

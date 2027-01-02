@@ -206,6 +206,17 @@ export type ActionEnvelope = { readonly [A in ActionKey]?: ActionMap[A] };
 /** What a module receives: its declared writes, all present (possibly no-op). */
 export type ActionsFor<A extends ActionKey> = { readonly [P in A]: ActionMap[P] };
 
+/** Placeholder async mutation supplied when a host omits a write or denies capability. */
+export const NOOP_ASYNC = async () => {};
+
+/** Placeholder sync intent supplied when a host omits a navigation action. */
+export const NOOP_SYNC = () => {};
+
+/** Return whether a projected action is a real handler rather than a host no-op. */
+export function hasWiredAction(action: unknown): boolean {
+  return typeof action === "function" && action !== NOOP_ASYNC && action !== NOOP_SYNC;
+}
+
 /**
  * Which capability each action requires. `null` = always permitted.
  *

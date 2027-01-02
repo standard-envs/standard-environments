@@ -108,6 +108,7 @@ export function BenchTrial({ trialId }: { trialId: string }) {
             className="h-full"
           />
           <div className="hidden bg-border lg:block" />
+          {/* Corpus trials are read-only; leaving actions empty lets VerifierPanel hide Run gate. */}
           <ModuleHost
             layout={diagnosticsLayout}
             slot="diagnostics"

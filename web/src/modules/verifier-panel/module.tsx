@@ -18,7 +18,7 @@ import {
 import { integrityLabel, ranksByPreference } from "@/lib/human-preference";
 import { cn } from "@/lib/utils";
 
-import type { ModuleProps } from "../types";
+import { hasWiredAction, type ModuleProps } from "../types";
 import type { VerifierPanelConfig } from "./manifest";
 
 type Props = ModuleProps<VerifierPanelConfig, "verifier" | "validityGate", "task.runGate">;
@@ -199,9 +199,8 @@ export default function VerifierPanel({ config, data, actions }: Props) {
 
           <p className="mt-2.5 text-[12px] leading-relaxed text-muted">{gate.reading}</p>
 
-          {/* First-run only: a recorded gate makes rerunning the probes
-              pointless, so the button exists exactly while nothing does. */}
-          {!gateRan && gate.outcome !== null ? (
+          {/* First-run only: hide when a gate already ran or the host wired no runGate action. */}
+          {!gateRan && gate.outcome !== null && hasWiredAction(actions["task.runGate"]) ? (
             <div className="mt-2.5 flex items-center gap-2">
               <button
                 type="button"
