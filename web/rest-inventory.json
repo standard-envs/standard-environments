@@ -248,7 +248,7 @@
     {"method":"PUT","path":"/refinement/edd/boards/{board_id}","tag":"refinement","summary":"Update one of the caller's EDD boards","kind":"write","files":["src/data/edd-client.ts"]},
     {"method":"DELETE","path":"/refinement/edd/boards/{board_id}","tag":"refinement","summary":"Delete one of the caller's EDD boards","kind":"write","files":["src/data/edd-client.ts"]},
     {"method":"POST","path":"/refinement/edd/boards/{board_id}/brief","tag":"refinement","summary":"Preview a stage brief for one of the caller's EDD boards","kind":"page-read","files":["src/data/edd-client.ts"]},
-    {"method":"POST","path":"/refinement/edd/boards/{board_id}/generate","tag":"refinement","summary":"Generate an EDD board from connected GitHub repositories","kind":"write","files":["src/data/edd-client.ts"]},
+    {"method":"POST","path":"/refinement/edd/boards/{board_id}/generate","tag":"refinement","summary":"Generate an EDD board from public or connected GitHub repositories","kind":"write","files":["src/data/edd-client.ts"]},
     {"method":"POST","path":"/refinement/edd/boards/{board_id}/iterations","tag":"refinement","summary":"Append an iteration to one of the caller's EDD boards","kind":"write","files":["src/data/edd-client.ts"]},
     {"method":"POST","path":"/refinement/edd/boards/{board_id}/repos/scan-repo","tag":"refinement","summary":"Attach or refresh one GitHub repository on an EDD board","kind":"write","files":["src/data/edd-client.ts"]},
     {"method":"DELETE","path":"/refinement/edd/boards/{board_id}/repos/{repo_id}","tag":"refinement","summary":"Remove a repository from an EDD board","kind":"write","files":["src/data/edd-client.ts"]},

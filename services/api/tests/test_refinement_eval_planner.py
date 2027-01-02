@@ -13,6 +13,7 @@ from jsonschema import validate
 from pydantic import SecretStr
 from test_repo_tree_scan import _ARCHIVE, _OWNER, _SHA, _SOURCE_ID, _archive
 from test_repo_tree_scan import github as github  # noqa: F401 -- fixture
+from test_repo_tree_scan import public_github as public_github  # noqa: F401 -- fixture
 from test_repo_tree_scan import session as session  # noqa: F401 -- fixture
 
 from ge_api import deps
@@ -1003,3 +1004,31 @@ async def test_bad_create_id_stops_before_scan(
     planner.session.scalar.assert_not_awaited()
     assert github.archives == 0
     assert not planner.calls
+
+
+@pytest.mark.parametrize("path,body", [(PLANS, CREATE), (RESCAN, REFRESH)])
+async def test_public_plan_without_an_app(
+    planner, public_github, path, body, monkeypatch
+) -> None:
+    """Public URLs supply a pinned tree without a connection or repository token."""
+    monkeypatch.setenv("NO_PROXY", "localhost,[::1]")
+    monkeypatch.delenv("no_proxy", raising=False)
+    source = {"public_repo": "https://github.com/org/project.git", "folder": "app"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=planner.app, raise_app_exceptions=False),
+        base_url="http://test",
+    ) as client:
+        result = await client.post(path, json={**body, "sources": [source]})
+    assert result.status_code == 200
+    (call,) = planner.calls
+    assert json.loads(call.content)["sources"] == [
+        {
+            "repo_name": "Org/Project",
+            "source_id": "github-public-42",
+            "commit_sha": _SHA,
+            "logical_path": "github-public-42/default",
+            "symlinks": [],
+            "folder": "app",
+            "files": {".env.dev.example": "SERVICE_TOKEN=changeme\n"},
+        }
+    ]

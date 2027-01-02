@@ -72,7 +72,8 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
 5. **A missing board.** The service's own `not_found` for a board is answered 404.
    On routes with a missing-record message the client also recognizes
    `file_gone` as 404. An unrecognized service 404 becomes 503.
-6. **GitHub repositories** come from the caller's own connections, even for
+6. **GitHub repositories** use either `public_repo` for a public GitHub URL
+   or owner/repo, or `repo_source_id` for the caller's own connection, even for
    admins. Under `/boards/{board_id}`, POST `repos/scan-repo` refreshes one shelf
    entry via `repos/scan-tree`. POST `generate` sends 1 to 100
    [scanned trees](../architectures/repo-sources.md#repository-scans-for-edd-and-eval-planner)
@@ -118,9 +119,11 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    writer continue the open review.
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
-   refinement write. They return 429 if the owner or process is busy and 503
-   if GitHub is unconfigured. The scanner shares the archive expansion allowance
-   across the request and returns 422 if the combined archives exceed it.
+   refinement write. They return 429 if the owner or process is busy or GitHub
+   rate limits a public scan. An unconfigured GitHub App causes a 503 when
+   the request includes a connected source. The scanner shares the archive
+   expansion allowance across the request and returns 422 if the combined
+   archives exceed it.
    The app counts notes across the request before scanning. If notes alone
    exceed 8,000,000 characters, it returns 422 before looking up a connection.
    Each eligible file adds its path and text to that count. Exceeding the

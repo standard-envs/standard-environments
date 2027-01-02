@@ -1,4 +1,4 @@
-"""Read detector inputs from an owner's connected repository at a pinned commit."""
+"""Read detector inputs from a GitHub repository at a pinned commit."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import tarfile
 import threading
 import unicodedata
 from collections import Counter
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import PurePosixPath, PureWindowsPath
@@ -20,6 +20,7 @@ import anyio
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.services import public_repo_scan
 from ge_api.services.bundle_stream import unsafe_path
 from ge_api.services.harness_workers import source_operation, source_stream
 from ge_api.services.repo_sources import authorize_source_access, load_own_repo_source
@@ -82,7 +83,8 @@ _NOISE_DIRS = {
 }
 _WORKFLOWS = PurePosixPath(".github/workflows")
 _HIDDEN_DIRS = {_WORKFLOWS.parent.name, ".claude-plugin", ".devcontainer"}
-_ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
+# _detector_input and _excluded both lowercase names before matching.
+_ENV_TEMPLATE = re.compile(r"\.env(?:\.[a-z0-9_-]+)?\.(?:example|sample|template)")
 _LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum"}
 _COMPOSE = re.compile(r"(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml", re.IGNORECASE)
 _REGULAR_TYPES = {tarfile.REGTYPE, tarfile.AREGTYPE}
@@ -101,7 +103,7 @@ class ExtractedRepoTree:
 class ScannedRepoTree:
     """An extracted tree and its authorized repository, folder and pinned revision."""
 
-    source_id: UUID
+    source_id: UUID | str
     full_name: str
     commit_sha: str
     folder: str | None
@@ -139,11 +141,16 @@ def _path_parts(path: str) -> list[str]:
     return parts
 
 
+def _path_key(name: str) -> str:
+    """Index archive paths consistently for collision and directory checks."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def _record_path(paths: dict[str, _ArchivePath], name: str, directory: bool) -> None:
     """Check member and ancestor names against paths already seen."""
     explicit = True
     while name:
-        key = unicodedata.normalize("NFC", name).casefold()
+        key = _path_key(name)
         if (known := paths.get(key)) is not None:
             if (
                 known.name != name
@@ -170,10 +177,8 @@ def _excluded(parts: list[str]) -> bool:
             part in _SKIP_DIRS or part.startswith(".env.") or secret_name(part)
             for part in folders
         )
-        or (
-            name not in _ENV_TEMPLATES
-            and (name.startswith(".env.") or secret_name(name))
-        )
+        or secret_name(name)
+        or (name.startswith(".env.") and not _ENV_TEMPLATE.fullmatch(name))
         or name in _LOCKFILES
         or name.endswith((".lock", ".db"))
         or ".sqlite" in name
@@ -206,7 +211,7 @@ def _detector_input(path: PurePosixPath) -> bool:
         return False
     return (
         name in _MANIFEST_NAMES
-        or name in _ENV_TEMPLATES
+        or bool(_ENV_TEMPLATE.fullmatch(name))
         or suffix in _CODE_EXTENSIONS
         or (
             suffix == ".sql"
@@ -218,6 +223,22 @@ def _detector_input(path: PurePosixPath) -> bool:
             and bool(folders & {"bin", "scripts", "docker-sandbox-environments"})
         )
     )
+
+
+class InvalidFolder(ValueError):
+    """The requested folder is not a relative repository path."""
+
+
+class InvalidBranch(ValueError):
+    """The requested branch is not a relative ref."""
+
+
+class InvalidBranchMetadata(ValueError):
+    """GitHub returned invalid repository or branch details."""
+
+
+class MissingFolder(ValueError):
+    """The selected commit does not contain this folder."""
 
 
 class RepoTreeTooLarge(ValueError):
@@ -285,11 +306,17 @@ class _Folder:
 
     def __post_init__(self) -> None:
         """Validate the paths before looking up a connection."""
-        parts = _path_parts(self.folder) if self.folder else []
+        try:
+            parts = _path_parts(self.folder) if self.folder else []
+        except ValueError as exc:
+            raise InvalidFolder(str(exc)) from None
         self.scope = tuple(parts)
         self.start = _detector_root(parts)
         if self.ref is not None:
-            _path_parts(self.ref)
+            try:
+                _path_parts(self.ref)
+            except ValueError as exc:
+                raise InvalidBranch(str(exc)) from None
 
     def result(self) -> ExtractedRepoTree:
         """Report omissions without naming files or exposing their contents."""
@@ -305,7 +332,9 @@ class _Folder:
         )
         return ExtractedRepoTree(self.files, warnings, False)
 
-    def scanned(self, source_id: UUID, name: str, revision: str) -> ScannedRepoTree:
+    def scanned(
+        self, source_id: UUID | str, name: str, revision: str
+    ) -> ScannedRepoTree:
         """Identify the source and commit of a selected folder."""
         tree = self.result()
         return ScannedRepoTree(
@@ -407,6 +436,11 @@ def _extract_repo_trees(
                 max_chars -= path_chars + len(text) * len(matches)
     if root is None:
         raise ValueError("Repository archive must have one directory root")
+    for scope in scopes:
+        name = "/".join((root, *scope))
+        entry = paths.get(_path_key(name))
+        if not entry or entry.name != name or not entry.directory:
+            raise MissingFolder
     return max_files, max_chars
 
 
@@ -425,7 +459,7 @@ class RepoScanBusy(RuntimeError):
 def repo_scans(
     session: AsyncSession,
     principal: Principal,
-    github: GithubApp,
+    github: GithubApp | None,
     *,
     key_prefix: str = DEFAULT_KEY_PREFIX,
 ) -> Iterator[RepoScanner]:
@@ -454,14 +488,14 @@ class RepoScanner(Protocol):
 
     async def __call__(
         self,
-        source_id: UUID,
+        source_id: UUID | str,
         *,
         selections: list[tuple[str | None, str | None]],
         expected_commit: str | None = None,
         max_files: int | None = None,
         max_chars: int | None = None,
     ) -> list[ScannedRepoTree]:
-        """Authorize one connection and scan each resolved commit once."""
+        """Scan each resolved commit once for one repository."""
         ...
 
 
@@ -484,12 +518,71 @@ async def scan_repo_tree(
         return tree
 
 
+@dataclass(frozen=True, slots=True)
+class _Reader:
+    """Bind branch and archive reads to one checked repository."""
+
+    source_id: UUID | str
+    full_name: str
+    default_branch: str
+    head: Callable[[str], Awaitable[str | None]]
+    archive: Callable[[str], AsyncIterator[bytes]]
+
+
+async def _metadata[T](read: Awaitable[T]) -> T:
+    """Distinguish malformed GitHub responses from archive validation errors."""
+    try:
+        return await read
+    except (KeyError, TypeError, ValueError) as exc:
+        raise InvalidBranchMetadata from exc
+
+
+@asynccontextmanager
+async def _reader(
+    session: AsyncSession,
+    principal: Principal,
+    github: GithubApp | None,
+    source_id: UUID | str,
+) -> AsyncIterator[_Reader]:
+    """Keep anonymous requests separate from the owner's per-use token."""
+    if isinstance(source_id, str):
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+            repo = await _metadata(
+                public_repo_scan.public_repository(client, source_id)
+            )
+            yield _Reader(
+                f"github-public-{repo.github_repo_id}",
+                repo.full_name,
+                repo.default_branch,
+                partial(public_repo_scan.branch_head, client, repo.full_name),
+                partial(public_repo_scan.archive, client, repo.full_name),
+            )
+        return
+
+    assert github is not None
+    source = await load_own_repo_source(session, principal, source_id)
+    await session.commit()
+    app = OneCallApp(github, "a repository tree scan")
+    try:
+        token, repo = await _metadata(authorize_source_access(source, app))
+        yield _Reader(
+            source_id,
+            repo.full_name,
+            repo.default_branch,
+            partial(app.branch_head, token, repo.full_name),
+            partial(app.archive, token, repo.full_name),
+        )
+    finally:
+        with anyio.CancelScope(shield=True):
+            await source_operation(app.end())
+
+
 async def _scan_repo_trees(
     session: AsyncSession,
     principal: Principal,
-    github: GithubApp,
+    github: GithubApp | None,
     budget: SourceArchiveBudget,
-    source_id: UUID,
+    source_id: UUID | str,
     *,
     selections: list[tuple[str | None, str | None]],
     key_prefix: str = DEFAULT_KEY_PREFIX,
@@ -501,49 +594,71 @@ async def _scan_repo_trees(
     selected = [_Folder(folder, ref) for ref, folder in selections]
     if len({(item.ref, item.scope) for item in selected}) != len(selected):
         raise ValueError("Duplicate repository folder")
-    source = await load_own_repo_source(session, principal, source_id)
-    await session.commit()
-    app = OneCallApp(github, "a repository tree scan")
     try:
-        token, repo = await authorize_source_access(source, app)
-        tips: dict[str, str] = {}
-        commits: dict[str, list[_Folder]] = {}
-        for item in selected:
-            branch = item.ref or repo.default_branch
-            if branch not in tips:
-                tip = await app.branch_head(token, repo.full_name, branch)
-                if tip is None:
-                    raise GithubFileMissing(
-                        "The selected repository branch has no commit"
-                    )
-                if not is_exact_commit(tip):
-                    raise ValueError(
-                        "GitHub returned an invalid repository branch commit"
-                    )
-                if expected_commit is not None and tip != expected_commit:
-                    raise RepoTreeCommitMismatch(f"Repository branch moved to {tip}")
-                tips[branch] = tip
-            commits.setdefault(tips[branch], []).append(item)
-        for revision, folders in commits.items():
-            max_files, max_chars = await source_stream(
-                partial(
-                    _extract_repo_trees,
-                    budget=budget,
-                    key_prefix=key_prefix,
-                    selected=folders,
-                    max_files=max_files,
-                    max_chars=max_chars,
-                ),
-                app.archive(token, repo.full_name, revision),
+        async with _reader(session, principal, github, source_id) as reader:
+            return await _scan_selected(
+                reader,
+                selected,
+                budget,
+                key_prefix,
+                expected_commit,
+                max_files,
+                max_chars,
             )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == httpx.codes.NOT_FOUND:
             raise GithubFileMissing("Repository or archive not found") from None
         raise
-    finally:
-        with anyio.CancelScope(shield=True):
-            await source_operation(app.end())
+
+
+async def _scan_selected(
+    reader: _Reader,
+    selected: list[_Folder],
+    budget: SourceArchiveBudget,
+    key_prefix: str,
+    expected_commit: str | None,
+    max_files: int | None,
+    max_chars: int | None,
+) -> list[ScannedRepoTree]:
+    """Resolve each branch once and stream one archive per distinct commit."""
+    tips: dict[str, str] = {}
+    commits: dict[str, list[_Folder]] = {}
+    for item in selected:
+        branch = item.ref or reader.default_branch
+        if not isinstance(branch, str):
+            raise InvalidBranchMetadata
+        if branch not in tips:
+            if item.ref is None:
+                try:
+                    _path_parts(branch)
+                except ValueError as exc:
+                    raise InvalidBranchMetadata from exc
+            tip = await _metadata(reader.head(branch))
+            if tip is None:
+                raise GithubFileMissing("The selected repository branch has no commit")
+            if not is_exact_commit(tip):
+                raise InvalidBranchMetadata(
+                    "GitHub returned an invalid repository branch commit"
+                )
+            if expected_commit is not None and tip != expected_commit:
+                raise RepoTreeCommitMismatch(f"Repository branch moved to {tip}")
+            tips[branch] = tip
+        commits.setdefault(tips[branch], []).append(item)
+    for revision, folders in commits.items():
+        max_files, max_chars = await source_stream(
+            partial(
+                _extract_repo_trees,
+                budget=budget,
+                key_prefix=key_prefix,
+                selected=folders,
+                max_files=max_files,
+                max_chars=max_chars,
+            ),
+            reader.archive(revision),
+        )
     return [
-        item.scanned(source_id, repo.full_name, tips[item.ref or repo.default_branch])
+        item.scanned(
+            reader.source_id, reader.full_name, tips[item.ref or reader.default_branch]
+        )
         for item in selected
     ]

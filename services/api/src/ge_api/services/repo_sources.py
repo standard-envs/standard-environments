@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,7 @@ from pathlib import PurePosixPath
 from typing import Any, Literal, NamedTuple, cast
 from uuid import UUID
 
+import httpx
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import CursorResult
@@ -69,6 +71,8 @@ __all__ = [
     "connect_github",
     "default_branch_tree",
     "delete_repo_source",
+    "github_rate_limited",
+    "github_wait",
     "list_repo_sources",
     "load_own_repo_source",
     "load_repo_source",
@@ -82,6 +86,31 @@ __all__ = [
 
 #: How long a grant can add repositories; access GitHub listed may since be revoked.
 GRANT_LIFETIME = timedelta(hours=1)
+
+
+def github_rate_limited(response: httpx.Response) -> bool:
+    """Recognize primary and secondary GitHub rate limits."""
+    return response.status_code == 429 or (
+        response.status_code == 403
+        and (
+            response.headers.get("x-ratelimit-remaining") == "0"
+            or "retry-after" in response.headers
+        )
+    )
+
+
+def github_wait(headers: httpx.Headers) -> timedelta | None:
+    """Use GitHub's retry delay or, for exhausted primary quotas, the reset time."""
+    after = headers.get("retry-after", "")
+    reset = headers.get("x-ratelimit-reset", "")
+    try:
+        if after.isdecimal():
+            return timedelta(seconds=int(after))
+        if headers.get("x-ratelimit-remaining") == "0" and reset.isdecimal():
+            return timedelta(seconds=max(int(reset) - time.time(), 1))
+    except (ValueError, OverflowError):
+        return None
+    return None
 
 
 class RepoSourceNotFound(LookupError):
