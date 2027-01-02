@@ -1,0 +1,174 @@
+/* The EDD whiteboard. Flat fills, hairlines and a 2px Signal Blue selection border, per DESIGN.md. */
+.edd-canvas-wrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: max(480px, calc(100dvh - 300px));
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+
+.edd-board-focus {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--bg);
+  padding: 12px;
+}
+
+.edd-board-focus .edd-canvas-wrap {
+  flex: 1 0 480px;
+  height: auto;
+}
+
+.edd-canvas-wrap .react-flow {
+  position: absolute;
+  inset: 0;
+  --xy-background-color: var(--bg);
+  --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--elev2);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: none;
+  --xy-minimap-background-color: var(--panel);
+  --xy-attribution-background-color: var(--panel);
+  --xy-edge-stroke: var(--faint);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-edge-label-background-color: var(--panel);
+  --xy-edge-label-color: var(--text);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-handle-background-color: var(--muted);
+  --xy-handle-border-color: var(--panel);
+  --xy-minimap-node-background-color: var(--elev2);
+  --xy-minimap-mask-background-color: color-mix(in oklab, var(--bg) 60%, transparent);
+}
+
+.edd-canvas-wrap .react-flow__controls,
+.edd-canvas-wrap .react-flow__minimap {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.edd-canvas-toolbar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+  display: flex;
+  max-width: calc(100% - 24px);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 6px 8px;
+}
+
+.edd-empty-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  pointer-events: none;
+}
+
+.edd-empty-card {
+  display: grid;
+  max-width: 520px;
+  justify-items: center;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  padding: 24px 26px;
+  text-align: center;
+  pointer-events: auto;
+}
+
+.edd-node {
+  --edd-kind: var(--border);
+  width: 254px;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.edd-node.selected {
+  border-color: var(--accent);
+}
+
+.edd-node.wire-source {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+
+.edd-node.kind-agent,
+.edd-node.kind-persistent_agent { --edd-kind: var(--accent); }
+.edd-node.kind-subagent,
+.edd-node.kind-delegated_agent { --edd-kind: var(--model); }
+.edd-node.kind-template_blueprint { --edd-kind: var(--entity-teal); }
+.edd-node.kind-distributed_system { --edd-kind: var(--warn); }
+.edd-node.kind-alert_trigger { --edd-kind: var(--err); }
+.edd-node.kind-data_store { --edd-kind: var(--ok); }
+.edd-node.kind-repo_piece { --edd-kind: var(--entity-aqua); }
+.edd-node.kind-fake_app { --edd-kind: var(--cost); }
+
+/* A sticky note is yellow paper with ink text in both themes. */
+.edd-node.kind-sticky_note {
+  --edd-kind: #ca8a04;
+  background: #fef9c3;
+  color: #18181b;
+}
+
+.edd-node.kind-sticky_note:not(.selected, .wire-source) {
+  border-color: #ca8a04;
+}
+
+.edd-node-bar {
+  height: 3px;
+  border-radius: 10px 10px 0 0;
+  background: var(--edd-kind);
+}
+
+.edd-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 6px 2px 10px;
+}
+
+.edd-node-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.edd-node-body {
+  display: grid;
+  gap: 6px;
+  padding: 2px 10px 9px;
+}
+
+.edd-node-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
