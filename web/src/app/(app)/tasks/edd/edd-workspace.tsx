@@ -254,7 +254,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   /** Merge a template's starter nodes and edges into the board draft without duplicating IDs. */
   function dropStarterNodes(tpl: EddParsedTemplate) {
     if (!board || !effectiveGraphBoard || !boardCanWrite || draft.status.board.busy || tpl.suggested_nodes.length === 0) return;
-    const liveNodes = boardNodes(effectiveGraphBoard).map((node) => node.id);
+    const liveNodes = boardNodes(effectiveGraphBoard).map(/** Extract node id. */ (node) => node.id);
     const existingNodeIds = new Set([...liveNodes, ...Object.keys(draft.nodes)]);
     const addedNodeIds = new Set<string>();
     for (const node of tpl.suggested_nodes) {
@@ -263,7 +263,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
       drafts.edit(board.id, "nodes", node.id, { ...node, origin: "template" });
     }
     const liveNodeIds = new Set([...liveNodes, ...addedNodeIds]);
-    const existingEdgeIds = new Set([...boardEdges(effectiveGraphBoard).map((edge) => edge.id), ...Object.keys(draft.edges)]);
+    const existingEdgeIds = new Set([...boardEdges(effectiveGraphBoard).map(/** Extract edge id. */ (edge) => edge.id), ...Object.keys(draft.edges)]);
     for (const edge of tpl.suggested_edges) {
       if (existingEdgeIds.has(edge.id) || !liveNodeIds.has(edge.source) || !liveNodeIds.has(edge.target)) continue;
       existingEdgeIds.add(edge.id);
@@ -325,7 +325,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           {openId ? (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {board ? (
-                <Button type="button" variant={archOpen ? "primary" : "default"} aria-expanded={archOpen} aria-controls="edd-architecture-bar" title="Optional agent architecture blueprint & model track" onClick={() => setArchOpen((prev) => !prev)}>
+                <Button type="button" variant={archOpen ? "primary" : "default"} aria-expanded={archOpen} aria-controls="edd-architecture-bar" title="Optional agent architecture blueprint & model track" onClick={/** Toggle architecture drawer. */ () => setArchOpen(/** Flip open state. */ (prev) => !prev)}>
                   <Layers className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="max-w-[160px] truncate">{archLabel}</span>
                   {archDirty ? <span className="size-1.5 rounded-full bg-warn" aria-label="Unsaved architecture edits" /> : null}
@@ -385,9 +385,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           {boardQuery.isError ? <Failure text={`Could not refresh board: ${eddErrorMessage(boardQuery.error, "request failed")}`} onRetry={() => void boardQuery.refetch()} /> : null}
           <EddArchitectureBar
             userId={userId} board={effectiveArchBoard!} open={archOpen} canWrite={boardCanWrite} dirty={archDirty}
-            status={draft.status.architecture} boardBusy={Boolean(draft.status.board.busy)} onClose={() => setArchOpen(false)}
-            onEdit={(patch) => drafts.editArchitecture(board.id, patch)} onSave={() => saveEdits(board.id, "architecture")}
-            onDiscard={() => drafts.discard(board.id, "architecture")} onDropStarterNodes={dropStarterNodes}
+            status={draft.status.architecture} boardBusy={Boolean(draft.status.board.busy)} onClose={/** Close architecture drawer. */ () => setArchOpen(false)}
+            onEdit={/** Record architecture draft edit. */ (patch) => drafts.editArchitecture(board.id, patch)} onSave={/** Save architecture draft. */ () => saveEdits(board.id, "architecture")}
+            onDiscard={/** Discard architecture draft. */ () => drafts.discard(board.id, "architecture")} onDropStarterNodes={dropStarterNodes}
           />
           <div ref={reposPanelRef}>
             <EddReposPanel key={board.id} board={board} canWrite={canWrite} guard={repoGuard} writes={repoWrites} />
@@ -474,7 +474,7 @@ function EddNewBoardModal({ userId, onCreated, onClose }: { userId: string; onCr
   const [error, setError] = useState<string>();
   const templatesQuery = useQuery({ queryKey: eddTemplateKeys.all(userId), queryFn: ({ signal }) => fetchEddTemplates(signal), staleTime: Infinity, retry: false });
   const templates = useMemo(
-    () => (templatesQuery.data?.templates ?? []).map(parseEddTemplate),
+    /** Normalize fetched template records. */ () => (templatesQuery.data?.templates ?? []).map(parseEddTemplate),
     [templatesQuery.data?.templates],
   );
   const fallbackTemplates: EddParsedTemplate[] = templates.length > 0 ? templates : [{
@@ -506,7 +506,7 @@ function EddNewBoardModal({ userId, onCreated, onClose }: { userId: string; onCr
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="New EDD board" className={EDD_DIALOG} onKeyDown={(e) => { if (e.key === "Escape" && !busy) onClose(); }}>
+    <div role="dialog" aria-modal="true" aria-label="New EDD board" className={EDD_DIALOG} onKeyDown={/** Close modal on Escape when idle. */ (e) => { if (e.key === "Escape" && !busy) onClose(); }}>
       <div className="surface-card grid max-h-[90vh] w-full max-w-3xl min-w-0 gap-3 overflow-y-auto rounded-2xl p-5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[15px] font-semibold text-text">New EDD board</h2>
@@ -517,14 +517,14 @@ function EddNewBoardModal({ userId, onCreated, onClose }: { userId: string; onCr
             <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Name</span><input className="input w-full min-w-0 text-[13px]" value={name} disabled={busy} required placeholder="Payments agent eval" onChange={(e) => setName(e.target.value)} /></label>
             <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Board ID (optional)</span><input className="input w-full min-w-0 font-mono text-[12px]" value={boardId} disabled={busy} placeholder="payments-agent-eval" onChange={(e) => setBoardId(e.target.value)} /></label>
           </div>
-          <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Template Repo / Harness URL (optional)</span><input className="input w-full min-w-0 font-mono text-[12px]" value={templateRepo} disabled={busy} placeholder="/local/harness or https://github.com/owner/repo" onChange={(e) => setTemplateRepo(e.target.value)} /></label>
+          <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Template Repo / Harness URL (optional)</span><input className="input w-full min-w-0 font-mono text-[12px]" value={templateRepo} disabled={busy} placeholder="/local/harness or https://github.com/owner/repo" onChange={/** Update template repo input. */ (e) => setTemplateRepo(e.target.value)} /></label>
           <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Goal</span><textarea rows={2} className="input w-full min-w-0 text-[12px]" value={goal} disabled={busy} placeholder="What workflow should this board evaluate?" onChange={(e) => setGoal(e.target.value)} /></label>
           <fieldset className="grid min-w-0 gap-1.5">
             <legend className={EDD_LABEL}>Agent Architecture Blueprint (optional — defaults to Blank / Undecided)</legend>
             {!templatesQuery.data && templatesQuery.isError ? (
               <Failure text={eddErrorMessage(templatesQuery.error, "Could not load templates.")} onRetry={() => void templatesQuery.refetch()} />
             ) : (
-              <EddTemplateCards templates={fallbackTemplates} selectedId={templateId} disabled={busy} onSelect={(tpl) => setTemplateId(tpl.id)} />
+              <EddTemplateCards templates={fallbackTemplates} selectedId={templateId} disabled={busy} onSelect={/** Pick template card id. */ (tpl) => setTemplateId(tpl.id)} />
             )}
             {templatesQuery.data && templatesQuery.isError ? <Failure text={`Could not refresh templates: ${eddErrorMessage(templatesQuery.error, "request failed")}`} onRetry={() => void templatesQuery.refetch()} /> : null}
           </fieldset>

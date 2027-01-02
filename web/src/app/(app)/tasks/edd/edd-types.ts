@@ -346,7 +346,7 @@ export function boardGenerationSummary(board: EddBoard): EddGenerationSummary | 
     repos_scanned: raw.repos_scanned,
     nodes_generated: raw.nodes_generated,
     catalog_matches: typeof raw.catalog_matches === "number" ? raw.catalog_matches : 0,
-    repo_names: Array.isArray(raw.repo_names) ? raw.repo_names.filter((n): n is string => typeof n === "string") : [],
+    repo_names: Array.isArray(raw.repo_names) ? raw.repo_names.filter(/** Keep string repo names. */ (n): n is string => typeof n === "string") : [],
   };
 }
 

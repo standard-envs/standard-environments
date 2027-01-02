@@ -295,7 +295,7 @@ export function useEddDrafts() {
 
     /** Merge *patch* into the board's unsaved architecture draft. */
     editArchitecture(boardId: string, patch: EddArchitecturePatch) {
-      change(boardId, (draft) => {
+      change(boardId, /** Apply partial architecture fields to draft. */ (draft) => {
         const current = draft.architecture ?? {};
         const { model_roadmap, ...fields } = patch;
         const nextArch: EddArchitecturePatch = { ...current, ...fields };
