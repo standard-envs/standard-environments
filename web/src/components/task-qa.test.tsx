@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import {
@@ -981,4 +981,71 @@ it("blocks a Model groups handoff once the Analyze lineup names other groups", a
   await screen.findByText("Open Analyze to resolve the selected model groups.");
   expect(screen.getByRole("button", { name: "Start conversation" })).toBeDisabled();
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/analyze-context"))).toBe(false);
+});
+
+/** Floating drawer aligns under the mobile bar, closes on Escape, and restores trigger focus. */
+it("positions the floating drawer under the mobile bar, dismisses on Escape, and restores focus to the trigger", async () => {
+  const user = userEvent.setup();
+  mount();
+  const trigger = screen.getByRole("button", { name: "Task QA" });
+  expect(trigger).toHaveClass("rounded-full");
+  await user.click(trigger);
+
+  const dialog = await screen.findByRole("dialog", { name: "Task QA" });
+  expect(dialog).toHaveClass("top-12", "md:top-0");
+  expect(dialog).not.toHaveClass("top-14");
+
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Task QA" })).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+
+  await user.click(trigger);
+  await screen.findByRole("dialog", { name: "Task QA" });
+  await user.click(screen.getByRole("button", { name: "Close Task QA" }));
+  expect(screen.queryByRole("dialog", { name: "Task QA" })).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+/** Floating width slider lives in a popover outside the header and handles Escape first. */
+it("keeps the Panel width range slider out of the floating header and adjusts width from its popover", async () => {
+  const user = userEvent.setup();
+  mount();
+  const trigger = screen.getByRole("button", { name: "Task QA" });
+  await user.click(trigger);
+
+  const dialog = await screen.findByRole("dialog", { name: "Task QA" });
+  const header = dialog.querySelector("header")!;
+  expect(header.querySelector('input[type="range"]')).toBeNull();
+
+  await user.click(within(header).getByRole("button", { name: "Width" }));
+  const slider = await screen.findByLabelText("Panel width");
+  expect(header.contains(slider)).toBe(false);
+  fireEvent.change(slider, { target: { value: "680" } });
+  expect(dialog.style.width).toBe("min(680px, 100vw)");
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByLabelText("Panel width")).not.toBeInTheDocument());
+  expect(screen.getByRole("dialog", { name: "Task QA" })).toBeInTheDocument();
+
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Task QA" })).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+/** Retry buttons in workspace and conversation use the shared pill Button primitive. */
+it("uses shared Button styling on benchmark-task retry and prompt-selection retry actions", async () => {
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  row = { ...row, turns: [], prompt_selection_error: "Workspace unavailable" };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) =>
+    path.startsWith("/sessions?") ? { items: [row], next_offset: null } : previous(path, ...args),
+  );
+  const user = userEvent.setup();
+  mount("benchmark", [], { availableTasksError: "List failed", onRetryAvailableTasks: vi.fn() });
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+
+  const retryTasks = await screen.findByRole("button", { name: "Retry benchmark tasks" });
+  const retryPrompt = await screen.findByRole("button", { name: "Retry prompt selection" });
+  expect(retryTasks).toHaveClass("rounded-full");
+  expect(retryPrompt).toHaveClass("rounded-full");
 });

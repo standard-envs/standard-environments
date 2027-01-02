@@ -28,6 +28,7 @@ import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
+import { Button } from "@/components/ui/button";
 import { BenchmarkPicksCard } from "./benchmark-picks-card";
 import { BUILDER } from "./builder";
 import { EvidencePicker } from "./evidence-picker";
@@ -596,7 +597,7 @@ export function Conversation({
           width={selectorWidth} maximum={selectorMaximum} resize={resizeSelectors} /> : null}
         <div className={`${styles.terminal} ${styles.window} ${styles.conversation}`}>
           <TerminalTitle title={title} detail={row?.title} />
-          {row?.prompt_selection_error ? <p role="alert" className="p-3 text-sm text-err">Could not load current prompt selection: {row.prompt_selection_error} <button onClick={() => void query.refetch()}>Retry prompt selection</button></p> : null}
+          {row?.prompt_selection_error ? <p role="alert" className="p-3 text-sm text-err">Could not load current prompt selection: {row.prompt_selection_error} <Button type="button" variant="default" size="sm" className="ml-2" onClick={() => void query.refetch()}>Retry prompt selection</Button></p> : null}
         <ThreadPrimitive.Viewport className={`${styles.transcript} min-h-0 flex-1 overflow-y-auto`}>
           <div className={`${styles.column} space-y-5 px-4 py-6`}>
           {query.isPending ? <p role="status" className="text-sm text-muted">Loading conversation…</p> : null}

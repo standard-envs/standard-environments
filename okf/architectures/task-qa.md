@@ -235,8 +235,9 @@ in `conversation.module.css`). The person's message is on the right on a blue ti
 the model color. The composer is a box with a 1px border, and the border turns blue on focus.
 Task QA and the Benchmark builder share this view.
 The transcript is one centered column between the header and the composer. Each answer
-keeps its sources in a collapsed `Sources · N` disclosure with its feedback buttons, so
-evidence reads per message rather than as a summary above the chat. Revision cards and
+keeps its sources in a collapsed `Sources · N` disclosure and shows its `Useful` and
+`Needs work` feedback buttons directly beneath the answer, so evidence reads per message
+while feedback stays accessible without expanding sources. Revision cards and
 prompt proposals render in the transcript where they were prepared, ordered by server
 timestamps (`timeline.tsx`): a revision follows the last saved turn at or before its
 `created_at`, and one with no timestamp yet is the newest item. The current revision is

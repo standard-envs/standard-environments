@@ -191,7 +191,7 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel);
-  box-shadow: 0 8px 20px oklch(0 0 0 / 0.15);
+  box-shadow: var(--overlay-shadow);
 }
 
 .exportMenu a { padding: 6px 8px; border-radius: 6px; color: var(--text); font-size: 13px; }
@@ -291,5 +291,5 @@
   max-height: 45%;
   border-right: 0;
   border-bottom: 1px solid var(--border);
-  box-shadow: 0 8px 20px oklch(0 0 0 / 0.15);
+  box-shadow: var(--overlay-shadow);
 }
