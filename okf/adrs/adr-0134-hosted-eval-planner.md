@@ -124,7 +124,10 @@ check. The standalone catalog checks availability when it mounts.
 Scope & Situation lists the owner's workflows under Recorded sessions and
 searches the selected workflow's sessions. A selected session stays in the view
 until the workflow changes; only Add session changes the plan's scope. Convert &
-Gaps and Seeds & Grabbers display the selected plan's data. Rehearse & Export
+Gaps displays the selected plan's data and passes `planVersion`, `writes` and
+`onReload` so candidate overrides and fidelity/Off switches share the draft
+write lock and version checks. Seeds & Grabbers displays the selected plan's
+data. Rehearse & Export
 renders a brief, scaffold or gym for the selected plan and version, offers copy
 and download actions for the displayed brief or file, and lets the owner choose
 an optional catalog `gym_id` override and `world` mode (`captured` or

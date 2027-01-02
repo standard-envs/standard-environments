@@ -389,7 +389,8 @@ function Workspace({ userId }: { userId: string }) {
       )}
       {view === "convert" && detail && (
         <EvalPlannerConversion key={detail.plan.id} plan={detail.plan} busy={writes.pending.get(detail.plan.id) === "convert"}
-          held={held || unapplied || outdated(recomputed?.error, detail.version)} onRecompute={() => recompute(detail)} />
+          held={held || unapplied || outdated(recomputed?.error, detail.version)} onRecompute={() => recompute(detail)}
+          planVersion={detail.version} writes={writes} onReload={() => { void reread(detail.plan.id); }} />
       )}
       {view === "seeds" && detail && <EvalPlannerSeeds plan={detail.plan} onOpenSeedBrief={() => openBrief(detail.plan.id, "seed_capture")} />}
       {view === "export" && detail && (

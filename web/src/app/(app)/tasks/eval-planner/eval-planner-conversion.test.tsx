@@ -1,10 +1,19 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { EvalPlan } from "@/data/eval-planner-client";
+import { DatasetRequestError } from "@/data/dataset-client";
+import {
+  EvalPlannerConflictError,
+  type EvalPlan,
+  type EvalPlanDetail,
+} from "@/data/eval-planner-client";
+import * as client from "@/data/eval-planner-client";
 
 import { EvalPlannerConversion } from "./eval-planner-conversion";
+import { useDraftWrites, type DraftWrites } from "./eval-planner-writes";
 
 /** Start with an emulator match and override fields for each component. */
 function conversionItem(over: Record<string, unknown> = {}) {
@@ -35,16 +44,38 @@ function conversionItem(over: Record<string, unknown> = {}) {
   };
 }
 
-/** Wrap the conversion in the plan fields the view reads. */
-function samplePlan(conversion: unknown): EvalPlan {
+/** Wrap the conversion and optional graph in the plan fields the view reads. */
+function samplePlan(conversion: unknown, graph?: unknown): EvalPlan {
   return {
     id: "billing-eval",
     name: "Billing Eval",
     conversion,
+    ...(graph !== undefined ? { graph } : {}),
   };
 }
 
-/** Combine matched components, gaps and an excluded component in one conversion. */
+/** Build a sample graph matching the conversion items. */
+function sampleGraph() {
+  return {
+    nodes: [
+      { id: "github-api", kind: "external_saas", label: "GitHub API", fidelity: "extended" },
+      {
+        id: "mimo-slack",
+        kind: "external_saas",
+        label: "Slack Notifications",
+        fidelity: "extended",
+        override: { resolution: "reuse_emulator", match_name: "mimo:slack" },
+      },
+      { id: "seed-collector", kind: "state_collector", label: "Order Seed Collector", fidelity: "simplified" },
+      { id: "ci-runner", kind: "workflow_ci", label: "CI Runner", fidelity: "extended" },
+      { id: "app-db", kind: "database", label: "App Postgres", fidelity: "simplified" },
+      { id: "crm-sync", kind: "external_saas", label: "CRM Sync", fidelity: "extended" },
+    ],
+    edges: [{ id: "e1", source: "ci-runner", target: "github-api", kind: "depends_on" }],
+  };
+}
+
+/** Combine gaps, harvesters, reused components, containers, directives, and excluded items. */
 function sampleConversion(over: Record<string, unknown> = {}) {
   return {
     generated_at: "2027-01-01T08:00:00Z",
@@ -58,6 +89,9 @@ function sampleConversion(over: Record<string, unknown> = {}) {
       runtime_boundary: 0,
     },
     fidelity_counts: { extended: 4, simplified: 2 },
+    catalog_counts: { total_indexed: 4890 },
+    available_gyms: ["rex-agent-teams", "billing-gym"],
+    available_emulators: ["fullsend", "mimo:slack"],
     collector_count: 1,
     gap_count: 2,
     in_scope_count: 6,
@@ -69,6 +103,23 @@ function sampleConversion(over: Record<string, unknown> = {}) {
         kind: "external_saas",
         scope_track: "telemetry",
         scope_reason: "Marked out of scope",
+      },
+    ],
+    human_notes: [
+      {
+        note_id: "note-1",
+        note_kind: "replace_behavior",
+        label: "Offline CRM rule",
+        text: "Stub CRM writes locally.",
+        target_labels: ["CRM Sync"],
+      },
+    ],
+    manual_connections: [
+      {
+        edge_id: "edge-m1",
+        source_label: "CI Runner",
+        label: "triggers",
+        target_label: "CRM Sync",
       },
     ],
     items: [
@@ -87,14 +138,41 @@ function sampleConversion(over: Record<string, unknown> = {}) {
           {
             id: "mimo:slack",
             name: "mimo:slack",
+            suite: "MiMo",
             tier: "sim_tool",
             path: "examples/mcp-servers/slack_post",
+            quality_rating: "strong",
+            fit_note: "Full channel and thread history.",
           },
           {
             id: "slack",
             name: "slack",
+            suite: "App Library",
             tier: "app_library",
             path: "examples/mcp-servers/slack",
+            quality_rating: "partial",
+            fit_note: "Missing reactions API.",
+          },
+          {
+            id: "slack-ext",
+            name: "slack-ext",
+            tier: "provenance_only",
+            quality_rating: "unusable",
+            fit_note: "External live reference only.",
+          },
+          {
+            id: "slack-alt-1",
+            name: "slack-alt-1",
+            tier: "sim_tool",
+            quality_rating: "domain_only",
+            description: "Narrow webhook sender.",
+          },
+          {
+            id: "slack-alt-2",
+            name: "slack-alt-2",
+            tier: "sim_tool",
+            quality_rating: "schema_only",
+            description: "OpenAPI schema only.",
           },
         ],
       }),
@@ -169,13 +247,45 @@ function sampleConversion(over: Record<string, unknown> = {}) {
   };
 }
 
+/** Build a plan detail receipt for direct-write tests. */
+function receipt(plan: EvalPlan, version: number): EvalPlanDetail {
+  return { format: 1, plan, version };
+}
+
+/** Mount `EvalPlannerConversion` with a real `useDraftWrites` hook and QueryClient. */
+function WritesHarness({
+  plan,
+  planVersion,
+  onReload,
+}: {
+  plan: EvalPlan;
+  planVersion: number;
+  onReload?: () => void;
+}) {
+  const writes: DraftWrites = useDraftWrites("owner-1");
+  return (
+    <EvalPlannerConversion
+      plan={plan}
+      planVersion={planVersion}
+      writes={writes}
+      onReload={onReload}
+    />
+  );
+}
+
+/** Wrap tests that exercise `useDraftWrites` in a fresh QueryClientProvider. */
+function withQuery(ui: ReactNode) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-it("renders summary tiles, resolution tiers, excluded items, and all grounded item fields", () => {
+it("renders 4 separate tables in local order, stat tiles, directives card, all candidates, and never calls fetch when read-only", () => {
   const fetchSpy = vi.fn(() => {
     throw new Error("EvalPlannerConversion must not call fetch");
   });
@@ -183,124 +293,201 @@ it("renders summary tiles, resolution tiers, excluded items, and all grounded it
 
   render(<EvalPlannerConversion plan={samplePlan(sampleConversion())} />);
 
-  expect(screen.getByText("Billing Eval")).toBeVisible();
-  expect(screen.getByText("billing-eval")).toBeVisible();
-  expect(screen.getByText("2027-01-01T08:00:00Z")).toBeVisible();
+  expect(screen.getByText("Step 2 · Convert & Build Plan")).toBeVisible();
+  expect(screen.getByText(/Built from/).parentElement ?? screen.getByText(/Built from/)).toHaveTextContent(
+    /4 Extended \+ 2 Simplified selections · matched against 4,890 indexed local apps & tools & 2 Gym Templates/,
+  );
 
   const summary = screen.getByRole("region", { name: "Conversion summary" });
-  expect(within(summary).getByText("In scope").parentElement).toHaveTextContent("In scope64 extended · 2 simplified · 1 collector");
-  expect(within(summary).getByText("Unresolved gaps").parentElement).toHaveTextContent("Unresolved gaps2");
-  expect(within(summary).getByText("Matched").parentElement).toHaveTextContent("Matched4");
-  expect(within(summary).getByText("Excluded").parentElement).toHaveTextContent("Excluded1");
-  expect(within(summary).getByText("Excluded").parentElement).not.toHaveTextContent("collector");
-  expect(within(summary).getByText("Emulator 2")).toBeVisible();
-  expect(within(summary).getByText("Gym component 1")).toBeVisible();
-  expect(within(summary).getByText("Real container 1")).toBeVisible();
-  expect(within(summary).getByText("Extend fake 1")).toBeVisible();
-  expect(within(summary).getByText("Build new fake 1")).toBeVisible();
-  expect(within(summary).queryByText(/Runtime boundary/)).not.toBeInTheDocument();
+  expect(within(summary).getByText("Reused Emulators / Gym Parts").parentElement).toHaveTextContent("3");
+  expect(within(summary).getByText("Ready State Harvesters").parentElement).toHaveTextContent("1");
+  expect(within(summary).getByText("Real / Ephemeral Containers").parentElement).toHaveTextContent("1");
+  expect(within(summary).getByText("Fakes / Harvesters to Build").parentElement).toHaveTextContent("2");
 
-  const itemsList = screen.getByRole("list", { name: "Conversion components" });
-  expect(within(itemsList).getAllByRole("listitem")).toHaveLength(6);
-  expect(within(itemsList).getByText("CRM Sync")).toBeVisible();
-  expect(within(itemsList).getByText("crm-sync")).toBeVisible();
-  expect(within(itemsList).getByText("api.hubapi.com")).toBeVisible();
-  expect(within(itemsList).getByText("contacts.batchUpsert")).toBeVisible();
-  expect(
-    within(itemsList).getByText("Only external live connector exists; build an offline fake server."),
-  ).toBeVisible();
-  expect(
-    within(itemsList).getByText("Multiple Slack candidates exist; verify method coverage."),
-  ).toBeVisible();
-  expect(within(itemsList).getByText("Expose /__admin/state and /__admin/reset.")).toBeVisible();
-  expect(
-    within(itemsList).getByText("Human canvas spec (Replace Behavior): Stub CRM writes locally."),
-  ).toBeVisible();
-  expect(within(itemsList).getByText("Offline CRM rule")).toBeVisible();
-  expect(within(itemsList).getByText("Stub CRM writes locally.")).toBeVisible();
-  expect(within(itemsList).getByText("mimo:slack (sim_tool)")).toBeVisible();
-  expect(within(itemsList).getByText("slack (app_library)")).toBeVisible();
-  expect(
-    screen.queryByText("Should never be rendered from ungrounded suggestions key"),
-  ).not.toBeInTheDocument();
+  const directives = screen.getByRole("region", { name: "Human Canvas Directives & Custom Links" });
+  expect(within(directives).getAllByText("CRM Sync")).toHaveLength(2);
+  expect(within(directives).getByText("Stub CRM writes locally.")).toBeVisible();
+  expect(within(directives).getByText("CI Runner")).toBeVisible();
+  expect(within(directives).getByText(/triggers/)).toBeVisible();
+
+  const headings = screen.getAllByRole("heading", { level: 3 }).map((el) => (el.textContent ?? "").trim());
+  const gapIdx = headings.findIndex((t) => t.startsWith("Fakes, Stubs & Harvesters to Build / Extend (2)"));
+  const harvIdx = headings.findIndex((t) => t.startsWith("Ready State Collection Harvesters (1)"));
+  const reusedIdx = headings.findIndex((t) => t.startsWith("Reused Local Emulators & Gym Components (3)"));
+  const contIdx = headings.findIndex((t) => t.startsWith("Real / Ephemeral Containers & Runtime Boundaries (1)"));
+  expect(gapIdx).toBeGreaterThan(-1);
+  expect(gapIdx).toBeLessThan(harvIdx);
+  expect(harvIdx).toBeLessThan(reusedIdx);
+  expect(reusedIdx).toBeLessThan(contIdx);
+
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getByText("CRM Sync")).toBeVisible();
+  expect(within(gapsTable).getByText("api.hubapi.com")).toBeVisible();
+  expect(within(gapsTable).getByText("contacts.batchUpsert")).toBeVisible();
+  expect(within(gapsTable).getByText("Strong fit")).toBeVisible();
+  expect(within(gapsTable).getByText("Partial")).toBeVisible();
+  expect(within(gapsTable).getByText("Stub")).toBeVisible();
+  expect(within(gapsTable).getByText("Narrow domain")).toBeVisible();
+  expect(within(gapsTable).getByText("Schema only")).toBeVisible();
+  expect(within(gapsTable).getByText("slack-alt-2")).toBeVisible();
+  expect(within(gapsTable).getByText("Multiple Slack candidates exist; verify method coverage.")).toBeVisible();
+  expect(within(gapsTable).getByText("Stub CRM writes locally.")).toBeVisible();
+
+  const harvTable = screen.getByRole("table", { name: "Ready State Collection Harvesters" });
+  expect(within(harvTable).getByText("Order Seed Collector")).toBeVisible();
+  expect(within(harvTable).getByText("synthetic-seed-fixture")).toBeVisible();
+
+  const reusedTable = screen.getByRole("table", { name: "Reused Local Emulators & Gym Components" });
+  expect(within(reusedTable).getByText("GitHub API")).toBeVisible();
+  expect(within(reusedTable).getByText("Slack Notifications")).toBeVisible();
+  expect(within(reusedTable).getByText("CI Runner")).toBeVisible();
+  expect(within(reusedTable).getByText("examples/mcp-servers/fullsend")).toBeVisible();
+
+  const contTable = screen.getByRole("table", { name: "Real / Ephemeral Containers & Runtime Boundaries" });
+  expect(within(contTable).getByText("App Postgres")).toBeVisible();
+  expect(within(contTable).getByText("postgres:16")).toBeVisible();
 
   const excluded = screen.getByRole("region", { name: "Excluded components" });
   expect(within(excluded).getByText("Analytics SDK")).toBeVisible();
-  expect(within(excluded).getByText("analytics-sdk")).toBeVisible();
   expect(within(excluded).getByText("Marked out of scope")).toBeVisible();
-  expect(within(excluded).getByText("telemetry")).toBeVisible();
+  expect(screen.queryByText("Should never be rendered from ungrounded suggestions key")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Use this" })).not.toBeInTheDocument();
   expect(fetchSpy).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["missing", {}],
-  ["contradictory", { collector_count: 0, fidelity_counts: { simplified: 99 } }],
-] as const)("counts in-scope collectors with %s server totals", (_, totals) => {
-  const plan = samplePlan({
-    ...totals,
-    items: [
-      { node_id: "orders", kind: "state_collector", fidelity: "", resolution: "extend_existing_fake" },
-      { node_id: "products", kind: "state_collector", fidelity: "simplified", resolution: "extend_existing_fake" },
-      { kind: "state_collector" },
-    ],
-    excluded_items: [{ node_id: "billing", kind: "state_collector" }],
+it("wires Use this, fidelity/Off switches, canvas click-through, brief, scope, and seeds callbacks", async () => {
+  const user = userEvent.setup();
+  const onFocusNode = vi.fn();
+  const onOpenBrief = vi.fn();
+  const onOpenScope = vi.fn();
+  const onOpenSeeds = vi.fn();
+  const onApplyScope = vi.fn();
+  const onOverrideMatch = vi.fn();
+  const onRecompute = vi.fn();
+
+  render(
+    <EvalPlannerConversion
+      plan={samplePlan(sampleConversion())}
+      onRecompute={onRecompute}
+      onFocusNode={onFocusNode}
+      onOpenBrief={onOpenBrief}
+      onOpenScope={onOpenScope}
+      onOpenSeeds={onOpenSeeds}
+      onApplyScope={onApplyScope}
+      onOverrideMatch={onOverrideMatch}
+    />,
+  );
+
+  await user.click(screen.getByRole("button", { name: "Recompute conversion" }));
+  expect(onRecompute).toHaveBeenCalledTimes(1);
+
+  await user.click(screen.getByRole("button", { name: "Agent Brief: Scaffold & Wire Gaps" }));
+  await user.click(screen.getByRole("button", { name: "Copy Build / HAR / Search Brief" }));
+  expect(onOpenBrief).toHaveBeenNthCalledWith(1, "scaffold_gaps");
+  expect(onOpenBrief).toHaveBeenNthCalledWith(2, "scaffold_gaps");
+
+  await user.click(screen.getByRole("button", { name: "Edit Scope & Fidelity" }));
+  expect(onOpenScope).toHaveBeenCalledTimes(1);
+
+  await user.click(screen.getByRole("button", { name: /Open State Collection & Seeds/ }));
+  expect(onOpenSeeds).toHaveBeenCalledTimes(1);
+
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  await user.click(within(gapsTable).getByRole("button", { name: "CRM Sync" }));
+  expect(onFocusNode).toHaveBeenCalledWith("crm-sync");
+
+  const crmRow = within(gapsTable).getByRole("button", { name: "CRM Sync" }).closest("tr")!;
+  await user.click(within(crmRow).getByRole("button", { name: "Switch to simplified" }));
+  expect(onApplyScope).toHaveBeenNthCalledWith(1, { fidelity_overrides: { "crm-sync": "simplified" } });
+  await user.click(within(crmRow).getByRole("button", { name: "Off" }));
+  expect(onApplyScope).toHaveBeenNthCalledWith(2, { fidelity_overrides: { "crm-sync": "off" } });
+
+  const harvTable = screen.getByRole("table", { name: "Ready State Collection Harvesters" });
+  await user.click(within(harvTable).getByRole("button", { name: "Switch to extended" }));
+  expect(onApplyScope).toHaveBeenNthCalledWith(3, { fidelity_overrides: { "seed-collector": "extended" } });
+
+  const slackRow = within(gapsTable).getByRole("button", { name: "Slack Notifications" }).closest("tr")!;
+  expect(within(slackRow).getByRole("button", { name: /Selected/ })).toBeDisabled();
+  const useButtons = within(slackRow).getAllByRole("button", { name: "Use this" });
+  // Four selectable alternatives exist (`slack`, `slack-alt-1`, `slack-alt-2`); `provenance_only` is hidden.
+  expect(useButtons).toHaveLength(3);
+  await user.click(useButtons[0]);
+  expect(onOverrideMatch).toHaveBeenCalledWith(
+    "mimo-slack",
+    expect.objectContaining({ id: "slack", tier: "app_library", path: "examples/mcp-servers/slack" }),
+  );
+});
+
+it("persists Use this override via updateEvalPlan (without match_path) then convertEvalPlan and retries convert alone on failure", async () => {
+  const user = userEvent.setup();
+  const plan = samplePlan(sampleConversion(), sampleGraph());
+  const updateSpy = vi
+    .spyOn(client, "updateEvalPlan")
+    .mockResolvedValue(receipt(plan, 4));
+  const convertSpy = vi
+    .spyOn(client, "convertEvalPlan")
+    .mockRejectedValueOnce(new DatasetRequestError("Temporary outage", 503))
+    .mockResolvedValueOnce(receipt(plan, 5));
+
+  withQuery(<WritesHarness plan={plan} planVersion={3} />);
+
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  const slackRow = within(gapsTable).getByText("Slack Notifications").closest("tr")!;
+  await user.click(within(slackRow).getAllByRole("button", { name: "Use this" })[0]);
+
+  expect(updateSpy).toHaveBeenCalledTimes(1);
+  const updateBody = updateSpy.mock.calls[0][1];
+  expect(updateBody.expected_version).toBe(3);
+  const targetNode = updateBody.graph!.nodes.find((n) => n.id === "mimo-slack") as Record<string, unknown>;
+  expect(targetNode).toEqual({
+    id: "mimo-slack",
+    override: { resolution: "reuse_emulator", match_name: "slack" },
+    user_locked: true,
   });
-  render(<EvalPlannerConversion plan={plan} />);
+  expect(targetNode.override).not.toHaveProperty("match_path");
+  expect(updateBody.graph!.edges).toEqual([{ id: "e1", source: "ci-runner", target: "github-api" }]);
 
-  const summary = within(screen.getByRole("region", { name: "Conversion summary" }));
-  expect(summary.getByText("In scope").parentElement).toHaveTextContent(/2 collectors$/);
-  expect(summary.getByText("1 extended · 1 simplified · 2 collectors")).toBeVisible();
-  expect(summary.getByText("Extend fake 2")).toBeVisible();
-  expect(summary.getByText("Excluded").parentElement).toHaveTextContent(/^Excluded1$/);
-  expect(screen.getByRole("button", { name: "All 2" })).toBeVisible();
-  expect(screen.getByText("extended")).toBeVisible();
+  expect(convertSpy).toHaveBeenCalledTimes(1);
+  expect(convertSpy.mock.calls[0][1].expected_version).toBe(4);
+  expect(await screen.findByText(/Override saved, but gaps are out of date/)).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(updateSpy).toHaveBeenCalledTimes(1);
+  expect(convertSpy).toHaveBeenCalledTimes(2);
+  expect(convertSpy.mock.calls[1][1]).toEqual(convertSpy.mock.calls[0][1]);
+  expect(screen.queryByText(/Override saved, but gaps are out of date/)).not.toBeInTheDocument();
 });
 
-it("filters with native aria-pressed group honoring needs_agent_action without tablist", async () => {
+it("persists fidelity switches via scopeEvalPlan and offers Reload draft on newer_version conflict", async () => {
   const user = userEvent.setup();
-  render(<EvalPlannerConversion plan={samplePlan(sampleConversion())} />);
+  const plan = samplePlan(sampleConversion(), sampleGraph());
+  const onReload = vi.fn();
+  const scopeSpy = vi
+    .spyOn(client, "scopeEvalPlan")
+    .mockRejectedValueOnce(
+      new EvalPlannerConflictError({ error: "newer_version", summary: "Stale draft", version: 9 }),
+    )
+    .mockResolvedValueOnce(receipt(plan, 4));
 
-  expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-  const filterGroup = screen.getByRole("group", { name: "Filter components" });
-  const allBtn = within(filterGroup).getByRole("button", { name: /All/ });
-  const gapsBtn = within(filterGroup).getByRole("button", { name: /Unresolved gaps/ });
-  const matchedBtn = within(filterGroup).getByRole("button", { name: /Matched/ });
+  withQuery(<WritesHarness plan={plan} planVersion={3} onReload={onReload} />);
 
-  expect(allBtn).toHaveAttribute("aria-pressed", "true");
-  expect(gapsBtn).toHaveAttribute("aria-pressed", "false");
-  expect(matchedBtn).toHaveAttribute("aria-pressed", "false");
+  const contTable = screen.getByRole("table", { name: "Real / Ephemeral Containers & Runtime Boundaries" });
+  await user.click(within(contTable).getByRole("button", { name: "Off" }));
 
-  await user.click(gapsBtn);
-  expect(gapsBtn).toHaveAttribute("aria-pressed", "true");
-  expect(allBtn).toHaveAttribute("aria-pressed", "false");
-  const gapList = screen.getByRole("list", { name: "Conversion components" });
-  expect(within(gapList).getAllByRole("listitem")).toHaveLength(2);
-  expect(within(gapList).getByText("Slack Notifications")).toBeVisible();
-  expect(within(gapList).getByText("CRM Sync")).toBeVisible();
-  expect(within(gapList).queryByText("Order Seed Collector")).not.toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "Excluded components" })).not.toBeInTheDocument();
-
-  await user.click(matchedBtn);
-  expect(matchedBtn).toHaveAttribute("aria-pressed", "true");
-  const matchedList = screen.getByRole("list", { name: "Conversion components" });
-  expect(within(matchedList).getAllByRole("listitem")).toHaveLength(4);
-  expect(within(matchedList).getByText("Order Seed Collector")).toBeVisible();
-  expect(within(matchedList).getByText("GitHub API")).toBeVisible();
-  expect(within(matchedList).queryByText("Slack Notifications")).not.toBeInTheDocument();
-  expect(within(matchedList).queryByText("CRM Sync")).not.toBeInTheDocument();
+  expect(scopeSpy).toHaveBeenCalledTimes(1);
+  expect(scopeSpy.mock.calls[0][1]).toMatchObject({
+    expected_version: 3,
+    fidelity_overrides: { "app-db": "off" },
+    auto_convert: true,
+  });
+  expect(await screen.findByText(/newer version/i)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Reload draft" }));
+  expect(onReload).toHaveBeenCalledTimes(1);
 });
 
-it("handles missing, unknown, prototype-named, and malformed conversion fields safely", async () => {
-  const user = userEvent.setup();
+it("handles missing, malformed, and prototype-named conversion fields safely", () => {
   const plan = samplePlan({
-    in_scope_count: 99,
-    gap_count: 50,
-    excluded_count: 10,
-    counts: {
-      toString: 99,
-      constructor: 42,
-      custom_tier: 1,
-    },
+    catalog_counts: { total_indexed: 0 },
     items: [
       null,
       "bad-row",
@@ -313,12 +500,14 @@ it("handles missing, unknown, prototype-named, and malformed conversion fields s
         missing_methods: [],
         wiring_notes: [123, "Valid wiring note"],
         human_notes: [null, { label: "", text: "Fallback note text", note_kind: "valueOf" }],
-        candidates: [{ id: "alt-1", tier: "custom_tier" }, null],
+        candidates: [{ id: "alt-1", tier: "custom_tier", quality_rating: "toString" }, null],
+        needs_agent_action: true,
       },
       {
         node_id: "quiet-item",
         label: "Quiet Service",
-        resolution: "custom_tier",
+        resolution: "reuse_emulator",
+        needs_agent_action: false,
       },
     ],
     excluded_items: [null, {}, { node_id: "ex-1" }],
@@ -327,100 +516,52 @@ it("handles missing, unknown, prototype-named, and malformed conversion fields s
   render(<EvalPlannerConversion plan={plan} />);
 
   expect(screen.getByText("5 conversion entries could not be displayed.")).toBeVisible();
-  expect(screen.queryByText("Unknown component")).not.toBeInTheDocument();
-  const summary = screen.getByRole("region", { name: "Conversion summary" });
-  expect(within(summary).getByText("In scope").parentElement).toHaveTextContent("In scope2");
-  expect(within(summary).getByText("Unresolved gaps").parentElement).toHaveTextContent("Unresolved gaps1");
-  expect(within(summary).getByText("Matched").parentElement).toHaveTextContent("Matched1");
-  expect(within(summary).getByText("Excluded").parentElement).toHaveTextContent("Excluded1");
-  expect(within(summary).queryByText(/toString 99/)).not.toBeInTheDocument();
-  expect(within(summary).queryByText(/constructor 42/)).not.toBeInTheDocument();
-  expect(within(summary).getByText("constructor 1")).toBeVisible();
-  expect(within(summary).getByText(/1 toString/)).toBeVisible();
-  expect(within(summary).getByText(/1 extended/)).toBeVisible();
-  expect(within(summary).getByText("custom_tier 1")).toBeVisible();
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getByText("proto-item")).toBeVisible();
+  expect(within(gapsTable).getByText("constructor")).toBeVisible();
+  expect(within(gapsTable).getByText("toString")).toBeVisible();
+  expect(within(gapsTable).getByText("Valid wiring note")).toBeVisible();
+  expect(within(gapsTable).getByText("Fallback note text")).toBeVisible();
 
-  const list = screen.getByRole("list", { name: "Conversion components" });
-  expect(within(list).getAllByRole("listitem")).toHaveLength(2);
-  expect(within(list).getByText("proto-item")).toBeVisible();
-  expect(within(list).getByText("constructor")).toBeVisible();
-  expect(within(list).getByText("toString")).toBeVisible();
-  expect(within(list).getByText("Valid wiring note")).toBeVisible();
-  expect(within(list).getByText("valueOf")).toBeVisible();
-  expect(within(list).getByText("Fallback note text")).toBeVisible();
-  expect(within(list).getByText("alt-1 (custom_tier)")).toBeVisible();
-  expect(within(list).getByText("Quiet Service")).toBeVisible();
+  const reusedTable = screen.getByRole("table", { name: "Reused Local Emulators & Gym Components" });
+  expect(within(reusedTable).getByText("Quiet Service")).toBeVisible();
 
   const excluded = screen.getByRole("region", { name: "Excluded components" });
   expect(within(excluded).getByText("ex-1")).toBeVisible();
-
-  const filterGroup = screen.getByRole("group", { name: "Filter components" });
-  await user.click(within(filterGroup).getByRole("button", { name: /Unresolved gaps/ }));
-  const filtered = screen.getByRole("list", { name: "Conversion components" });
-  expect(within(filtered).getAllByRole("listitem")).toHaveLength(1);
-  expect(within(filtered).getByText("proto-item")).toBeVisible();
 });
 
-it("wires recompute and open-brief callbacks and respects busy state", async () => {
-  const user = userEvent.setup();
-  const onRecompute = vi.fn();
-  const onOpenBrief = vi.fn();
-
-  const { rerender } = render(
-    <EvalPlannerConversion
-      plan={samplePlan(sampleConversion())}
-      onRecompute={onRecompute}
-      onOpenBrief={onOpenBrief}
-    />,
-  );
-
-  await user.click(screen.getByRole("button", { name: "Recompute conversion" }));
-  await user.click(screen.getByRole("button", { name: "Open brief" }));
-  expect(onRecompute).toHaveBeenCalledTimes(1);
-  expect(onOpenBrief).toHaveBeenCalledTimes(1);
-
-  rerender(
-    <EvalPlannerConversion
-      plan={samplePlan(sampleConversion())}
-      onRecompute={onRecompute}
-      onOpenBrief={onOpenBrief}
-      busy
-    />,
-  );
-
-  const busyButton = screen.getByRole("button", { name: "Recomputing…" });
-  expect(busyButton).toBeDisabled();
-  await user.click(busyButton);
-  expect(onRecompute).toHaveBeenCalledTimes(1);
-  await user.click(screen.getByRole("button", { name: "Open brief" }));
-  expect(onOpenBrief).toHaveBeenCalledTimes(2);
-});
-
-it("renders empty states for missing conversion, empty items, and empty filter results", async () => {
+it("renders empty states for missing conversion and empty tables, respecting busy and held states", async () => {
   const user = userEvent.setup();
   const onRecompute = vi.fn();
 
   const { rerender } = render(
     <EvalPlannerConversion plan={samplePlan(null)} onRecompute={onRecompute} />,
   );
-
-  expect(screen.getByText("No conversion computed yet.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Open brief" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Recompute conversion" }));
+  expect(screen.getByText("No conversion generated yet")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Convert to Eval Apps Plan" }));
   expect(onRecompute).toHaveBeenCalledTimes(1);
 
   rerender(
     <EvalPlannerConversion
       plan={samplePlan({ items: [], excluded_items: [] })}
+      onRecompute={onRecompute}
+      busy
     />,
   );
+  expect(screen.getByRole("button", { name: "Recompute conversion" })).toBeDisabled();
+  expect(screen.queryByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Ready State Collection Harvesters" })).not.toBeInTheDocument();
+  expect(screen.getByRole("table", { name: "Reused Local Emulators & Gym Components" })).toBeVisible();
+  expect(screen.getByRole("table", { name: "Real / Ephemeral Containers & Runtime Boundaries" })).toBeVisible();
 
-  expect(screen.getByText("No in-scope components.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Recompute conversion" })).not.toBeInTheDocument();
-
-  const filterGroup = screen.getByRole("group", { name: "Filter components" });
-  await user.click(within(filterGroup).getByRole("button", { name: /Unresolved gaps/ }));
-  expect(screen.getByText("No components match this filter.")).toBeVisible();
+  rerender(
+    <EvalPlannerConversion
+      plan={samplePlan(sampleConversion())}
+      onRecompute={onRecompute}
+      held
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Recompute conversion" })).toBeDisabled();
 });
 
 it.each([
@@ -437,8 +578,7 @@ it.each([
   expect(screen.getByText(label)).toBeVisible();
 });
 
-it("keeps unreadable gap data out of matches unless the action flag settles the row", async () => {
-  const user = userEvent.setup();
+it("keeps unreadable gap data out of the conversion tables unless the action flag settles the row", () => {
   const plan = samplePlan({
     items: [
       { node_id: "billing", gaps: "Review API" },
@@ -447,26 +587,294 @@ it("keeps unreadable gap data out of matches unless the action flag settles the 
       { node_id: "storage", gaps: {}, missing_methods: ["put"] },
       { node_id: "queue", gaps: ["Retry failed deliveries"], missing_methods: {} },
       { node_id: "search", needs_agent_action: true, gaps: null },
-      { node_id: "cache", needs_agent_action: false, gaps: ["Optional"], missing_methods: null },
-      { node_id: "db", gaps: [], missing_methods: [] },
-      { node_id: "worker" },
+      { node_id: "cache", needs_agent_action: false, resolution: "reuse_emulator", gaps: ["Optional"], missing_methods: null },
     ],
   });
   render(<EvalPlannerConversion plan={plan} />);
 
   expect(screen.getByText("3 conversion entries could not be displayed.")).toBeVisible();
-  const summary = within(screen.getByRole("region", { name: "Conversion summary" }));
-  expect(summary.getByText("In scope").parentElement).toHaveTextContent("In scope6");
-  expect(summary.getByText("Unresolved gaps").parentElement).toHaveTextContent("Unresolved gaps3");
-  expect(summary.getByText("Matched").parentElement).toHaveTextContent("Matched3");
   expect(screen.queryByText(/^(billing|orders|catalog)$/)).not.toBeInTheDocument();
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getByText("put")).toBeVisible();
+  expect(within(gapsTable).getByText("Retry failed deliveries")).toBeVisible();
+  expect(within(gapsTable).getByText("search")).toBeVisible();
+  const reusedTable = screen.getByRole("table", { name: "Reused Local Emulators & Gym Components" });
+  expect(within(reusedTable).getByText("cache")).toBeVisible();
+});
 
-  await user.click(screen.getByRole("button", { name: "Unresolved gaps 3" }));
-  expect(screen.getByText("put")).toBeVisible();
-  expect(screen.getByText("Retry failed deliveries")).toBeVisible();
-  expect(screen.getByText("search")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Matched 3" }));
-  expect(screen.getByText("cache")).toBeVisible();
-  expect(screen.getByText("db")).toBeVisible();
-  expect(screen.getByText("worker")).toBeVisible();
+it("hides Retry on 422 refusals, keeps convert-failed alerts visible after refresh bumps version, and matches candidates by id only", async () => {
+  const user = userEvent.setup();
+  const plan = samplePlan(
+    sampleConversion({
+      items: [
+        conversionItem({
+          node_id: "mimo-slack",
+          label: "Slack Notifications",
+          match_name: "slack-1",
+          needs_agent_action: true,
+          candidates: [
+            { id: "slack-1", name: "Slack", tier: "sim_tool" },
+            { id: "slack-2", name: "slack-1", tier: "app_library" },
+            { id: "", name: "slack-1", tier: "sim_tool" },
+          ],
+        }),
+      ],
+    }),
+    sampleGraph(),
+  );
+  const scopeSpy = vi
+    .spyOn(client, "scopeEvalPlan")
+    .mockRejectedValueOnce(new DatasetRequestError("Invalid override", 422));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={plan} planVersion={3} />
+    </QueryClientProvider>,
+  );
+
+  // Only candidate with matching `id === "slack-1"` is selected; name collisions stay selectable or hidden.
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getAllByRole("button", { name: /Selected/ })).toHaveLength(1);
+  expect(within(gapsTable).getAllByRole("button", { name: "Use this" })).toHaveLength(1);
+
+  // HTTP 422 refusal offers Dismiss but never Retry.
+  await user.click(within(gapsTable).getByRole("button", { name: "Off" }));
+  expect(scopeSpy).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText("Invalid override")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText("Invalid override")).not.toBeInTheDocument();
+
+  // Partial failure stays visible when refresh bumps planVersion above expectedVersion, hiding stale Retry.
+  vi.spyOn(client, "updateEvalPlan").mockResolvedValueOnce(receipt(plan, 4));
+  vi.spyOn(client, "convertEvalPlan").mockRejectedValueOnce(new DatasetRequestError("Down", 503));
+  await user.click(within(gapsTable).getByRole("button", { name: "Use this" }));
+  expect(await screen.findByText(/Override saved, but gaps are out of date/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  rerender(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={plan} planVersion={5} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText(/Override saved, but gaps are out of date/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+  // The error banner stays visible even when a refresh clears conversion.
+  rerender(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={samplePlan(null, sampleGraph())} planVersion={4} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("No conversion generated yet")).toBeVisible();
+  expect(screen.getByText(/Override saved, but gaps are out of date/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+it("renders full container notes, user-facing resolution labels, and human note label fallback", () => {
+  const plan = samplePlan(
+    sampleConversion({
+      human_notes: [
+        {
+          note_id: "note-label-only",
+          note_kind: "wiring",
+          label: "Wire local webhook",
+          text: "",
+          target_labels: ["CRM Sync"],
+        },
+        {
+          note_id: "note-target-only",
+          note_kind: "wiring",
+          label: "",
+          text: "",
+          target_labels: ["App Postgres"],
+        },
+      ],
+      items: [
+        conversionItem({
+          node_id: "app-db",
+          label: "App Postgres",
+          kind: "database",
+          resolution: "keep_real_container",
+          match_name: "postgres:16",
+          wiring_notes: ["Run postgres:16 on port 5432.", "Mount init.sql read-only."],
+          conflict_notes: ["Local version differs from prod 15."],
+          needs_agent_action: false,
+        }),
+        conversionItem({
+          node_id: "edge-proxy",
+          label: "Edge Proxy",
+          kind: "runtime_boundary",
+          resolution: "runtime_boundary",
+          match_name: "envoy",
+          wiring_notes: [],
+          conflict_notes: [],
+          summary: "Boundary summary fallback.",
+          needs_agent_action: false,
+        }),
+        conversionItem({
+          node_id: "github-api",
+          label: "GitHub API",
+          resolution: "reuse_emulator",
+          needs_agent_action: false,
+        }),
+        conversionItem({
+          node_id: "ci-runner",
+          label: "CI Runner",
+          resolution: "reuse_gym_component",
+          needs_agent_action: false,
+        }),
+        conversionItem({
+          node_id: "crm-sync",
+          label: "CRM Sync",
+          resolution: "build_new_fake",
+          needs_agent_action: true,
+        }),
+        conversionItem({
+          node_id: "stripe-fake",
+          label: "Stripe Fake",
+          resolution: "extend_existing_fake",
+          needs_agent_action: true,
+        }),
+      ],
+    }),
+  );
+
+  render(<EvalPlannerConversion plan={plan} />);
+
+  const contTable = screen.getByRole("table", { name: "Real / Ephemeral Containers & Runtime Boundaries" });
+  expect(within(contTable).getByText("Run postgres:16 on port 5432.")).toBeVisible();
+  expect(within(contTable).getByText("Mount init.sql read-only.")).toBeVisible();
+  expect(within(contTable).getByText("Local version differs from prod 15.")).toBeVisible();
+  expect(within(contTable).getByText("Boundary summary fallback.")).toBeVisible();
+  expect(within(contTable).getByText("Real container")).toBeVisible();
+  expect(within(contTable).getByText("Runtime boundary")).toBeVisible();
+  expect(within(contTable).queryByText("keep_real_container")).not.toBeInTheDocument();
+  expect(within(contTable).queryByText("runtime_boundary")).not.toBeInTheDocument();
+
+  const reusedTable = screen.getByRole("table", { name: "Reused Local Emulators & Gym Components" });
+  expect(within(reusedTable).getByText("Emulator")).toBeVisible();
+  expect(within(reusedTable).getByText("Gym component")).toBeVisible();
+  expect(within(reusedTable).queryByText("reuse_emulator")).not.toBeInTheDocument();
+  expect(within(reusedTable).queryByText("reuse_gym_component")).not.toBeInTheDocument();
+
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getByText("Build new fake")).toBeVisible();
+  expect(within(gapsTable).getByText("Extend fake")).toBeVisible();
+  expect(within(gapsTable).queryByText("build_new_fake")).not.toBeInTheDocument();
+  expect(within(gapsTable).queryByText("extend_existing_fake")).not.toBeInTheDocument();
+
+  const directives = screen.getByRole("region", { name: "Human Canvas Directives & Custom Links" });
+  expect(within(directives).getByText("Wire local webhook")).toBeVisible();
+  expect(within(directives).getAllByText("(empty sticky note)")).toHaveLength(1);
+});
+
+it("keeps Retry across version refresh after lost update reply, renders full human note fields, sole candidates, and fallback resolutions", async () => {
+  const user = userEvent.setup();
+  const plan = samplePlan(
+    sampleConversion({
+      human_notes: [
+        {
+          note_id: "note-full",
+          note_kind: "replace_behavior",
+          label: "Offline CRM rule",
+          edge_label: "replaces_behavior",
+          text: "Stub CRM writes locally.",
+          target_labels: ["CRM Sync"],
+        },
+      ],
+      items: [
+        conversionItem({
+          node_id: "mimo-slack",
+          label: "Slack Notifications",
+          match_name: "mimo:slack",
+          needs_agent_action: true,
+          human_notes: [
+            {
+              note_id: "note-inline",
+              note_kind: "wiring",
+              label: "Slack hook",
+              edge_label: "wires_into",
+              text: "Route webhooks locally.",
+            },
+          ],
+          candidates: [
+            {
+              id: "slack",
+              name: "slack",
+              tier: "app_library",
+              quality_rating: "partial",
+              fit_note: "Sole alternative fit note.",
+            },
+          ],
+        }),
+        conversionItem({
+          node_id: "custom-fake",
+          label: "Custom Fake",
+          kind: "external_saas",
+          resolution: "extend_existing_fake",
+          match_name: "custom-base",
+          needs_agent_action: false,
+          summary: "Extended without action needed.",
+          wiring_notes: [],
+          conflict_notes: [],
+        }),
+      ],
+    }),
+    sampleGraph(),
+  );
+  const updateSpy = vi
+    .spyOn(client, "updateEvalPlan")
+    .mockRejectedValueOnce(new DatasetRequestError("Response dropped", 503))
+    .mockResolvedValueOnce(receipt(plan, 4));
+  const convertSpy = vi
+    .spyOn(client, "convertEvalPlan")
+    .mockResolvedValueOnce(receipt(plan, 5));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={plan} planVersion={3} />
+    </QueryClientProvider>,
+  );
+
+  // Shared HumanNoteContent renders label, edge_label, and text together in both places.
+  const directives = screen.getByRole("region", { name: "Human Canvas Directives & Custom Links" });
+  expect(within(directives).getByText("Offline CRM rule")).toBeVisible();
+  expect(within(directives).getByText("replaces_behavior")).toBeVisible();
+  expect(within(directives).getByText("Stub CRM writes locally.")).toBeVisible();
+
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getByText("Slack hook")).toBeVisible();
+  expect(within(gapsTable).getByText("wires_into")).toBeVisible();
+  expect(within(gapsTable).getByText("Route webhooks locally.")).toBeVisible();
+
+  // Sole candidate renders its fit details and selectable Use this button.
+  expect(within(gapsTable).getByText("Sole alternative fit note.")).toBeVisible();
+
+  // Fallback table and summary tile keep non-collector, non-action items with other resolutions visible.
+  const otherTable = screen.getByRole("table", { name: "Other Resolved Components" });
+  expect(within(otherTable).getByText("Custom Fake")).toBeVisible();
+  expect(within(otherTable).getByText("Extend fake")).toBeVisible();
+  expect(within(otherTable).getByText("Extended without action needed.")).toBeVisible();
+  const summary = screen.getByRole("region", { name: "Conversion summary" });
+  expect(within(summary).getByText("Other Resolved Components").parentElement).toHaveTextContent("1");
+
+  // Lost /update response followed by refresh to v4 keeps Retry visible and replays exact request_id.
+  await user.click(within(gapsTable).getByRole("button", { name: "Use this" }));
+  expect(updateSpy).toHaveBeenCalledTimes(1);
+  const firstUpdateBody = updateSpy.mock.calls[0][1];
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+
+  rerender(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={plan} planVersion={4} />
+    </QueryClientProvider>,
+  );
+  const retryButton = screen.getByRole("button", { name: "Retry" });
+  expect(retryButton).toBeVisible();
+  await user.click(retryButton);
+  expect(updateSpy).toHaveBeenCalledTimes(2);
+  expect(updateSpy.mock.calls[1][1]).toEqual(firstUpdateBody);
+  expect(convertSpy).toHaveBeenCalledTimes(1);
+  expect(convertSpy.mock.calls[0][1].expected_version).toBe(4);
 });
