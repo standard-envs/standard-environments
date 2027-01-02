@@ -1053,7 +1053,8 @@ SHA-256 without uploading on drop: plain ASCII filenames under `items/`, UTF-8 `
 `.csv`/`.sql`/`.txt` (up to 2 MiB), no `.env*`, directories, path traversal, binary control bytes,
 `#!` prefixes, invalid JSON, case-insensitive duplicates or `notes.txt` collisions. Saving requires
 a valid item ID (`^[a-z0-9][a-z0-9._-]{0,95}$`), at least one staged file or optional `items/notes.txt`
-body, and explicit **Reviewed locally for secrets** confirmation. `buildStateItemsArchive` packages
+body, and explicit **Reviewed locally for secrets** confirmation (which resets whenever staged files or
+notes change). `buildStateItemsArchive` packages
 `artifact.json` (`schema_version: 1`, `section: "state-items"`, `privacy: { redacted: true }`) and
 non-executable (`0644`) `items/<leaf>` entries via `tar-gz.ts`, enforcing the 1,024 header, 32 MiB
 expanded and 16 MiB compressed limits before `saveStateItems` posts `application/gzip` to

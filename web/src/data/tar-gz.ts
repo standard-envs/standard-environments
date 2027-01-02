@@ -11,8 +11,8 @@ function put(header: Uint8Array, offset: number, length: number, text: string) {
   header.set(new TextEncoder().encode(text).subarray(0, length), offset);
 }
 
-/** Build a ustar header for a regular file, splitting long paths into prefix and name. */
-function tarHeader(path: string, size: number, executable: boolean): Uint8Array<ArrayBuffer> {
+/** Split a ustar member path into prefix (<=155 B) and name (<=100 B), or throw if too long. */
+export function validateTarPath(path: string): { readonly prefix: string; readonly name: string } {
   const bytes = new TextEncoder().encode(path);
   let prefix = "";
   let name = path;
@@ -28,6 +28,12 @@ function tarHeader(path: string, size: number, executable: boolean): Uint8Array<
       throw new Error(`${path} is too long to upload.`);
     }
   }
+  return { prefix, name };
+}
+
+/** Build a ustar header for a regular file, splitting long paths into prefix and name. */
+function tarHeader(path: string, size: number, executable: boolean): Uint8Array<ArrayBuffer> {
+  const { prefix, name } = validateTarPath(path);
   const header = new Uint8Array(BLOCK);
   put(header, 0, 100, name);
   put(header, 100, 8, executable ? "0000755\0" : "0000644\0");

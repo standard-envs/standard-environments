@@ -95,6 +95,22 @@ describe("state-items client validation and packaging", () => {
     expect(entries.find((entry) => entry.path === "items/notes.txt")?.text).toBe("Reviewed fixture set\n");
   });
 
+  it("stages and packs 95-100 byte leaf filenames via ustar prefix splitting and rejects >100 byte leaves", async () => {
+    const longLeaf = `${"a".repeat(92)}.csv`; // 96-byte leaf -> 102-byte items/<leaf> path
+    const staged = await validateAndStageStateItemFile(makeFile(longLeaf, "k,v\n1,2\n"));
+    const built = await buildStateItemsArchive({
+      itemId: "long-leaf-1",
+      files: [staged],
+      reviewedRedacted: true,
+    });
+    const entries = await unpackTarGz(built.archive);
+    expect(entries.map((entry) => entry.path)).toEqual(["artifact.json", `items/${longLeaf}`]);
+    expect(entries.every((entry) => entry.mode === "0000644")).toBe(true);
+
+    const tooLongLeaf = `${"a".repeat(97)}.csv`; // 101-byte leaf exceeds ustar name field
+    await expect(validateAndStageStateItemFile(makeFile(tooLongLeaf, "k,v\n"))).rejects.toThrow(/too long to upload/i);
+  });
+
   it("refuses .env files, traversal names, disallowed extensions, binary bytes, shebangs, and bad JSON", async () => {
     await expect(validateAndStageStateItemFile(makeFile(".env", "KEY=1\n"))).rejects.toThrow(/environment file/i);
     await expect(validateAndStageStateItemFile(makeFile(".env.local", "KEY=1\n"))).rejects.toThrow(/environment file/i);

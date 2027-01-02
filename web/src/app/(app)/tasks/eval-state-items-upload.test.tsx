@@ -533,10 +533,21 @@ it("retains exact request_id on transient retry, issues a new UUID after edit, a
   expect(await within(upload).findByRole("alert")).toHaveTextContent(/unavailable/i);
   expect(requests).toHaveLength(1);
 
+  // A rejected or duplicate drop leaves staged files unchanged and preserves the frozen retry attempt.
+  const rejectedEnv = new File(["SECRET=1\n"], ".env", { type: "text/plain" });
+  fireEvent.drop(upload, {
+    dataTransfer: {
+      items: [{ kind: "file", getAsFile: () => rejectedEnv }],
+      files: [rejectedEnv],
+    },
+  });
+  expect(await within(upload).findByText(/environment file/i)).toBeVisible();
+  expect(within(upload).getByRole("button", { name: "Retry save" })).toBeVisible();
+
   // Retry preserves exact request_id and archive bytes.
   mode = "409";
   await user.click(within(upload).getByRole("button", { name: "Retry save" }));
-  expect(await within(upload).findByRole("alert")).toHaveTextContent(/already exist with different contents/i);
+  expect(await within(upload).findByText(/already exist with different contents/i)).toBeVisible();
   expect(requests).toHaveLength(2);
   expect(requests[1]!.requestId).toBe(requests[0]!.requestId);
   expect(requests[1]!.size).toBe(requests[0]!.size);
@@ -608,4 +619,61 @@ it("resets staged files and aborts in-flight uploads when the signed-in owner ch
   const nextUpload = await screen.findByRole("region", { name: "Upload manual state items" });
   expect(within(nextUpload).getByLabelText("Item ID")).toHaveValue("");
   expect(within(nextUpload).queryByText("items/owner-a.csv")).not.toBeInTheDocument();
+});
+
+it("clears the local redaction confirmation whenever staged files or notes change", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/ge/refinement/eval-artifacts") {
+        return new Response(
+          JSON.stringify({
+            format: 1,
+            items: [],
+            counts: { "eval-plans": 0, edd: 0, "state-packs": 0, "eval-builds": 0, "state-items": 0, total: 0 },
+            next: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      throw new Error(`unexpected request ${url.pathname}`);
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderArtifacts("/tasks?section=eval-library&view=artifacts&artifactSection=state-items");
+  const upload = await screen.findByRole("region", { name: "Upload manual state items" });
+
+  await user.upload(
+    within(upload).getByLabelText("Fixture files input"),
+    new File(["id\n1\n"], "first.csv", { type: "text/csv" }),
+  );
+  await user.type(within(upload).getByLabelText("Item ID"), "reconfirm-1");
+  const checkbox = within(upload).getByLabelText(/Reviewed locally for secrets/i);
+  const saveButton = within(upload).getByRole("button", { name: "Save items" });
+
+  await user.click(checkbox);
+  expect(checkbox).toBeChecked();
+  expect(saveButton).toBeEnabled();
+
+  await user.upload(
+    within(upload).getByLabelText("Fixture files input"),
+    new File(["id\n2\n"], "second.csv", { type: "text/csv" }),
+  );
+  expect(await within(upload).findByText("items/second.csv")).toBeVisible();
+  expect(checkbox).not.toBeChecked();
+  expect(saveButton).toBeDisabled();
+
+  await user.click(checkbox);
+  expect(checkbox).toBeChecked();
+  await user.type(within(upload).getByLabelText(/^Notes \(optional/i), "added note");
+  expect(checkbox).not.toBeChecked();
+  expect(saveButton).toBeDisabled();
+
+  await user.click(checkbox);
+  expect(checkbox).toBeChecked();
+  await user.click(within(upload).getByRole("button", { name: "Remove second.csv" }));
+  expect(checkbox).not.toBeChecked();
+  expect(saveButton).toBeDisabled();
 });

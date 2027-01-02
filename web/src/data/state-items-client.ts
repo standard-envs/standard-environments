@@ -4,7 +4,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { formatBytes } from "@/lib/utils";
 
 import { DatasetRequestError, errorDetail } from "./dataset-client";
-import { packTarGz, tarUncompressedBytes, type TarGzEntry } from "./tar-gz";
+import { packTarGz, tarUncompressedBytes, type TarGzEntry, validateTarPath } from "./tar-gz";
 
 /** Portable ID grammar enforced by T2S `check_artifact_id` (max 96 characters). */
 export const STATE_ITEM_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,95}$/;
@@ -27,7 +27,6 @@ export const MAX_STATE_ITEMS_EXPANDED_BYTES = 32 * 1024 * 1024;
 export const MAX_STATE_ITEMS_HEADERS = 1024;
 
 const BINARY_CONTROL_BYTE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
-const USTAR_NAME_MAX_BYTES = 100;
 const ITEMS_FOLDER = "items";
 const MANIFEST_NAME = "artifact.json";
 const STATE_ITEMS_SECTION = "state-items";
@@ -168,9 +167,7 @@ export async function validateAndStageStateItemFile(
     throw new Error(`${name} has an unsupported file type. Use UTF-8 .json, .csv, .sql, or .txt files.`);
   }
   const path = `${ITEMS_FOLDER}/${name}`;
-  if (new TextEncoder().encode(path).length > USTAR_NAME_MAX_BYTES) {
-    throw new Error(`${name} is too long for an archive filename.`);
-  }
+  validateTarPath(path);
   const limit = suffix === ".json" ? MAX_STATE_ITEM_JSON_BYTES : MAX_STATE_ITEM_TEXT_BYTES;
   if (file.size > limit) {
     throw new Error(`${name} exceeds the ${formatBytes(limit)} limit for ${suffix} fixtures.`);

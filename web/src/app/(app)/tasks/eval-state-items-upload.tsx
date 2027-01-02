@@ -172,7 +172,6 @@ export function EvalStateItemsUpload({
   /** Validate and hash dropped or picked fixture files locally without uploading. */
   async function stagePlainFiles(incoming: readonly File[], initialErrors: readonly string[] = []) {
     if (submittingRef.current) return;
-    invalidateFrozenAttempt();
     const errors = [...initialErrors];
     if (incoming.length === 0) {
       if (errors.length > 0) setStageError(errors.join(" "));
@@ -203,7 +202,9 @@ export function EvalStateItemsUpload({
     if (!mountedRef.current || stageGenRef.current !== gen) return;
     setStaging(false);
     if (accepted.length > 0) {
+      invalidateFrozenAttempt();
       setFiles((current) => [...current, ...accepted]);
+      setReviewedRedacted(false);
       setStatusMessage(
         `Staged ${accepted.length} ${accepted.length === 1 ? "file" : "files"} locally. Review and choose Save items to upload.`,
       );
@@ -230,6 +231,7 @@ export function EvalStateItemsUpload({
     if (!removed) return;
     const next = files.filter((_, currentIndex) => currentIndex !== index);
     setFiles(next);
+    setReviewedRedacted(false);
     setStageError(null);
     setStatusMessage(`Removed ${removed.name}.`);
     const nextFocusPath = next[index]?.path ?? next[index - 1]?.path;
@@ -442,6 +444,7 @@ export function EvalStateItemsUpload({
               aria-describedby={notesError ? notesErrorId : undefined}
               onChange={(event) => {
                 setNotes(event.target.value);
+                setReviewedRedacted(false);
                 invalidateFrozenAttempt();
               }}
             />
