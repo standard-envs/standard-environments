@@ -74,7 +74,7 @@ export function useTraceSessions(
   return { traces, sessions, validWorkflow: parsed.success, hasFilters: filters !== null };
 }
 
-/** Inline workflow + recorded session picker matching T2S ScopeView.jsx for hosted GE. */
+/** Inline workflow and recorded session selector for scope configuration. */
 export function InlineTracePicker({ userId, workflowId, sessionId, savedTitle, disabled, onChange }: {
   readonly userId: string; readonly workflowId: string; readonly sessionId: string;
   readonly savedTitle?: string; readonly disabled?: boolean;
@@ -85,7 +85,9 @@ export function InlineTracePicker({ userId, workflowId, sessionId, savedTitle, d
     retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
   const owned = accessFailure(folders.error) ? [] : (folders.data ?? []).filter((f) => f.owner_id === userId);
-  const activeWorkflowId = owned.some((f) => f.folder_id === workflowId) ? workflowId : owned[0]?.folder_id ?? "";
+  const activeWorkflowId = owned.some((f) => f.folder_id === workflowId)
+    ? workflowId
+    : owned.length === 1 ? owned[0]!.folder_id : "";
   const { traces, sessions } = useTraceSessions(userId, activeWorkflowId, "");
   const hasError = folders.isError || traces.isError;
   const placeholder = hasError ? "Recorded sessions unavailable (use goal text above or retry)"
@@ -98,6 +100,7 @@ export function InlineTracePicker({ userId, workflowId, sessionId, savedTitle, d
       {owned.length > 0 && (
         <select aria-label="Workflow for recorded session" className="input w-full min-w-0 max-w-full text-[13px] sm:w-auto sm:max-w-[200px]"
           disabled={disabled} value={activeWorkflowId} onChange={(e) => onChange({ workflowId: e.target.value, sessionId: "" })}>
+          {owned.length > 1 && <option value="">Choose a workflow…</option>}
           {owned.map((f) => <option key={f.folder_id} value={f.folder_id}>{f.name}</option>)}
         </select>
       )}

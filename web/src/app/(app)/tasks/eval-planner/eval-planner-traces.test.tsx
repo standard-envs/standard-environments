@@ -197,3 +197,21 @@ it("loads owned workflows and recorded sessions in InlineTracePicker and retries
   await userEvent.selectOptions(traceSelect, "trace-9");
   expect(onChange).toHaveBeenCalledWith({ workflowId: WORKFLOW, sessionId: "trace-9" });
 });
+
+it("does not silently select the first workflow when multiple owned workflows exist", async () => {
+  vi.spyOn(tracesClient, "fetchTraceFolders").mockResolvedValue([
+    { folder_id: WORKFLOW, owner_id: "user-1", name: "First", created_at: "2027-01-01T00:00:00Z" },
+    { folder_id: WORKFLOW_B, owner_id: "user-1", name: "Second", created_at: "2027-01-01T00:00:00Z" },
+  ]);
+  const search = vi.spyOn(client, "searchEvalPlannerTraces").mockResolvedValue(sessions([]));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <InlineTracePicker userId="user-1" workflowId="" sessionId="" onChange={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  const wfSelect = await screen.findByLabelText("Workflow for recorded session");
+  expect(wfSelect).toHaveValue("");
+  expect(screen.getByRole("option", { name: "Choose a workflow…" })).toBeInTheDocument();
+  expect(search).not.toHaveBeenCalled();
+});

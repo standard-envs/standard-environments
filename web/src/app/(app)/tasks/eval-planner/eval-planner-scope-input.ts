@@ -10,7 +10,7 @@ export type ScopePreset = NonNullable<ScopeEvalPlanInput["preset"]>;
 export type NodeChoice = NonNullable<ScopeEvalPlanInput["node_overrides"]>[string];
 export type FidelityLevel = "off" | "simplified" | "extended";
 
-/** Three-state fidelity choices matching local T2S ScopeView.jsx. */
+/** Three-state component fidelity choices sent to `POST /scope`. */
 export const FIDELITY_OPTS: readonly { readonly id: FidelityLevel; readonly label: string }[] = [
   { id: "off", label: "Off" }, { id: "simplified", label: "Simplified" }, { id: "extended", label: "Extended" },
 ];
@@ -126,12 +126,18 @@ export interface ScopeNode {
   readonly appId: string;
 }
 
-/** Resolve a node's effective 3-state fidelity matching local ScopeView.jsx. */
+/** Collector statuses treated as ready, matching eval-planner-seeds.tsx. */
+const READY_COLLECTOR_STATUSES: ReadonlySet<string> = new Set([
+  "ready_detected", "ready_builtin", "synthetic_fixture",
+]);
+
+/** Resolve a node's effective fidelity, treating `out_of_scope` as `off` before explicit fidelity. */
 export function nodeFidelity(node: Pick<ScopeNode, "fidelity" | "scope"> | null | undefined): FidelityLevel {
+  if (node?.scope === "out_of_scope") return "off";
   if (node?.fidelity === "off" || node?.fidelity === "simplified" || node?.fidelity === "extended") {
     return node.fidelity;
   }
-  return node?.scope === "out_of_scope" ? "off" : "extended";
+  return "extended";
 }
 
 /** Describe what a component's current fidelity produces in the eval gym. */
@@ -173,24 +179,25 @@ export function savedScope(plan: EvalPlan) {
     } = node;
     return [{
       id, label: label || id, kind, repo, scope,
-      scopeTrack: scope_track || "app_runtime_services",
+      scopeTrack: scope_track,
       scopeReason: scope_reason,
       scopeLocked: scope_locked === true,
       provider,
       detectedScripts: collector_meta?.detected_scripts ?? [],
       reusableReady: collector_meta?.reusable_ready === true,
       appId: override?.match_name ?? "",
-      fidelity: scope === "out_of_scope" ? "off" : fidelity || "extended",
+      fidelity: nodeFidelity({ scope, fidelity }),
     }];
   });
   const rawCollectors = saved?.seed_plan?.collectors ?? [];
   const collectors = rawCollectors.flatMap((row) => collectorRowSchema.safeParse(row).data ?? []);
-  const readyCollectors = collectors.filter((c) => c.status !== "needs_script").length;
+  const readyCollectors = collectors.filter((c) => READY_COLLECTOR_STATUSES.has(c.status)).length;
+  const savedTrace = profile?.trace;
   return {
     nodes,
     goal: profile?.goal_text ?? "",
     preset: profile?.preset ?? "",
-    session: profile?.trace ?? undefined,
+    session: savedTrace ? { ...savedTrace, workflowId: savedTrace.workflow_id ?? "" } : undefined,
     capabilities: profile?.capabilities ?? [],
     cues: profile?.cues ?? [],
     recommendedPresets: profile?.recommended_presets ?? [],
@@ -291,15 +298,19 @@ export function graphWith(plan: EvalPlan, apps: readonly StagedApp[]): EvalPlanU
   };
 }
 
-/** Build a `POST /scope` payload for an immediate choice, omitting undefined fields. */
+/** Build a `POST /scope` payload, omitting unset or unintended null fields (except `session_id: null`). */
 export function buildScopeRequest(patch: ImmediateScopePatch, version: number): ScopeEvalPlanInput {
-  const { capabilities, node_overrides, fidelity_overrides, ...rest } = patch;
   return {
     ...newPress(version),
-    ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
-    ...(capabilities !== undefined && { capabilities: capabilities && [...capabilities] }),
-    ...(node_overrides !== undefined && { node_overrides: node_overrides && { ...node_overrides } }),
-    ...(fidelity_overrides !== undefined && { fidelity_overrides: fidelity_overrides && { ...fidelity_overrides } }),
+    ...(patch.workflow_id ? { workflow_id: patch.workflow_id } : {}),
+    ...(patch.session_id !== undefined && { session_id: patch.session_id }),
+    ...(patch.preset ? { preset: patch.preset } : {}),
+    ...(patch.capabilities ? { capabilities: [...patch.capabilities] } : {}),
+    ...(patch.goal_text !== undefined && patch.goal_text !== null ? { goal_text: patch.goal_text } : {}),
+    ...(typeof patch.separate_migration_db === "boolean" ? { separate_migration_db: patch.separate_migration_db } : {}),
+    ...(patch.node_overrides ? { node_overrides: { ...patch.node_overrides } } : {}),
+    ...(patch.fidelity_overrides ? { fidelity_overrides: { ...patch.fidelity_overrides } } : {}),
+    ...(patch.reset_locks === true ? { reset_locks: true } : {}),
     auto_convert: true,
   };
 }
