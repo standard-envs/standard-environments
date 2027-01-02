@@ -305,6 +305,11 @@ describe("TaskFiles", () => {
     show(<TaskFiles task={task()} devUserId={USER} />);
 
     await waitFor(() => expect(screen.getByLabelText("Preview instruction.md")).toHaveTextContent("Reconcile every ledger entry."));
+    const preview = screen.getByLabelText("Preview instruction.md");
+    expect(preview.parentElement).toHaveClass("bg-panel", "border-border");
+    expect(within(preview).getByRole("button", { name: "Copy" }).parentElement).toHaveClass("border-b", "border-border");
+    expect(within(preview).getByRole("button", { name: "Copy" })).toHaveClass("border", "border-border");
+    expect(within(preview).getByRole("button", { name: "Raw / download" })).toHaveClass("border", "border-border");
     expect(file).not.toHaveBeenCalledWith(TASK_ID, "task.toml", expect.anything());
     await userEvent.click(screen.getByRole("button", { name: /task\.toml/ }));
     await waitFor(() => expect(screen.getByLabelText("Preview task.toml")).toHaveTextContent('docker_image = "ge-composed:abc123"'));

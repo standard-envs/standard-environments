@@ -117,6 +117,7 @@ it("shows top-level folders like plugins/ on page 1 when evals/ has over 500 fil
   const workflow = within(await row());
   await user.click(await workflow.findByRole("button", { name: "Change" }));
   expect(await workflow.findByText("1–4 of 4 folders")).toBeInTheDocument();
+  expect(workflow.getByLabelText("Search source paths").closest("aside")).toHaveClass("bg-panel");
   expect(workflow.getByRole("button", { name: "Use folder plugins" })).toBeInTheDocument();
   await user.click(workflow.getByRole("button", { name: /^▸\s*plugins\/$/ }));
   await user.click(workflow.getByRole("button", { name: "Use folder plugins/rex-agent-team" }));
