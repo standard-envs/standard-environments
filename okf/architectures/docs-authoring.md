@@ -370,8 +370,14 @@ upload panel (local preflight checks, SHA-256 review, **Reviewed locally for sec
 The next paragraphs cover session-only plan and build saves, request IDs, pack selection and
 confirmation of the exact revision to delete (STA-2084).
 The EDD save paragraph covers the optional artifact ID, scaffold and port base (STA-2104).
-The EDD section's `tasks-edd-save-p` covers **Save to library** on a board: its options, the saved
-copy's link and pull command, **Retry save**, and what starts a new save (STA-2109).
+The EDD section's `tasks-edd-p`, `tasks-edd-repos-p`, and `tasks-edd-save-p` cover the Board-first
+view order (`Board` default, `Paths & Probes`, `Seed First`, `Agent Loop & QA`) with live tab counts
+and board picker counts, header/subnav parity (`Generate from Repos`, `Save to Evals` /
+`Update in Evals`, `Saved in Evals` pill, `generation_summary`, `board.goal`), visual template cards
+and `template_repo` in `New EDD board`, the collapsible **Agent Architecture & Model Track** drawer
+(6 fields, 3-step Model Roadmap, `Drop starter agent on board`, and architecture draft guard),
+and **Save to library** options, saved link, pull command, **Retry save**, and what starts a new save
+(STA-2109, STA-2184).
 STA-2100 documents **Save to library** on the owner task page, **Open saved artifact**
 after success, and **Delete** or **Keep** for a matching manifest with a valid revision.
 It covers retry after an unconfirmed write, including closing and reopening the

@@ -5,10 +5,17 @@ import { type ReactNode, useRef, useState } from "react";
 import { Failure } from "@/components/workflow-refinement";
 import type { EddBoard, EddBoardUpdateInput } from "@/data/edd-client";
 
-import { asRecord, DEFAULT_PATH_RESULT, eddErrorMessage, resolveRawEdgeIds } from "./edd-types";
+import { asRecord, DEFAULT_PATH_RESULT, eddErrorMessage, type EddModelRoadmap, resolveRawEdgeIds } from "./edd-types";
 
 /** Edits by record id, holding only changed fields. `null` deletes; a patch with its own `id` adds a record. */
 export type EddEdits = Record<string, Record<string, unknown> | null>;
+
+/** Partial architecture edits, keeping nested `model_roadmap` changes separate from untouched fields. */
+export interface EddArchitecturePatch {
+  template_id?: string; template_name?: string; agent_pattern?: string; framework?: string;
+  template_repo?: string; delegated_harness?: string; persistence_strategy?: string; delegation_pattern?: string;
+  model_roadmap?: Partial<EddModelRoadmap>;
+}
 
 /** The Log Iteration form's fields, kept as typed. */
 export interface EddLogDraft {
@@ -20,22 +27,30 @@ export interface EddLogDraft {
 /** What the last save of one part of a board is doing or answered. */
 export interface EddSaveStatus { busy?: boolean; error?: string; saved?: boolean }
 
-type EddPart = "nodes" | "board" | "paths" | "log";
+type EddPart = "nodes" | "board" | "paths" | "log" | "architecture";
 
 /** One board's unsaved work, with a save status for each part. */
 export interface EddDraft {
-  nodes: EddEdits; edges: EddEdits; paths: EddEdits; log: EddLogDraft; status: Record<EddPart, EddSaveStatus>;
+  nodes: EddEdits; edges: EddEdits; paths: EddEdits; architecture: EddArchitecturePatch | null;
+  log: EddLogDraft; status: Record<EddPart, EddSaveStatus>;
   savedLog?: EddLogDraft;
 }
 
 const EMPTY_DRAFT: EddDraft = {
-  nodes: {}, edges: {}, paths: {},
+  nodes: {}, edges: {}, paths: {}, architecture: null,
   log: {
     phase: "run_eval", model_used: "", summary: "", what_broke: "", fix_plan: "",
     linked_eval_id: "", linked_session_id: "", linked_state_pack_id: "", path_results: {},
   },
-  status: { nodes: {}, board: {}, paths: {}, log: {} },
+  status: { nodes: {}, board: {}, paths: {}, log: {}, architecture: {} },
 };
+
+/** Whether the board has unsaved architecture blueprint or model roadmap edits. */
+export function archDraftIsDirty(draft: EddDraft): boolean {
+  if (!draft.architecture) return false;
+  const { model_roadmap, ...fields } = draft.architecture;
+  return Object.keys(fields).length > 0 || Boolean(model_roadmap && Object.keys(model_roadmap).length > 0);
+}
 
 /** Compare the iteration form's displayed values to its last saved or initial values. */
 export function logDraftIsDirty(draft: EddDraft): boolean {
@@ -216,6 +231,18 @@ export function graphUpdate(board: EddBoard, nodeEdits: EddEdits, edgeEdits: Edd
   return prunedPaths ? { graph: nextGraph, paths: prunedPaths } : { graph: nextGraph };
 }
 
+/** The board fields an Architecture Bar save sends, preserving untouched architecture keys. */
+export function architectureUpdate(board: EddBoard, patch: EddArchitecturePatch | null): EddBoardUpdateInput {
+  if (!patch) return {};
+  const existing = asRecord(board.architecture) ?? {};
+  const { model_roadmap, ...fields } = patch;
+  const nextArch: Record<string, unknown> = { ...existing, ...fields };
+  if (model_roadmap) {
+    nextArch.model_roadmap = { ...(asRecord(existing.model_roadmap) ?? {}), ...model_roadmap };
+  }
+  return { architecture: nextArch };
+}
+
 /** Unsaved work and save status for each board, outliving the view that edits it. */
 export function useEddDrafts() {
   const [drafts, setDrafts] = useState<Record<string, EddDraft>>({});
@@ -266,6 +293,19 @@ export function useEddDrafts() {
       change(boardId, (draft) => ({ log: { ...draft.log, ...patch } }));
     },
 
+    /** Merge *patch* into the board's unsaved architecture draft. */
+    editArchitecture(boardId: string, patch: EddArchitecturePatch) {
+      change(boardId, /** Apply partial architecture fields to draft. */ (draft) => {
+        const current = draft.architecture ?? {};
+        const { model_roadmap, ...fields } = patch;
+        const nextArch: EddArchitecturePatch = { ...current, ...fields };
+        if (model_roadmap) {
+          nextArch.model_roadmap = { ...(current.model_roadmap ?? {}), ...model_roadmap };
+        }
+        return { architecture: nextArch, status: { ...draft.status, architecture: {} } };
+      });
+    },
+
     /** Drop one part's edits. */
     discard(boardId: string, part: EddPart) {
       change(boardId, (draft) => {
@@ -275,6 +315,9 @@ export function useEddDrafts() {
         if (part === "nodes") {
           const edges = pruneEdgeDraftsForDiscardedAddedNodes(draft.edges, draft.nodes);
           return { nodes: {}, edges, status: { ...draft.status, nodes: {}, board: {} } };
+        }
+        if (part === "architecture") {
+          return { architecture: null, status: { ...draft.status, architecture: {} } };
         }
         return {
           [part]: part === "log" ? (draft.savedLog ?? EMPTY_DRAFT.log) : {},
@@ -351,6 +394,7 @@ export function useEddDrafts() {
             const paths = prunePathDraftsForDeletedNodes(draft.paths, deletedNodeIds(draft.nodes));
             return { nodes: {}, ...(options.clearsEdges ? { edges: {} } : {}), paths, status };
           }
+          if (part === "architecture") return { architecture: null, status };
           if (part !== "log") return { [part]: {}, status };
           const log = { ...draft.log, summary: "", what_broke: "", fix_plan: "", path_results: {} };
           return { log, savedLog: log, status };
