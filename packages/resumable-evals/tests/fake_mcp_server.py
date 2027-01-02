@@ -51,6 +51,13 @@ for line in sys.stdin:
                 },
             ]
         }
+    elif method == "tools/call" and not isinstance(msg.get("params"), dict):
+        error = {"code": -32602, "message": "params must be an object"}
+        sys.stdout.write(
+            json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": error}) + "\n"
+        )
+        sys.stdout.flush()
+        continue
     elif method == "tools/call":
         result = call(msg["params"]["name"], msg["params"].get("arguments", {}))
     else:

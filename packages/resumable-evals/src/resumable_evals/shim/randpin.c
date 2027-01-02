@@ -94,13 +94,19 @@ static size_t used = 64;
 static uint32_t device_opens;  /* random devices this process has opened */
 static pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
 
+/* Held across fork, so the child's copy is consistent and unlocked by its owner. */
+static void before_fork(void) { pthread_mutex_lock(&lock); }
+static void parent_after_fork(void) { pthread_mutex_unlock(&lock); }
+
 static void child_after_fork(void) {
-    pthread_mutex_init(&lock, NULL);
     state = UNINIT;  /* take a counter of our own on the next draw */
     used = 64;
+    pthread_mutex_unlock(&lock);
 }
 
-static void register_atfork(void) { pthread_atfork(NULL, NULL, child_after_fork); }
+static void register_atfork(void) {
+    pthread_atfork(before_fork, parent_after_fork, child_after_fork);
+}
 
 static long raw_getrandom(void *p, size_t n, unsigned flags) {
     return syscall(SYS_getrandom, p, n, flags);

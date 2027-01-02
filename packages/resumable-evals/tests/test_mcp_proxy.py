@@ -257,3 +257,13 @@ def test_the_harness_gets_the_divergence_error_before_the_attempt_is_woken(tmp_p
         )
         proxy.run()
     assert len(seen) == 1 and b'"id":1,"error"' in seen[0], seen
+
+
+def test_a_tool_call_with_non_object_params_gets_the_servers_error(tmp_path):
+    """Array params reach the server, whose -32602 the client gets, and the calls
+    after it still run."""
+    rec = tmp_path / "fake.jsonl"
+    bad = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["incr"]}
+    code, r = session(rec, tmp_path / "run1", init() + [bad, tool(2, "incr")])
+    assert code == 0 and r[1]["error"]["code"] == -32602 and text(r[2]) == "1"
+    assert Recording(rec).events[0].request == ["incr"]

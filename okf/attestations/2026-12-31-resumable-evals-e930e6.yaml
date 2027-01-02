@@ -221,3 +221,10 @@
   status: pass
   method: "Review round 13: read the waiter and Tests paragraphs against waiter.wait_file (symlinks on the path watched with IN_DONT_FOLLOW) and tests/ (110 unmarked, 27 docker-marked). The rest of the note was not re-read."
   details: "The waiter follows a swapped symlink; Docker count 27."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T00:07:49.927387Z"
+  kind: reread
+  status: pass
+  method: "Review round 14: read the Tests paragraph against tests/ (111 unmarked, 27 docker-marked). The rest of the note was not re-read."
+  details: "Plain test count 111."

@@ -120,7 +120,8 @@ def test_the_example_counter_server_answers_bad_arguments_and_goes_on(tmp_path):
 
 
 def test_the_example_counter_server_answers_non_object_arguments(tmp_path):
-    """``arguments: null`` or a list gets -32602 and the server goes on serving."""
+    """``arguments: null`` means none; a list, even empty, gets -32602 and counts
+    nothing."""
     calls = [
         {
             "jsonrpc": "2.0",
@@ -128,7 +129,7 @@ def test_the_example_counter_server_answers_non_object_arguments(tmp_path):
             "method": "tools/call",
             "params": {"name": "incr", "arguments": a},
         }
-        for i, a in ((1, [1]), (2, None), (3, {"by": 2}))
+        for i, a in ((1, [1]), (2, None), (3, []), (4, {"by": 2}))
     ]
     done = subprocess.run(
         [sys.executable, str(COUNTER), str(tmp_path)],
@@ -137,7 +138,8 @@ def test_the_example_counter_server_answers_non_object_arguments(tmp_path):
         text=True,
     )
     replies = [json.loads(line) for line in done.stdout.splitlines()]
-    assert [r["id"] for r in replies] == [1, 2, 3], done.stderr
+    assert [r["id"] for r in replies] == [1, 2, 3, 4], done.stderr
     assert replies[0]["error"]["code"] == -32602
     assert replies[1]["result"]["content"][0]["text"] == "1"  # null: no arguments
-    assert replies[2]["result"]["content"][0]["text"] == "3"
+    assert replies[2]["error"]["code"] == -32602
+    assert replies[3]["result"]["content"][0]["text"] == "3"

@@ -59,7 +59,9 @@ for line in sys.stdin:
         }
     elif method == "tools/call":
         try:
-            args = msg["params"].get("arguments") or {}
+            args = msg["params"].get("arguments")
+            if args is None:  # only a missing or null value means no arguments
+                args = {}
             if not isinstance(args, dict):
                 raise TypeError(f"arguments must be an object, not {args!r}")
             result = call(msg["params"]["name"], args)

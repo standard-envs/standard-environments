@@ -47,10 +47,12 @@ from .recording import Recording
 DIVERGED_EXIT = 3
 
 
-def tool_request(params: Any) -> dict[str, Any]:
+def tool_request(params: Any) -> Any:
     """What identifies a tool call: its params minus ``_meta`` (progress tokens and
-    other per-session ids)."""
-    return {k: v for k, v in (params or {}).items() if k != "_meta"}
+    other per-session ids); params that are not an object, as sent."""
+    if not isinstance(params, dict):
+        return {} if params is None else params  # the server answers it
+    return {k: v for k, v in params.items() if k != "_meta"}
 
 
 def tool_response(msg: dict[str, Any]) -> dict[str, Any]:
