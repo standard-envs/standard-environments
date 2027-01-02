@@ -13,7 +13,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
-    Github,
+    OptionalGithub,
     Refinement,
     SessionUser,
     require_refinement,
@@ -83,7 +83,7 @@ class CreateBoard(_Sent):
 
 
 class ScanRepoRequest(RepoSelection):
-    """A connected GitHub source and the branch and folder to scan."""
+    """A connection UUID or public GitHub URL or owner/repo, with optional scope."""
 
     role: Literal["target_repo", "template", "legacy_agent", "recon_notes"] | None = (
         None
@@ -282,7 +282,7 @@ async def _send_trees(
     session: DbSession,
     services: CoreServices,
     refinement: Refinement,
-    github: Github,
+    github: OptionalGithub,
     path: str,
     sent: ScanRepoRequest | GenerateBoard,
 ) -> dict[str, Any]:
@@ -320,7 +320,7 @@ async def scan_repo(
     principal: SessionUser,
     session: DbSession,
     services: CoreServices,
-    github: Github,
+    github: OptionalGithub,
     refinement: Refinement,
 ) -> dict[str, Any]:
     """Refresh the repository shelf without regenerating the board."""
@@ -337,7 +337,7 @@ async def scan_repo(
 
 @router.post(
     "/boards/{board_id}/generate",
-    summary="Generate an EDD board from connected GitHub repositories",
+    summary="Generate an EDD board from public or connected GitHub repositories",
     responses=_SCAN_RESPONSES,
 )
 async def generate_board(
@@ -346,7 +346,7 @@ async def generate_board(
     principal: SessionUser,
     session: DbSession,
     services: CoreServices,
-    github: Github,
+    github: OptionalGithub,
     refinement: Refinement,
 ) -> dict[str, Any]:
     """Send the whole set once every repository has been authorized and scanned."""

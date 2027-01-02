@@ -13,11 +13,9 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
-    Github,
     OptionalGithub,
     Refinement,
     SessionUser,
-    get_github_app,
     require_refinement,
 )
 from ge_api.routers.refinement import _own
@@ -410,13 +408,13 @@ async def gym_eval_plan(
 
 
 class PlannerSource(RepoSelection):
-    """One repository or folder that the owner wants to scan."""
+    """A connection UUID or public GitHub URL or owner/repo, with optional folder."""
 
     role: str | None = None
 
-    def identity(self) -> tuple[UUID, None, str | None]:
-        """Planner matches a source by connection and folder across branch changes."""
-        return self.repo_source_id, None, self.folder or None
+    def identity(self) -> tuple[UUID | str, None, str | None]:
+        """Planner matches a source by repository and folder across branch changes."""
+        return self.source, None, self.folder or None
 
     def payload(self, tree: ScannedRepoTree) -> dict[str, Any]:
         """The service adds the folder to the logical path and accepts no links."""
@@ -431,7 +429,7 @@ class BlankPlan(BaseModel):
 
 
 class PlanScan(BaseModel):
-    """Scan a nonempty set of connected sources for one owner action."""
+    """Scan a nonempty set of GitHub sources for one owner action."""
 
     model_config = ConfigDict(extra="forbid")
     request_id: UUID
@@ -472,7 +470,7 @@ async def _scan_plan(
     principal: SessionUser,
     session: DbSession,
     services: CoreServices,
-    github: Github,
+    github: OptionalGithub,
     refinement: Refinement,
     plan_id: str | None = None,
 ) -> dict[str, Any]:
@@ -503,7 +501,7 @@ async def create_eval_plan(
     services: CoreServices,
     github: OptionalGithub,
 ) -> dict[str, Any]:
-    """Create a blank draft or scan connected GitHub repositories."""
+    """Create a blank draft or scan public or connected GitHub repositories."""
     if isinstance(body, BlankPlan):
         return await _press(
             principal.user_id,
@@ -512,9 +510,7 @@ async def create_eval_plan(
             "/v1/eval-planner/plans",
             body.model_dump(exclude={"sources"}),
         )
-    return await _scan_plan(
-        body, principal, session, services, await get_github_app(github), refinement
-    )
+    return await _scan_plan(body, principal, session, services, github, refinement)
 
 
 @router.post("/plans/{plan_id}/rescan", responses=_SCAN_RESPONSES)
@@ -525,9 +521,9 @@ async def rescan_eval_plan(
     session: DbSession,
     refinement: Refinement,
     services: CoreServices,
-    github: Github,
+    github: OptionalGithub,
 ) -> dict[str, Any]:
-    """Rescan connected GitHub repositories for a versioned draft."""
+    """Rescan public or connected GitHub repositories for a versioned draft."""
     return await _scan_plan(
         body, principal, session, services, github, refinement, plan_id
     )

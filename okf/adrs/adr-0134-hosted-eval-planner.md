@@ -63,9 +63,9 @@ the same prefix require the owner's browser session and use the
 [shared scanner](../architectures/repo-sources.md#repository-scans-for-edd-and-eval-planner).
 Rescan takes the complete selection and `expected_version`.
 
-The service matches a connection and folder across branch changes. The app
+The service matches a source ID and folder across branch changes. The app
 rejects a repeated pair with 422 before scanning, including an omitted folder
-and an empty one. A scan sends the connection UUID, repository name, commit
+and an empty one. A scan sends the connection UUID or public source ID, repository name, commit
 SHA, file map, empty symlink list and optional role. The service joins the
 folder to the branch path, so the app sends them separately.
 

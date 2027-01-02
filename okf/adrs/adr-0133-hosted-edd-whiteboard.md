@@ -72,7 +72,8 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
 5. **A missing board.** The service's own `not_found` for a board is answered 404.
    On routes with a missing-record message the client also recognizes
    `file_gone` as 404. An unrecognized service 404 becomes 503.
-6. **GitHub repositories** come from the caller's own connections, even for
+6. **GitHub repositories** use either `public_repo` for a public GitHub URL
+   or owner/repo, or `repo_source_id` for the caller's own connection, even for
    admins. Under `/boards/{board_id}`, POST `repos/scan-repo` refreshes one shelf
    entry via `repos/scan-tree`. POST `generate` sends 1 to 100
    [scanned trees](../architectures/repo-sources.md#repository-scans-for-edd-and-eval-planner)

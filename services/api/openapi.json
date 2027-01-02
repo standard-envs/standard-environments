@@ -22210,7 +22210,29 @@
       },
       "PlannerSource": {
         "additionalProperties": false,
-        "description": "One repository or folder that the owner wants to scan.",
+        "description": "A connection UUID or public GitHub URL or owner/repo, with optional folder.",
+        "oneOf": [
+          {
+            "properties": {
+              "repo_source_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "repo_source_id"
+            ]
+          },
+          {
+            "properties": {
+              "public_repo": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "public_repo"
+            ]
+          }
+        ],
         "properties": {
           "folder": {
             "anyOf": [
@@ -22222,6 +22244,17 @@
               }
             ],
             "title": "Folder"
+          },
+          "public_repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Repo"
           },
           "ref": {
             "anyOf": [
@@ -22235,9 +22268,16 @@
             "title": "Ref"
           },
           "repo_source_id": {
-            "format": "uuid",
-            "title": "Repo Source Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Source Id"
           },
           "role": {
             "anyOf": [
@@ -22251,9 +22291,6 @@
             "title": "Role"
           }
         },
-        "required": [
-          "repo_source_id"
-        ],
         "title": "PlannerSource",
         "type": "object"
       },
@@ -32924,7 +32961,29 @@
       },
       "ScanRepoRequest": {
         "additionalProperties": false,
-        "description": "A connected GitHub source and the branch and folder to scan.",
+        "description": "A connection UUID or public GitHub URL or owner/repo, with optional scope.",
+        "oneOf": [
+          {
+            "properties": {
+              "repo_source_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "repo_source_id"
+            ]
+          },
+          {
+            "properties": {
+              "public_repo": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "public_repo"
+            ]
+          }
+        ],
         "properties": {
           "folder": {
             "anyOf": [
@@ -32942,6 +33001,17 @@
             "title": "Notes",
             "type": "string"
           },
+          "public_repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Repo"
+          },
           "ref": {
             "anyOf": [
               {
@@ -32954,9 +33024,16 @@
             "title": "Ref"
           },
           "repo_source_id": {
-            "format": "uuid",
-            "title": "Repo Source Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Source Id"
           },
           "role": {
             "anyOf": [
@@ -32976,9 +33053,6 @@
             "title": "Role"
           }
         },
-        "required": [
-          "repo_source_id"
-        ],
         "title": "ScanRepoRequest",
         "type": "object"
       },
@@ -59157,10 +59231,10 @@
             "description": "Could not read the repository from GitHub"
           },
           "503": {
-            "description": "GitHub is not configured or refinement is unavailable"
+            "description": "GitHub App or refinement unavailable"
           }
         },
-        "summary": "Generate an EDD board from connected GitHub repositories",
+        "summary": "Generate an EDD board from public or connected GitHub repositories",
         "tags": [
           "refinement"
         ]
@@ -59274,7 +59348,7 @@
             "description": "Could not read the repository from GitHub"
           },
           "503": {
-            "description": "GitHub is not configured or refinement is unavailable"
+            "description": "GitHub App or refinement unavailable"
           }
         },
         "summary": "Attach or refresh one GitHub repository on an EDD board",
@@ -61652,7 +61726,7 @@
         ]
       },
       "post": {
-        "description": "Create a blank draft or scan connected GitHub repositories.",
+        "description": "Create a blank draft or scan public or connected GitHub repositories.",
         "operationId": "createEvalPlan",
         "requestBody": {
           "content": {
@@ -61796,7 +61870,7 @@
             "description": "Could not read the repository from GitHub"
           },
           "503": {
-            "description": "GitHub is not configured or refinement is unavailable"
+            "description": "GitHub App or refinement unavailable"
           }
         },
         "summary": "Create Eval Plan",
@@ -62669,7 +62743,7 @@
     },
     "/refinement/eval-planner/plans/{plan_id}/rescan": {
       "post": {
-        "description": "Rescan connected GitHub repositories for a versioned draft.",
+        "description": "Rescan public or connected GitHub repositories for a versioned draft.",
         "operationId": "rescanEvalPlan",
         "parameters": [
           {
@@ -62816,7 +62890,7 @@
             "description": "Could not read the repository from GitHub"
           },
           "503": {
-            "description": "GitHub is not configured or refinement is unavailable"
+            "description": "GitHub App or refinement unavailable"
           }
         },
         "summary": "Rescan Eval Plan",

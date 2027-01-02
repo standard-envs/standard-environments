@@ -53,6 +53,7 @@ covers:
   - "services/api/src/ge_api/services/repo_sources.py"
   - "services/api/src/ge_api/services/eval_tree.py"
   - "services/api/src/ge_api/services/repo_tree_scan.py"
+  - "services/api/src/ge_api/services/public_repo_scan.py"
   - "services/api/tests/test_repo_tree_scan.py"
   - "services/api/src/ge_api/routers/github_repo_webhook.py"
   - "services/api/src/ge_api/services/github_webhooks.py"
@@ -170,12 +171,21 @@ each file read by signed-in user, target, immutable `revision`, and file path, w
 
 ### Repository scans for EDD and Eval Planner
 
-The shared scanner added in STA-2056 loads a connection owned by the caller, including
+Each selection takes exactly one of `repo_source_id` and `public_repo` (STA-2185).
+For `public_repo`, the app accepts a GitHub HTTPS repository URL or `owner/repo`.
+It groups names without regard to case and checks GitHub's canonical name,
+positive numeric ID, public visibility and private flag. It reads metadata and
+the branch ref from `api.github.com` and the pinned tarball from
+`codeload.github.com` without credentials or redirects. The source ID is
+`github-public-<id>`. A public scan needs no App installation or connection row.
+
+For `repo_source_id`, the scanner loads a connection owned by the caller, including
 when the caller is an admin. It releases the database connection before asking GitHub
-whether the owner still has read access. It resolves the requested branch, or the
+whether the owner still has read access. It never retries a refused connection
+as a public scan. Both readers resolve the requested branch, or the
 repository's current default branch, to a full commit SHA. An expected SHA that differs
-from the branch tip stops the scan before the archive request. The scanner fetches one
-tarball by the resolved SHA and requests revocation of the per-use installation token
+from the branch tip stops the scan before the archive request. The connected reader
+requests revocation of the per-use installation token
 when the scan exits. [ADR-0131](../adrs/adr-0131-authorized-repository-tree-scans.md)
 
 The scanner streams the archive in memory and returns UTF-8 text keyed by paths relative
@@ -189,7 +199,9 @@ links and other non-regular entries. It selects Compose, Dockerfiles, GitHub Act
 workflows, manifests and source files for the detectors. It omits dependency and Git
 metadata directories, lockfiles, database files, credential filenames, files with
 detected credentials, and non-UTF-8 or NUL-containing files. The dotenv names eligible
-for scanning are `.env.example`, `.env.sample`, and `.env.template`.
+for scanning are `.env.example`, `.env.sample`, and `.env.template`, with one
+optional qualifier before the suffix, such as `.env.dev.example`. The qualifier
+allows letters a–z, digits, underscores and hyphens after lowercasing.
 
 The result carries the source ID, GitHub repository name, commit SHA, folder, file map,
 warnings and a truncation flag. A successful scan sets `truncated` to `false`. The
@@ -198,14 +210,18 @@ count matching non-regular entries, invalid text and detected credentials. Path
 exclusions and detector selection apply before counting omitted entries.
 
 [EDD](../adrs/adr-0133-hosted-edd-whiteboard.md) uses the scanner for each
-`repo_source_id` in a scan or generation request (STA-2089). Its logical path
-starts with the source UUID and either `default` or `branch/<encoded ref>`, then
+selection in a scan or generation request (STA-2089). Its logical path
+starts with the source ID and either `default` or `branch/<encoded ref>`, then
 the optional folder. Encoding branch slashes keeps `topic/ui` with folder `app`
 distinct from `topic` with folder `ui/app`. The commit SHA travels separately.
 A missing or foreign connection gives 404. Lost access, a missing branch tip or
-a GitHub 404 for the repository or pinned archive gives 409. Invalid paths or
-archives give 422 and other GitHub HTTP failures give 502.
-EDD groups selections by source ID in order of first appearance.
+a GitHub 404 for the repository or pinned archive gives 409. Unconfirmed public
+visibility or a mismatched repository name also gives 409. Other GitHub HTTP
+failures give 502. The scanner distinguishes 422 responses for invalid folders,
+invalid branch names, missing folders, malformed branch metadata, invalid
+archives, oversized archives and file or text limits. A folder must match an
+explicit or implied directory exactly, even if it has no eligible files.
+EDD groups selections by connection UUID or public name in order of first appearance.
 It scans the groups sequentially under one [scanner slot](../adrs/adr-0131-authorized-repository-tree-scans.md).
 Each group uses one access check. The scanner looks up each branch name once,
 then fetches one archive per distinct commit in that group. Within each archive,
@@ -229,7 +245,7 @@ any trees reach refinement.
 and rescan share EDD generation's grouping, scan budgets, key prefix, error
 mapping and request order (STA-2117). The branch path uses the same encoding.
 Planner sends the folder separately and checks for duplicate folders on a
-connection across branches.
+source across branches.
 
 ## Tokens and the manifest
 

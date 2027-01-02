@@ -628,3 +628,70 @@ async def test_platform_keys_in_standalone_scans(
         == scanned.warnings
         == (f"Skipped matching files with detected credentials ({count}).",)
     )
+
+
+@pytest.fixture
+def public_github(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """Serve anonymous GitHub reads at the canonical repository and pinned commit."""
+    metadata: dict[str, object] = {
+        "id": 42,
+        "full_name": "Org/Project",
+        "default_branch": "trunk",
+        "private": False,
+        "visibility": "public",
+    }
+    content = _archive(
+        {
+            "app/.env.dev.example": b"SERVICE_TOKEN=changeme\n",
+            "app/.env.prod.example": b"SERVICE_TOKEN=really-secret-value\n",
+            "app/.env": b"SECRET=hidden",
+            "cli/main.py": b"pass",
+        }
+    )
+
+    async def respond(_transport: object, request: httpx.Request) -> httpx.Response:
+        """Keep both GitHub hosts offline and refuse any authenticated request."""
+        assert request.method == "GET" and "authorization" not in request.headers
+        url = str(request.url)
+        if url == "https://api.github.com/repos/org/project":
+            return httpx.Response(200, json=metadata)
+        for branch in ("topic/ui", "trunk"):
+            if (
+                url
+                == f"https://api.github.com/repos/Org/Project/git/ref/heads/{branch}"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "ref": f"refs/heads/{branch}",
+                        "object": {"type": "commit", "sha": _SHA},
+                    },
+                )
+        assert url == f"https://codeload.github.com/Org/Project/tar.gz/{_SHA}"
+        return httpx.Response(200, content=content)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    return metadata
+
+
+def test_qualified_env_templates() -> None:
+    """Keep one optional qualifier without bypassing secret or folder checks."""
+    files = {
+        ".env.dev.example": "SERVICE_TOKEN=changeme\n",
+        ".env.development.example": "URL=http://localhost\n",
+        ".env.qa-2.sample": "PORT=80\n",
+        ".env.test_1.template": "SERVICE_TOKEN=\n",
+    }
+    tree = scan.extract_repo_tree(
+        _archive(
+            {key: text.encode() for key, text in files.items()}
+            | {
+                ".env.dev.local.example": b"PORT=80",
+                ".env.hidden.example/main.py": b"pass",
+                "credentials/.env.qa.example": b"PORT=80",
+                ".env.prod.sample": b"SERVICE_TOKEN=really-secret-value\n",
+            }
+        )
+    )
+    assert tree.files == files
+    assert tree.warnings == ("Skipped matching files with detected credentials (1).",)

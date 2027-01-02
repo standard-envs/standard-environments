@@ -25,6 +25,7 @@ from test_refinement_routes import (
     _Google,
 )
 from test_repo_tree_scan import _ACCESS, _ARCHIVE, _SHA, _archive, _GitHub
+from test_repo_tree_scan import public_github as public_github  # noqa: F401 -- fixture
 
 from ge_api import deps
 from ge_api.db.tables import RepoSource
@@ -724,6 +725,10 @@ async def test_sibling_branch_and_folder_keep_distinct_identities(
         200,
         {"object": {"sha": _SHA}},
     )
+    connected.routes[_ARCHIVE] = (
+        200,
+        _archive({"app/main.py": b"pass", "ui/app/main.py": b"pass"}),
+    )
     sibling = {**SELECTOR, "ref": "topic", "folder": "ui/app"}
     for pair in ([SELECTOR, sibling], [sibling, SELECTOR]):
         answer = await boards.ask("POST", GENERATE, {"repos": pair})
@@ -873,14 +878,16 @@ async def test_generation_pins_interleaved_folders_once(
     """Read one branch tip for sibling folders and preserve the caller's order."""
     connected.routes[_ARCHIVE] = (
         200,
-        _archive({"app/main.py": b"pass", "cli/run.py": b"run()"}),
+        _archive(
+            {"app/main.py": b"pass", "cli/run.py": b"run()", "docs/info.txt": b"text"}
+        ),
     )
     sent = {
         "repos": [
             SELECTOR,
             {"repo_source_id": SECOND},
             {**SELECTOR, "folder": "cli", "role": "template", "notes": "tools"},
-            {**SELECTOR, "folder": "absent"},
+            {**SELECTOR, "folder": "docs"},
         ]
     }
     answer = await boards.ask("POST", GENERATE, sent)
@@ -1029,6 +1036,15 @@ async def test_generation_limits_source_ref_pairs_before_lookup(
             {"object": {"sha": _SHA}},
         )
         selections.append({**SELECTOR, "ref": ref})
+    connected.routes[_ARCHIVE] = (
+        200,
+        _archive(
+            {
+                "app/main.py": b"pass",
+                **{f"src{i}/file.py": b"pass" for i in range(100 - pairs)},
+            }
+        ),
+    )
     selections.extend(
         {**SELECTOR, "ref": "main", "folder": f"src{i}"} for i in range(100 - pairs)
     )
@@ -1147,3 +1163,127 @@ async def test_omits_deployment_keys_from_trees(
     payload = json.loads(call.content)
     tree = payload if path == SCAN else payload["repos"][0]
     assert tree["files"] == {"main.py": "pass"}
+
+
+async def test_public_shelf_without_an_app(boards: Boards, public_github: dict) -> None:
+    """Branch and folder selections survive an anonymous public scan."""
+    boards.answer = _ok
+    source = {"public_repo": "org/project", "folder": "cli", "ref": "topic/ui"}
+    answer = await boards.ask("POST", SCAN, source)
+    assert answer.status_code == 200
+    (call,) = boards.calls
+    assert json.loads(call.content) == {
+        "repo_name": "Org/Project",
+        "source_id": "github-public-42",
+        "logical_path": "github-public-42/branch/topic%2Fui/cli",
+        "commit_sha": _SHA,
+        "files": {"main.py": "pass"},
+        "notes": "",
+    }
+
+
+async def test_public_and_connected_generation(
+    boards: Boards, connected: _GitHub, public_github: dict
+) -> None:
+    """Group equivalent public names while preserving order around private trees."""
+    repos = [
+        {"public_repo": "Org/Project", "folder": "cli"},
+        SELECTOR,
+        {"public_repo": "https://github.com/org/project/", "folder": "app"},
+    ]
+    answer = await boards.ask("POST", GENERATE, {"repos": repos})
+    assert answer.status_code == 200
+    (call,) = boards.calls
+    trees = json.loads(call.content)["repos"]
+    assert [(item["source_id"], item["files"]) for item in trees] == [
+        ("github-public-42", {"main.py": "pass"}),
+        (SOURCE, {"main.py": PRIVATE}),
+        ("github-public-42", {".env.dev.example": "SERVICE_TOKEN=changeme\n"}),
+    ]
+    assert connected.revoked == 1
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"private": True},
+        {"visibility": "internal"},
+        {"full_name": "other/project"},
+        {"id": True},
+    ],
+)
+async def test_public_identity_required(
+    boards: Boards, public_github: dict, override: dict
+) -> None:
+    """A public selector cannot follow a different repository or private metadata."""
+    public_github.update(override)
+    answer = await boards.ask("POST", SCAN, {"public_repo": "org/project"})
+    assert answer.status_code == 409
+    assert not boards.calls
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {},
+        {**SELECTOR, "public_repo": "org/project"},
+        {"public_repo": "http://github.com/org/project"},
+        {"public_repo": "https://github.com@elsewhere.test/org/project"},
+        {"public_repo": "org/.."},
+        {"public_repo": "org/project?x"},
+        {"public_repo": "org/project/tree/main"},
+        {"public_repo": "org/%2Fproject"},
+    ],
+)
+async def test_scan_requires_one_github_identifier(
+    boards: Boards, connected: _GitHub, public_github: dict, selector: dict
+) -> None:
+    """Malformed or ambiguous selections cannot start a repository read."""
+    answer = await boards.ask("POST", SCAN, selector)
+    assert answer.status_code == 422
+    assert not boards.calls and not boards.store.log
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        ("folder", "folder was not found"),
+        ("scope", "invalid repository folder"),
+        ("ref", "invalid repository branch"),
+        ("tip", "branch metadata"),
+        ("tar", "archive is invalid"),
+        ("expansion", "archive is too large"),
+        ("files", "file or text limit"),
+    ],
+)
+async def test_scan_diagnostics(
+    boards: Boards,
+    connected: _GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    reason: str,
+) -> None:
+    """Separate invalid selections, metadata and archive failures before delivery."""
+    selection = SELECTOR.copy()
+    if failure == "folder":
+        selection["folder"] = "App"
+    elif failure == "scope":
+        selection["folder"] = "../app"
+    elif failure == "ref":
+        selection["ref"] = "/main"
+    elif failure == "tip":
+        connected.routes["/repos/owner/repo/git/ref/heads/topic/ui"] = (
+            200,
+            {"object": {"sha": PRIVATE}},
+        )
+    elif failure == "tar":
+        connected.routes[_ARCHIVE] = (200, PRIVATE.encode())
+    elif failure == "expansion":
+        monkeypatch.setattr(harness_package, "MAX_UNPACKED", 1)
+        monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 0)
+    else:
+        monkeypatch.setattr(refinement_repo_scan, "_MAX_FILES", 0)
+    answer = await boards.ask("POST", SCAN, selection)
+    assert answer.status_code == 422 and not boards.calls
+    assert reason in answer.json()["detail"].lower()
+    assert PRIVATE not in answer.text
