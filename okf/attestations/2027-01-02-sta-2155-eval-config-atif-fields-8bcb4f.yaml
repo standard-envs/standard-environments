@@ -12,3 +12,10 @@
   status: pass
   method: "Partial reread: read the test_evaluation_config_runner_fields.py row against that test file's render test and new ATIF tests. The rest of the runbook was not re-read."
   details: "STA-2155: the row names 0.32's atif_versions and atif_allow_major_conversion."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-2155-eval-config-atif-fields"
+  at: "2027-01-02T08:08:50.590537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the ADR was named because evaluation_config.py changed. Read the ADR and compared it with this PR's diff there, which adds two _TOP_LEVEL_CONTROL_DEFAULTS rows; ROUND_EXCLUDED_PATHS, ROUND_OPTIONAL_KEYS, model_parameters and compaction are untouched. The ADR's claims about other files were not checked."
+  details: "STA-2155: no change to what this ADR decides."
