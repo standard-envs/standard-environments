@@ -55,3 +55,9 @@
   status: pass
   method: "Read the whole record against _archive and mcp_archive in routers/mcp_catalog.py and pull in cli/_mcp.py. The statement that an API without revision serves the current archive was probed at edc6d3a99 before the change."
   details: "New record of the pinned archive pull."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:59:05.590197Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: harness_package.py gained one new function, archive_digest; no existing line changed. Searched the record for harness_package, ge_cli_core, pack, unpack, scan_source, local_files and archive: the only hits are the two frontmatter entries naming the file. Not read otherwise."
