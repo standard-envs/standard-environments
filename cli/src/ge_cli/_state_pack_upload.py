@@ -6,7 +6,6 @@ import json
 import re
 from contextlib import closing, suppress
 from datetime import UTC, datetime
-from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -128,18 +127,33 @@ def _put(target: dict, uid: str, digest: str, size: int, path: Path) -> bool:
         raise _push.PushRefused("invalid upload target expiry") from None
 
     headers["Content-Length"] = str(size)
-    resource = url.removeprefix(f"https://{_STORAGE}")
-    with path.open("rb") as source:
+    headers["Accept-Encoding"] = "identity"
+    with (
+        path.open("rb") as source,
+        _push._Client(timeout=_push._TIMEOUT, follow_redirects=False) as client,
+    ):
         try:
-            with closing(
-                HTTPSConnection(_STORAGE, timeout=_push._TIMEOUT.write)
-            ) as conn:
-                conn.request("PUT", resource, body=source, headers=headers)
-                status = conn.getresponse().status
-        except (HTTPException, OSError):
+            request = client.build_request("PUT", url, content=source, headers=headers)
+            # Use the pinned HTTPX client's proxy selection without Client.send,
+            # which logs the full signed URL even with redirects disabled.
+            transport = client._transport_for_url(request.url)
+            with closing(transport.handle_request(request)) as response:
+                status = response.status_code
+                if status == 403:
+                    if expires <= datetime.now(UTC):
+                        return False
+                    # Storage may see expiry before the local clock does.
+                    error = next(response.iter_raw(_push._LIST_BYTES), b"")
+                    if re.search(
+                        rb"<Code>(ExpiredToken|RequestExpired|ExpiredSignature)</Code>"
+                        rb"|<(Details|Message)>(Request|Signature) (has )?expired\b",
+                        error,
+                    ):
+                        return False
+        except httpx.TransportError:
             return True
-    if status == 403 and expires <= datetime.now(UTC):
-        return False
+        except (httpx.HTTPError, httpx.InvalidURL):
+            raise _push.PushRefused("Storage refused State Pack upload") from None
     if status in (200, 201, 408, 412, 429) or status >= 500:
         return True
     raise _push.PushRefused(f"Storage refused State Pack upload ({status})")

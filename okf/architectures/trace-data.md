@@ -1040,6 +1040,9 @@ For [direct uploads](../adrs/adr-0136-direct-state-pack-uploads.md), it
 hashes the files while copying them to a private temporary directory,
 including files the service may reuse. It sends each requested digest
 with an exact length to its signed staging path at `storage.googleapis.com`.
+Each PUT uses a fresh client with the CLI proxy settings. A 403 refreshes
+the target within the existing retry budget if its deadline has passed or
+the storage error reports an expired request, signature or token.
 After a lost PUT reply or a 412, finalize determines which files still need
 uploading. The CLI retries a lost control request once with the same IDs and
 checks the final receipt against the session revision. If both finalize replies

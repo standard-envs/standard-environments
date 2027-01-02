@@ -42,8 +42,9 @@ Keep the existing gzip route available during rollout.
 Use [the same CLI command](../architectures/trace-data.md#routes-and-access)
 for both transports. Choose direct upload on local archive size overflow.
 Verify a temporary copy before opening the session so a later source edit
-cannot change the bytes sent. Use a fresh HTTPS connection for each signed
-PUT and keep the API key on the control requests.
+cannot change the bytes sent. Use a fresh HTTPS client for each signed PUT.
+Honor the CLI proxy settings, keep the API key on control requests and
+keep signed URLs out of request logs.
 
 Give the service `iam.serviceAccounts.signBlob` on a dedicated signer.
 Grant that signer `storage.objects.create` under `state-pack-uploads/`

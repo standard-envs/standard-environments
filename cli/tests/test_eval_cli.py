@@ -5,24 +5,24 @@ from __future__ import annotations
 import errno
 import gzip
 import hashlib
-import http.client
 import io
 import json
 import random
+import socket
+import ssl
 import tarfile
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
-from typing import BinaryIO
+from unittest.mock import MagicMock
 from uuid import UUID
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
-from ge_cli import _eval, _push
+from ge_cli import _eval, _push, _state_pack_upload
 from ge_cli.main import app
 
 LOGIN_KEY = "ge-sk-0123456789ab." + "s" * 32
@@ -868,6 +868,87 @@ def _target(blob: dict) -> dict:
     }
 
 
+@pytest.mark.parametrize(
+    ("variable", "bypass", "host"),
+    [
+        ("HTTPS_PROXY", "", "proxy.test"),
+        ("ALL_PROXY", "", "proxy.test"),
+        ("HTTPS_PROXY", "storage.googleapis.com", "storage.googleapis.com"),
+    ],
+)
+def test_storage_proxy(
+    exported: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    bypass: str,
+    host: str,
+) -> None:
+    """Direct PUTs use the configured proxy unless storage is excluded."""
+    for name in ("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(variable, "http://proxy.test:8080")
+    monkeypatch.setenv("NO_PROXY", bypass)
+    endpoints = []
+
+    def connect(address, *args, **kwargs):
+        """Capture the TCP destination without opening a socket."""
+        endpoints.append(address)
+        raise OSError("offline")
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    blob = _entry(b"{}")
+    path = exported / "initial_state/board.json"
+    assert _state_pack_upload._put(_target(blob), _UID, blob["sha256"], 2, path)
+    assert endpoints == [(host, 443 if bypass else 8080)]
+
+
+@pytest.mark.parametrize(
+    ("error", "refresh"),
+    [
+        ("<Code>ExpiredToken</Code>", True),
+        ("<Code>AccessDenied</Code><Details>Request has expired.</Details>", True),
+        ("<Code>AccessDenied</Code><Message>Access denied.</Message>", False),
+    ],
+)
+def test_storage_clock_skew(
+    exported: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: str,
+    refresh: bool,
+) -> None:
+    """Storage can report expiry before the local clock reaches the deadline."""
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.setenv("https_proxy", "http://proxy.test:8080")
+    monkeypatch.setenv("no_proxy", "local.test")
+    body = f"<Error>{error}<RequestId>private-id</RequestId></Error>".encode()
+    reply = b"HTTP/1.1 403 Forbidden\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+    sock = MagicMock()
+    sock.fileno.return_value = -1
+    sock.recv.side_effect = [b"HTTP/1.1 200 Connection established\r\n\r\n", reply, b""]
+    sock.send.side_effect = len
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **kw: sock)
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", lambda *a, **kw: sock)
+    caplog.set_level("INFO", logger="httpx")
+    blob = _entry(b"{}")
+    path = exported / "initial_state/board.json"
+    try:
+        result = _state_pack_upload._put(_target(blob), _UID, blob["sha256"], 2, path)
+    except _push.PushRefused as exc:
+        assert str(exc) == "Storage refused State Pack upload (403)"
+        assert not refresh
+    else:
+        assert refresh and result is False
+    wire = b"".join(call.args[0] for call in sock.send.call_args_list)
+    tunnel, put = wire.split(b"\r\n\r\n", 1)
+    assert tunnel.startswith(b"CONNECT storage.googleapis.com:443 HTTP/1.1")
+    assert b"private" not in tunnel
+    assert put.startswith(
+        f"PUT {_STAGE}{blob['sha256']}?X-Goog-Signature=private HTTP/1.1".encode()
+    )
+    assert "private" not in caplog.text
+
+
 @pytest.mark.parametrize("budget", ["_PACK_COMPRESSED", "_PACK_EXPANDED"])
 def test_direct_pack_recovers_missing_files(
     exported: Path, snapshot_cache: Path, monkeypatch: pytest.MonkeyPatch, budget: str
@@ -913,37 +994,41 @@ def test_direct_pack_recovers_missing_files(
             raise httpx.ReadError("lost receipt")
         return httpx.Response(200, json=_RECEIPT)
 
-    def put(
-        conn: http.client.HTTPSConnection,
-        method: str,
-        url: str,
-        body: BinaryIO,
-        headers: dict,
-    ) -> None:
+    original = Path.open
+
+    def opened(path: Path, mode: str = "r", **kwargs):
+        """Track which cache supplies the uploaded snapshots."""
+        if mode == "rb" and path.parent.name.startswith("se-state-pack-"):
+            caches.add(path.parent.parent)
+        return original(path, mode, **kwargs)
+
+    def put(transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
         """Inspect the streamed snapshot without sending it over the network."""
-        assert conn.host == "storage.googleapis.com" and method == "PUT"
-        caches.add(Path(body.name).parent.parent)
-        data = body.read()
-        assert url == _STAGE + _sha(data) + "?X-Goog-Signature=private"
-        assert headers == {
-            "Content-Type": "application/octet-stream",
+        assert request.url.host == "storage.googleapis.com" and request.method == "PUT"
+        data = request.read()
+        assert (
+            request.url.raw_path
+            == (_STAGE + _sha(data) + "?X-Goog-Signature=private").encode()
+        )
+        defaults = {"accept", "connection", "user-agent"}
+        assert {k: v for k, v in request.headers.items() if k not in defaults} == {
+            "host": "storage.googleapis.com",
+            "accept-encoding": "identity",
+            "content-type": "application/octet-stream",
             "x-goog-content-length-range": f"{len(data)},{len(data)}",
             "x-goog-if-generation-match": "0",
-            "Content-Length": str(len(data)),
+            "content-length": str(len(data)),
         }
         bodies.append(data)
         if len(bodies) == 1:
-            raise ConnectionResetError(url)
+            raise httpx.ReadError(str(request.url))
+        return httpx.Response(412 if len(bodies) == 2 else 200)
 
     monkeypatch.setattr(
         _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(control))
     )
-    monkeypatch.setattr(http.client.HTTPSConnection, "request", put)
-    monkeypatch.setattr(
-        http.client.HTTPSConnection,
-        "getresponse",
-        lambda self: SimpleNamespace(status=412 if len(bodies) == 2 else 200),
-    )
+    monkeypatch.setattr(Path, "open", opened)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", put)
     result = CliRunner().invoke(app, [*PUSH, str(exported)])
     assert result.exit_code == 0, result.output
     assert "se eval pull state-packs demo.v1 --revision " + "b" * 64 in result.output
@@ -1048,19 +1133,19 @@ def test_direct_pack_refusal(
         assert path == f"{_SESSION}/finalize"
         return httpx.Response(200, json={**_RECEIPT, "revision": "c" * 64})
 
-    def redirect(*args: object, **kwargs: object) -> None:
+    def redirect(
+        transport: httpx.HTTPTransport, request: httpx.Request
+    ) -> httpx.Response:
         """No target other than the redirect case may receive the file."""
-        assert problem == "redirect"
+        assert problem == "redirect" and request.url.host == "storage.googleapis.com"
+        return httpx.Response(
+            307, headers={"Location": "https://example.com/private"}, text="private"
+        )
 
     monkeypatch.setattr(
         _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(control))
     )
-    monkeypatch.setattr(http.client.HTTPSConnection, "request", redirect)
-    monkeypatch.setattr(
-        http.client.HTTPSConnection,
-        "getresponse",
-        lambda self: SimpleNamespace(status=307, reason="private"),
-    )
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", redirect)
     result = CliRunner().invoke(app, [*PUSH, str(exported)])
     assert result.exit_code == 2, result.output
     assert message in result.output

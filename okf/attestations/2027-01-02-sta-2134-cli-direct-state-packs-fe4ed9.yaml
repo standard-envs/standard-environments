@@ -34,3 +34,21 @@
   kind: reread
   status: pass
   method: "Compared the CLI finalize retry and cancellation receipt checks with _state_pack_upload.py, the GE cancel route and the companion cancel_session response. Live storage and unrelated sections were outside this check."
+- note: "okf/adrs/adr-0136-direct-state-pack-uploads.md"
+  by: "codex/sta-2134"
+  at: "2027-01-02T02:39:19.625301Z"
+  kind: reread
+  status: pass
+  method: "Compared direct PUT proxy selection and 403 expiry recovery in _state_pack_upload.py with the CLI guide, ADR and trace-data text. Checked HTTPX request logging and CONNECT framing with simulated sockets. No live storage or unrelated sections checked."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2134"
+  at: "2027-01-02T02:39:19.625301Z"
+  kind: reread
+  status: pass
+  method: "Compared direct PUT proxy selection and 403 expiry recovery in _state_pack_upload.py with the CLI guide, ADR and trace-data text. Checked HTTPX request logging and CONNECT framing with simulated sockets. No live storage or unrelated sections checked."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2134"
+  at: "2027-01-02T02:39:19.625301Z"
+  kind: reread
+  status: pass
+  method: "Compared direct PUT proxy selection and 403 expiry recovery in _state_pack_upload.py with the CLI guide, ADR and trace-data text. Checked HTTPX request logging and CONNECT framing with simulated sockets. No live storage or unrelated sections checked."
