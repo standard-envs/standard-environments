@@ -933,6 +933,7 @@ describe("direct State Pack upload controls", () => {
   const signed = "https://storage.googleapis.com/b/staged?X-Goog-Signature=fixture";
 
   afterEach(() => {
+    resetEventStreamShutdownForTest();
     vi.restoreAllMocks();
   });
 
@@ -983,6 +984,46 @@ describe("direct State Pack upload controls", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(new URL(String(fetcher.mock.calls[0][0])).origin).toBe(configuration.upstream);
   });
+
+  it("cancels a stalled signed target body on shutdown and returns a redacted error", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stalled = Promise.withResolvers<void>();
+    const cancel = vi.fn();
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      /** Deliver partial target JSON, then leave the next read pending. */
+      start(controller) {
+        upstream = controller;
+        controller.enqueue(new TextEncoder().encode(`{"url":"${signed}"`));
+      },
+      /** Signal that the bridge is waiting for the rest of the response. */
+      pull() { stalled.resolve(); },
+      cancel,
+    }, { highWaterMark: 0 });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      await new Response(init?.body).arrayBuffer();
+      return new Response(body, { headers: { "content-type": "application/json" } });
+    });
+    const request = new Request(`https://ge.test/api/ge/${target.join("/")}`, {
+      method: "POST",
+      headers: { origin: configuration.origin, "content-type": "application/json" },
+      body: JSON.stringify({ sha256: "a".repeat(64) }),
+    });
+    const pending = forwardAuthenticatedRequest(request, target, configuration, "session-token", fetcher);
+    try {
+      await stalled.promise;
+      closeEventStreamsForShutdown();
+      expect(cancel).toHaveBeenCalledOnce();
+      const response = await pending;
+      expect(response.status).toBe(502);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.text()).not.toContain("X-Goog-Signature");
+      expect(log.mock.calls).toEqual([["GE API bridge could not complete a State Pack upload control request"]]);
+    } finally {
+      upstream.error(new Error("End the test's simulated upstream response"));
+      await pending;
+    }
+  }, 1000);
 
   it.each(["network", "target response"])("hides signed details on %s failure", async (stage) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});

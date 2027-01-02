@@ -52,3 +52,9 @@
   kind: reread
   status: pass
   method: "Compared the new OpenAPI sentence at trace-data.md:1008 with all four 409 definitions in services/api/openapi.json, the shared response map at refinement.py:1990\u20132038 and the runtime projection at refinement_service.py:538\u2013565. Other sections and deployed behavior were outside this read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T02:08:45.752141Z"
+  kind: reread
+  status: pass
+  method: "Compared the new shutdown sentence at workos-auth-foundation.md:296\u2013297 with the target wrapper at api-transport.ts:229\u2013233, registration and cancellation at 31\u201334 and 84\u2013105, and redacted catch at 244\u2013253. Other bridge routes and production shutdown were outside this read."

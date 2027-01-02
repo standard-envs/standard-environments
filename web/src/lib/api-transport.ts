@@ -226,9 +226,11 @@ async function forwardIdentifiedRequest(
       if (value) outgoing.set(name, value);
     }
     outgoing.append("Server-Timing", `upstream;dur=${upstreamMs.toFixed(2)}`);
-    // Keep target read failures inside the redacted error path.
+    // Register the target body for shutdown before reading it inside the redacted error path.
     if (packUpload && path.at(-1) === "target" && upstream.body) {
-      return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: outgoing });
+      const targetBody = withShutdownClose(upstream.body, request.signal, false);
+      const bytes = await new Response(targetBody).arrayBuffer();
+      return new Response(bytes, { status: upstream.status, headers: outgoing });
     }
     const response = new Response(upstream.body, { status: upstream.status, headers: outgoing });
     // Review findings shown invalid: all proxied bodies use the shutdown closer because untimed
