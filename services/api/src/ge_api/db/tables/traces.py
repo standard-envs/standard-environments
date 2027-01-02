@@ -395,6 +395,7 @@ class TraceSession(Base):
     )
     cli: Mapped[str] = mapped_column(sa.Text, nullable=False)
     cli_session_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    stream_format: Mapped[str | None] = mapped_column(sa.Text)
     #: By name, not by key: a subagent's first batch can arrive before its parent's.
     parent_cli_session_id: Mapped[str | None] = mapped_column(sa.Text)
     seat: Mapped[str | None] = mapped_column(sa.Text)

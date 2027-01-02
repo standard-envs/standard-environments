@@ -2406,6 +2406,8 @@ sender names the lane too, and one that names none gets
 the CLI's own id, its seat, its parent by name, the last batch number, step and token
 counts, and the prefix of the key that opened it. `trace_group_id` is for the finished
 session saved as an ordinary trace; nothing writes it yet.
+The nullable `stream_format` column reserves a format discriminator for future live
+streams; existing sessions and writers leave it null.
 
 A server can also start a run before any batch, with `trace_ingest.start_run`: it takes the
 workflow, the run's name, a lane and the link the run page shows as **Source**. The run is
