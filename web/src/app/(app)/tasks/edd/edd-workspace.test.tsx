@@ -2331,6 +2331,62 @@ describe("EDD-UI-1 shell, header parity, architecture bar and new board modal", 
     await user.click(screen.getByRole("button", { name: "Generate from Repos" }));
     expect(await screen.findByRole("dialog", { name: GENERATE })).toBeVisible();
   });
+
+  it("hides Drop starter agent on board when template_id is not in the returned templates list", async () => {
+    const user = userEvent.setup();
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({
+      architecture: { template_id: "blank", template_name: "Blank / Undecided", agent_pattern: "tbd" },
+    }));
+    vi.mocked(eddClient.fetchEddTemplates).mockResolvedValue({
+      templates: [
+        {
+          id: "stirrup", name: "Stirrup", agent_pattern: "react_loop", summary: "Loop",
+          suggested_nodes: [{ id: "stirrup-1", label: "Stirrup Agent", kind: "agent" }],
+          suggested_edges: [],
+        },
+      ],
+    });
+
+    renderWorkspace();
+    await screen.findByLabelText("Node label for agent-1");
+    await user.click(screen.getByRole("button", { name: /Pattern: TBD/ }));
+    const drawer = within(await screen.findByRole("region", { name: "Agent Architecture and Model Track" }));
+    await drawer.findByRole("button", { name: /Stirrup/ });
+    expect(drawer.queryByRole("button", { name: "Drop starter agent on board" })).not.toBeInTheDocument();
+  });
+
+  it("skips pending-deleted saved node and edge IDs when dropping starter template nodes", async () => {
+    const user = userEvent.setup();
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({
+      architecture: { template_id: "langchain_persistent", template_name: "LangGraph", agent_pattern: "persistent_event" },
+    }));
+    vi.mocked(eddClient.fetchEddTemplates).mockResolvedValue({
+      templates: [
+        {
+          id: "langchain_persistent", name: "LangGraph", agent_pattern: "persistent_event", summary: "Graph",
+          suggested_nodes: [
+            { id: "agent-1", label: "Re-added Agent", kind: "agent" },
+            { id: "agent-checkpointer", label: "Checkpointer", kind: "data_store" },
+          ],
+          suggested_edges: [
+            { id: "e-1", source: "agent-1", target: "stripe-db", kind: "reads_writes", label: "re-added edge" },
+          ],
+        },
+      ],
+    });
+
+    renderWorkspace();
+    const nodesRegion = await screen.findByRole("region", { name: "Board nodes" });
+    await user.click(within(nodesRegion).getByRole("button", { name: "Delete node Checkout Agent" }));
+    expect(within(nodesRegion).queryByLabelText("Node label for agent-1")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /LangGraph/ }));
+    const drawer = within(await screen.findByRole("region", { name: "Agent Architecture and Model Track" }));
+    await user.click(await drawer.findByRole("button", { name: "Drop starter agent on board" }));
+
+    expect(within(screen.getByRole("region", { name: "Board nodes" })).getByLabelText("Node label for agent-checkpointer")).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Board nodes" })).queryByLabelText("Node label for agent-1")).not.toBeInTheDocument();
+  });
 });
 
 /** How each row of the mark table is arranged: the two reads answer as the row names. */

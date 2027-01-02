@@ -254,17 +254,18 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   /** Merge a template's starter nodes and edges into the board draft without duplicating IDs. */
   function dropStarterNodes(tpl: EddParsedTemplate) {
     if (!board || !effectiveGraphBoard || !boardCanWrite || draft.status.board.busy || tpl.suggested_nodes.length === 0) return;
-    const existingNodeIds = new Set(boardNodes(effectiveGraphBoard).map((node) => node.id));
+    const liveNodes = boardNodes(effectiveGraphBoard).map((node) => node.id);
+    const existingNodeIds = new Set([...liveNodes, ...Object.keys(draft.nodes)]);
     const addedNodeIds = new Set<string>();
     for (const node of tpl.suggested_nodes) {
       if (existingNodeIds.has(node.id) || addedNodeIds.has(node.id)) continue;
       addedNodeIds.add(node.id);
       drafts.edit(board.id, "nodes", node.id, { ...node, origin: "template" });
     }
-    const allNodeIds = new Set([...existingNodeIds, ...addedNodeIds]);
-    const existingEdgeIds = new Set(boardEdges(effectiveGraphBoard).map((edge) => edge.id));
+    const liveNodeIds = new Set([...liveNodes, ...addedNodeIds]);
+    const existingEdgeIds = new Set([...boardEdges(effectiveGraphBoard).map((edge) => edge.id), ...Object.keys(draft.edges)]);
     for (const edge of tpl.suggested_edges) {
-      if (existingEdgeIds.has(edge.id) || !allNodeIds.has(edge.source) || !allNodeIds.has(edge.target)) continue;
+      if (existingEdgeIds.has(edge.id) || !liveNodeIds.has(edge.source) || !liveNodeIds.has(edge.target)) continue;
       existingEdgeIds.add(edge.id);
       drafts.edit(board.id, "edges", edge.id, { ...edge, origin: "template" });
     }

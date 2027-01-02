@@ -83,7 +83,7 @@ export function EddArchitectureBar({
 
   const arch = boardArchitecture(board);
   const roadmap = arch.model_roadmap;
-  const activeTpl = templates.find((tpl) => tpl.id === arch.template_id) ?? templates[0];
+  const activeTpl = templates.find((tpl) => tpl.id === arch.template_id);
   const busy = Boolean(status.busy);
   const fieldsDisabled = !canWrite || busy;
 
