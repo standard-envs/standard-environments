@@ -30,6 +30,7 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/grok_session.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
+  - resource: "services/api/migrations/versions/20270102_trace_lane_atif_v2_manifest_digest.py"
   - resource: "services/worker/src/ge_worker/run_end_events.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
@@ -173,6 +174,8 @@ The ORM loads the source and status as enums from the existing checked text colu
 a lane in the same group. At most one lead per group has no parent and depth zero.
 Trace conversion (STA-283) owns cross-row ancestry and cycle validation and
 derives each child's depth from its parent when writing lanes.
+`atif_v2_manifest_digest` is nullable text with the lane digest format check.
+Existing lanes start with a null value (STA-2156).
 
 ## CLI workflow connection
 
@@ -2155,9 +2158,10 @@ lane with Harbor's Claude Code converter, which keeps `isMeta` lines as user ste
 
 ## Retention
 
-The schema marks the pending upload manifest and both lane digests as live CAS
-roots. A group's deletion, and a deleted folder's removal on its date, record those
-addresses as reclaimable in the same transaction that deletes the rows. Both lock the
+The sweep discovers live CAS roots from the pending upload manifest and the lane's
+native, ATIF v1 and ATIF v2 manifest digests. A group's deletion, and a deleted
+folder's removal on its date, record the pending upload manifest, native digest and
+ATIF v1 digest as reclaimable in the same transaction that deletes the rows. Both lock the
 folder, groups and lanes before collecting their addresses. The existing stopped-writers
 content-store sweep reclaims eligible objects from the shared CAS while
 preserving objects that another live record or its manifest still references.

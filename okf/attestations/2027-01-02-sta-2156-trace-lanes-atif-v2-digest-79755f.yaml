@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2156"
+  at: "2027-01-02T07:42:10.982120Z"
+  kind: reread
+  status: pass
+  method: "Read the changed schema and retention paragraphs against TraceLane, the Alembic revision, and digest discovery in content_store_sweep.py. Compared the deletion paragraph with _remember_group_roots and its callers. Other sections were outside this check."
+  details: "Documented the nullable ATIF v2 lane manifest digest and its discovery as a live CAS root."
