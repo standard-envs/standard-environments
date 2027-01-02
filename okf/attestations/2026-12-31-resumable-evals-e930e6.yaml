@@ -228,3 +228,10 @@
   status: pass
   method: "Review round 14: read the Tests paragraph against tests/ (111 unmarked, 27 docker-marked). The rest of the note was not re-read."
   details: "Plain test count 111."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T00:20:06.202991Z"
+  kind: reread
+  status: pass
+  method: "Review round 15: read the Tests paragraph against tests/ (112 unmarked, 27 docker-marked). The rest of the note was not re-read."
+  details: "Plain test count 112."

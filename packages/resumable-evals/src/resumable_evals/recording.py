@@ -68,11 +68,18 @@ class Recording:
         """Append an event and fsync it before returning."""
         event = Event(len(self.events), step, kind, request, response, meta)
         line = json.dumps(asdict(event), separators=(",", ":"), sort_keys=True) + "\n"
+        new = [d for d in (self.path, *self.path.parents) if not d.exists()]
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("ab") as f:
             f.write(line.encode())
             f.flush()
             os.fsync(f.fileno())
+        for d in new:  # a created entry survives a crash only once its directory syncs
+            fd = os.open(d.parent, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         self.events.append(event)
         return event
 
