@@ -4,7 +4,7 @@ title: "ADR-0131: HeroUI v3's default theme supplies the app's neutral colors"
 description: "Our color names alias HeroUI's variables on every theme element, and globals.css sets only the colors we change, so light and dark are flat, neutral and readable."
 resource: "web/src/app/globals.css"
 tags: [adr, frontend, design, theme, accessibility]
-timestamp: "2027-01-01"
+timestamp: "2027-01-02"
 status: stable
 sources:
   - "web/src/app/globals.css"
@@ -41,7 +41,9 @@ Design & Navigation Refresh Plan (HeroUI v3)" on 2027-01-01, with HeroUI's near-
    text colors, source code colors, a soft blue for secondary buttons (`--action-soft`), a table row
    hover that keeps links readable (`--row-hover`), and a blue and a red dark enough for a white label.
    HeroUI's own are 3.59:1 (blue) and 3.48:1 (light red), under the 4.5:1 WCAG AA asks for. Hover on
-   the blue and red darkens, where HeroUI lightens.
+   the blue and red darkens, where HeroUI lightens. We also set colors HeroUI has no name for: the
+   scrim, the entity and chart palettes, and the EDD whiteboard's note paper and edge
+   (`--note-paper`, `--note-edge`, STA-2214).
 4. **Fill and text take different shades.** `bg-accent` and `bg-danger` are the solid fills.
    `text-accent` and `text-danger` read `--accent-soft-foreground` and `--err`, through
    `--text-color-*` in `@theme`. CSS that colors text or icons uses those variables directly.

@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0131-heroui-v3-neutral-tokens.md"
+  by: "claude/sta-2214-edd-ui-2-canvas"
+  at: "2027-01-02T12:01:36.704575Z"
+  kind: reread
+  status: pass
+  method: "Read the note and web/src/app/globals.css in full; checked its claims against globals.css, ui/button.tsx lines 1-45, theme-contrast.test.ts, and data-theme in layout.tsx, global-error.tsx and motion/src/root.tsx. Not recomputed: the 3.59:1 and 3.48:1 ratios. Not read in full: DESIGN.md, docs-surface.module.css."
+  details: "Decision 3 now names the colors HeroUI has no name for, including --note-paper and --note-edge."
