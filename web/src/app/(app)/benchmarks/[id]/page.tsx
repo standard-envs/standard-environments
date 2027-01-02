@@ -1,7 +1,18 @@
+import type { Metadata } from "next";
+
 import { viewFrom } from "@/lib/benchmark-views";
 
 import { BenchmarkDetail } from "./benchmark-detail";
 import { catalogViews } from "./catalog-views";
+
+/** Use the lowercased benchmark slug until the client fetches its full title. */
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  return { title: (await params).id.toLowerCase() };
+}
 
 export default async function BenchmarkDetailPage({
   params,

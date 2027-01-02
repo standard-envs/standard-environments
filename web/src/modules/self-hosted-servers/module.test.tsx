@@ -1107,3 +1107,9 @@ it.each([false, true])("discards loaded or pending history when owner authority 
   expect(screen.queryByText("former owner history")).not.toBeInTheDocument();
   expect(replacement).not.toHaveBeenCalled();
 });
+
+it("wraps the Self-hosted servers header so Add server stays reachable on narrow viewports", () => {
+  renderModule([endpoint()]);
+  const addButton = screen.getByRole("button", { name: "+ Add server" });
+  expect(addButton.closest("header")).toHaveClass("flex-wrap");
+});

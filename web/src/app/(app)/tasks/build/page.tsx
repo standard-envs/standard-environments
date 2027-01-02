@@ -5,11 +5,13 @@ import { BUILDER } from "@/components/task-qa/builder";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { useChatAccess } from "@/data/chat-access";
 import { useIdentity } from "@/lib/identity";
+import { useDocumentTitle } from "@/lib/page-title";
 
 /** The builder chat, on its own page because it starts with no selection. */
 export default function BuildBenchmarkPage() {
   const { capabilities } = useIdentity();
   const access = useChatAccess(BUILDER.name);
+  useDocumentTitle("Build with agent");
   if (!capabilities.canWrite) {
     return <p role="alert" className="p-6 text-sm text-warn">The benchmark builder needs an account that can create benchmarks.</p>;
   }

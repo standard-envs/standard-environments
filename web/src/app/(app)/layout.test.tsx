@@ -33,6 +33,14 @@ it("asks crawlers to leave private pages and links out of search", /** Check the
   expect(await import("./layout")).toMatchObject({ metadata: { robots: { index: false, follow: false } } });
 });
 
+it("sets the app title template with the em-dash separator matching public docs", /** Ensure app routes get suffixed titles without double-suffixing /docs. */ async () => {
+  const { metadata } = await import("./layout");
+  expect(metadata.title).toEqual({
+    default: "Standard Environments",
+    template: "%s — Standard Environments",
+  });
+});
+
 it("renders a signed-in user with their own identity", async () => {
   vi.mocked(authenticatedIdentity).mockResolvedValue(alice);
   const layout = await renderLayout();

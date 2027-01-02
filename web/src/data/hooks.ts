@@ -1840,6 +1840,7 @@ export interface Workspace {
   recordedTrial?: Pick<Awaited<ReturnType<typeof api.fetchApiTrial>>, "trial_id" | "redacted" | "team_members">;
   isLoading: boolean;
   error: Error | null;
+  refetch?: () => void;
   resources: ResourceEnvelope;
   actions: ActionEnvelope;
 }
@@ -2356,11 +2357,22 @@ export function useWorkspace(
   );
 
   const taskQueries = authoringMode ? [authoring] : liveWorkspace ? [previewWorkspace] : [task, criteria];
+  const liveRefetchBlocked = !authoringMode && liveWorkspace && taskReauthorizing;
   return {
     transcriptRead,
     recordedTrial: recordedDetail.isSuccess ? recordedDetail.data : undefined,
     isLoading: taskQueries.some((query) => query.isPending && query.fetchStatus !== "idle") || taskReauthorizing && !previewWorkspace.error,
     error: (authoringMode ? authoring.error : liveWorkspace ? previewWorkspace.error : task.error) as Error | null,
+    refetch: liveRefetchBlocked
+      ? undefined
+      : /** Re-read the active task workspace query after a load failure. */ () => {
+          if (authoringMode) void authoring.refetch();
+          else if (liveWorkspace) void previewWorkspace.refetch();
+          else {
+            void task.refetch();
+            void criteria.refetch();
+          }
+        },
     resources,
     actions,
   };

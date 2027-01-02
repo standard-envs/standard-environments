@@ -6,6 +6,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 
 import { pushPullRequest, type PromptPullRequest } from "@/data/prompt-workspaces-client";
 import { connectGithub, githubStart, type GithubConnection } from "@/data/repo-sources-client";
+import { useDocumentTitle } from "@/lib/page-title";
 
 import {
   GITHUB_CONNECTION_ACK,
@@ -37,7 +38,9 @@ function GithubReturn() {
   const code = params.get("code");
   const state = params.get("state");
   const [tag, benchmarkId = ""] = (state ?? "").split(".");
-  if (tag !== "pr" || !code || !state) return <GithubCallback />;
+  const isPrReturn = tag === "pr" && Boolean(code) && Boolean(state);
+  useDocumentTitle(isPrReturn ? "Pull request" : "Connect GitHub");
+  if (!isPrReturn || !code || !state) return <GithubCallback />;
   if (!UUID.test(benchmarkId)) {
     return (
       <p role="alert" className="mx-auto max-w-3xl p-6 text-[12.5px] text-warn">

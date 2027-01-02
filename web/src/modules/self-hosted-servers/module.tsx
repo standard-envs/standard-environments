@@ -165,7 +165,7 @@ export default function SelfHostedServers({
 
   return (
     <div data-docs-target="settings-credentials-endpoints" tabIndex={-1}>
-      <header className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
+      <header className="flex flex-wrap items-center gap-2.5 border-b border-border-soft px-3 py-3">
         <span className="section-label">Self-hosted servers</span>
         <Chip>{live.length}</Chip>
         <div className="flex-1" />

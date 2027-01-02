@@ -32,6 +32,7 @@ import {
 } from "@/data/traces-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useDocumentTitle } from "@/lib/page-title";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { tasksSectionHref } from "../../tasks-sections";
@@ -52,10 +53,14 @@ function StartRefinementLink({ workflowId }: { workflowId: string }) {
 }
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */
-export function WorkflowFolder({ workflowId, requireRefinement = true, children }: {
+export function WorkflowFolder({ workflowId, requireRefinement = true, fallbackTitle, titleSuffix, children }: {
   workflowId: string;
   /** When true (default), answers not found if the refinement service is not configured. */
   requireRefinement?: boolean;
+  /** Fallback browser tab title while the folder loads or fails to load. */
+  fallbackTitle?: string;
+  /** Optional suffix appended to the loaded folder name in the browser tab title. */
+  titleSuffix?: string;
   /** Given the folder, who reads it, and what to say when a later read of it failed. */
   children: (folder: TraceFolderDetail, userId: string, failed: ReactNode) => ReactNode;
 }) {
@@ -72,6 +77,11 @@ export function WorkflowFolder({ workflowId, requireRefinement = true, children 
   });
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
   const data = refused ? undefined : folder.data;
+  const syncTitle = fallbackTitle !== undefined || titleSuffix !== undefined;
+  useDocumentTitle(
+    syncTitle && data?.name ? (titleSuffix ? `${data.name} — ${titleSuffix}` : data.name) : undefined,
+    syncTitle ? fallbackTitle : undefined,
+  );
   useFollowPlugins(data?.owner_id === identity.userId);
   const retry = () => void folder.refetch();
   // The app shell clips what overflows, so every state scrolls in here.
@@ -104,7 +114,12 @@ export function WorkflowFolder({ workflowId, requireRefinement = true, children 
 export function WorkflowPageView({ workflowId, log = false }: { workflowId: string; log?: boolean }) {
   const canonicalId = canonicalUuid(workflowId);
   return (
-    <WorkflowFolder workflowId={canonicalId} requireRefinement={log}>
+    <WorkflowFolder
+      workflowId={canonicalId}
+      requireRefinement={log}
+      fallbackTitle={log ? "Workflow log" : "Workflow"}
+      titleSuffix={log ? "Event log" : undefined}
+    >
       {(folder, userId, failed) => {
         const id = folder.folder_id;
         const owned = folder.owner_id === userId;

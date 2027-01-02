@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
+
 import { ForkComparisonSurface } from "./surface";
+
+export const metadata: Metadata = { title: "Compare draft" };
 
 export default async function ForkComparisonPage({
   params,

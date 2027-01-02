@@ -1,5 +1,9 @@
+import type { Metadata } from "next";
+
 import { canonicalUuid } from "../../../../workflow-addresses";
 import { EvalFormView } from "./eval-form";
+
+export const metadata: Metadata = { title: "Round eval" };
 
 /** The page that starts an eval of one refinement round, or builds from a saved map. */
 export default async function EvalFormPage({

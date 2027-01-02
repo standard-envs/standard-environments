@@ -11,8 +11,12 @@ import { ViewerQueryClient } from "@/lib/viewer-cache";
 import { workosEnabled } from "@/lib/auth-config";
 import { authenticatedIdentity, IdentityUnavailableError } from "@/lib/auth-session";
 import { EARLY_MINT_SCRIPT, viewerScope } from "@/lib/early-mint";
+import { SITE_NAME } from "@/lib/site";
 
-export const metadata: Metadata = { robots: { index: false, follow: false } };
+export const metadata: Metadata = {
+  title: { default: SITE_NAME, template: `%s — ${SITE_NAME}` },
+  robots: { index: false, follow: false },
+};
 
 /** Keep one authenticated route tree; capabilities gate its pages (SPEC §6.2). */
 export default async function AppLayout({ children }: { children: ReactNode }) {

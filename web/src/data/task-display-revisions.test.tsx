@@ -161,3 +161,35 @@ it("masks the first render of a second withdrawal even when its provider marker 
   expect(seen[0]).toBeUndefined();
   await waitFor(() => expect(hook.result.current.resources.task?.id).toBe(TASK));
 });
+
+it("omits refetch while a revocation withdrawal is reauthorizing, even after a prior error", async () => {
+  const { Wrapper } = browserCache();
+  const read = vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockRejectedValueOnce(new Error("offline"));
+  const seenRefetch: (boolean)[] = [];
+  const hook = renderHook(() => {
+    const current = useWorkspace(TASK, undefined, intents, USER);
+    seenRefetch.push(current.refetch !== undefined);
+    return current;
+  }, { wrapper: Wrapper });
+  await waitFor(() => expect(hook.result.current.error?.message).toBe("offline"));
+  expect(hook.result.current.refetch).toBeTypeOf("function");
+
+  seenRefetch.length = 0;
+  replica.row = { zeroReadRevokedAt: Date.now() };
+  hook.rerender();
+  expect(seenRefetch[0]).toBe(false);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("ignores manual refetch while a revocation withdrawal is reauthorizing", async () => {
+  const { Wrapper } = browserCache();
+  const read = vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockImplementation(() => new Promise(() => undefined));
+  replica.row = { zeroReadRevokedAt: Date.now() };
+  const hook = renderHook(() => useWorkspace(TASK, undefined, intents, USER), { wrapper: Wrapper });
+  expect(read).toHaveBeenCalledTimes(0);
+  expect(hook.result.current.refetch).toBeUndefined();
+  act(() => {
+    hook.result.current.refetch?.();
+  });
+  expect(read).toHaveBeenCalledTimes(0);
+});

@@ -18,7 +18,7 @@ import type { WorkflowLane, WorkflowRun } from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
-import { WorkflowPageView } from "./workflow-page";
+import { WorkflowFolder, WorkflowPageView } from "./workflow-page";
 
 /** The plugin cards the reader is shown as the app's live rows hold them. */
 const live = vi.hoisted(() => ({ cards: undefined as object[] | undefined, picks: undefined as object[] | undefined }));
@@ -889,4 +889,36 @@ it("puts Start a refinement in the L2 workflow header and hides the empty Custom
     `/tasks/workflows/${WF}/refine`,
   );
   await waitFor(() => expect(screen.queryByRole("region", { name: "Custom refinements" })).toBeNull());
+});
+
+it("preserves the route title for nested WorkflowFolder callers that do not opt in", async () => {
+  app({ setUp: false, lanes: [laneRow("mac", 1)] });
+  service();
+  document.title = "Workflow settings — Standard Environments";
+  const { Wrapper } = liveWrapper();
+  render(
+    <WorkflowFolder workflowId={WF} requireRefinement={false}>
+      {(folder) => <p>{folder.name}</p>}
+    </WorkflowFolder>,
+    { wrapper: Wrapper },
+  );
+
+  expect(await screen.findByText("Refactors")).toBeInTheDocument();
+  expect(document.title).toBe("Workflow settings — Standard Environments");
+});
+
+it("syncs document.title for WorkflowFolder callers that opt in with fallbackTitle or titleSuffix", async () => {
+  app({ setUp: false, lanes: [laneRow("mac", 1)] });
+  service();
+  document.title = "";
+  const { Wrapper } = liveWrapper();
+  render(
+    <WorkflowFolder workflowId={WF} requireRefinement={false} fallbackTitle="Workflow log" titleSuffix="Event log">
+      {(folder) => <p>{folder.name}</p>}
+    </WorkflowFolder>,
+    { wrapper: Wrapper },
+  );
+
+  expect(await screen.findByText("Refactors")).toBeInTheDocument();
+  await waitFor(() => expect(document.title).toBe("Refactors — Event log — Standard Environments"));
 });

@@ -28,6 +28,7 @@ import {
 import { OutputLinkBoundary, OutputsReadError, OutputsReadPending, TrialOutputs, listsOutputs } from "@/components/trial-outputs";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -51,7 +52,7 @@ import {
 } from "@/data/authoring-client";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { HarborChecks } from "@/components/harbor-checks";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
@@ -66,6 +67,7 @@ import type { RunLaunchRequest } from "@/data/run-setup";
 import { useIdentity } from "@/lib/identity";
 import { canForkTask } from "@/lib/task-forks";
 import { useMarkContent } from "@/lib/page-reads";
+import { useDocumentTitle } from "@/lib/page-title";
 import { useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
 import type { TaskSection } from "@/lib/task-links";
@@ -232,7 +234,7 @@ export function Workbench({
     }),
     [run.job?.environment, run.job?.lastError, run.job?.id, severalTrials],
   );
-  const { resources, actions, isLoading, error, transcriptRead, recordedTrial } = useWorkspace(
+  const { resources, actions, isLoading, error, transcriptRead, recordedTrial, refetch } = useWorkspace(
     taskId,
     activeTrial,
     intents,
@@ -278,6 +280,7 @@ export function Workbench({
   useEffect(() => () => tomlSaveController.current?.abort(), []);
   const [draftError, setDraftError] = useState<string | null>(null);
   const task = resources.task;
+  useDocumentTitle(task?.name, "Task");
   const people = usePersonNames(task ? [task.org] : []);
   const taskRunRefusal = task?.canRun === false ? "You do not have permission to run this task." : null;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
@@ -451,9 +454,22 @@ export function Workbench({
 
   if (error) {
     return (
-      <p className="p-4 font-mono text-[12px] text-err">
-        Failed to load task: {error.message}
-      </p>
+      <div role="alert" className="mx-auto flex max-w-lg flex-col gap-3 p-6">
+        <h1 className="text-[18px] font-semibold tracking-tight text-err">Failed to load task</h1>
+        <p className="text-[13.5px] leading-relaxed text-muted">
+          {error.message || "The task workspace could not be loaded."}
+        </p>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {refetch ? (
+            <Button type="button" onClick={refetch}>
+              Retry
+            </Button>
+          ) : null}
+          <Link href="/tasks" className={buttonVariants({ variant: "ghost" })}>
+            Back to tasks
+          </Link>
+        </div>
+      </div>
     );
   }
 

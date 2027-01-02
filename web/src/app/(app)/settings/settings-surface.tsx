@@ -2,6 +2,7 @@
 
 import { settingsDocsTarget } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
+import { useDocumentTitle } from "@/lib/page-title";
 
 import { Activity } from "./activity";
 import { ApiKeys } from "./api-keys";
@@ -103,6 +104,7 @@ export function SettingsSurface({
   const { capabilities } = useIdentity();
   const resolvedSection = settingsSectionFrom(section);
   const current = SETTINGS_SECTIONS.find(/** Match the active section metadata. */ (each) => each.id === resolvedSection);
+  useDocumentTitle(current?.label);
   const allowed = current ? sectionVisibleTo(current.audience, capabilities) : false;
   const activeTarget = current ? settingsDocsTarget(current.id) : undefined;
   let panel: React.ReactNode = null;

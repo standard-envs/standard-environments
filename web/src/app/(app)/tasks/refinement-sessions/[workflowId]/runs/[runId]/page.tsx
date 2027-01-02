@@ -1,5 +1,9 @@
+import type { Metadata } from "next";
+
 import { canonicalUuid } from "../../../../workflows/workflow-addresses";
 import { WorkflowRunView } from "../../../../workflows/[workflowId]/runs/[runId]/workflow-run";
+
+export const metadata: Metadata = { title: "Collected run" };
 
 /** One run collected of somebody's refinement job, for the admins. */
 export default async function CollectedRunPage({

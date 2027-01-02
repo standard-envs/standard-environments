@@ -1,6 +1,10 @@
+import type { Metadata } from "next";
+
 import { CUSTOM_BENCHMARK_VIEWS, viewFrom } from "@/lib/benchmark-views";
 
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
+
+export const metadata: Metadata = { title: "Custom benchmark" };
 
 /** One of the caller's custom benchmarks, opening on its tasks or, with `?view=runs`, its runs. */
 export default async function CustomBenchmarkPage({
