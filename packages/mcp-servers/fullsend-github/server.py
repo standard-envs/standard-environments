@@ -121,7 +121,8 @@ TOOLS = (
     Tool(
         name="update_pull_request",
         route="PATCH /pulls/{pull_number}",
-        optional="title body state base draft",
+        # Fullsend retains reviews when the base changes. Use a new PR instead.
+        optional="title body state draft",
     ),
     Tool(
         name="get_pull_request_files",

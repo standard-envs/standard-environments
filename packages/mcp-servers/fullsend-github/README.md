@@ -103,6 +103,10 @@ Use `create_branch` first for a new work branch. The adapter checks the
 branch name and protection before writing. Keep branch policy stable during
 writes and restrict direct service access separately.
 
+Choose the target `base` when calling `create_pull_request`. To change the
+target, open a new PR and request fresh reviews. The adapter rejects `base`
+in `update_pull_request` because Fullsend retains reviews after retargeting.
+
 Use `merge_pull_request` with `expected_head_sha`. After the permission
 check, the adapter compares the supplied SHA with the PR's reported head.
 When stale dismissal is enabled, it counts approvals at that SHA using each

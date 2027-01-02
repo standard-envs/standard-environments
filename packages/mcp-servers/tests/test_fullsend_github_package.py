@@ -212,6 +212,7 @@ class Fullsend:
             "required_approving_review_count": 1,
         }
         self.reviews = [{"state": "APPROVED", "commit_id": HEAD, "user": {"id": 8}}]
+        self.base = "main"
         self.merged = None
         self.protected = True
 
@@ -241,6 +242,9 @@ class Fullsend:
 
     def route(self, method, path, body):
         """Apply writes and serve paginated reviews."""
+        if method == "PATCH" and path == "/pulls/7":
+            self.base = body.get("base", self.base)
+            return {"base": {"ref": self.base}}
         if method == "PUT" and path == "/contents/a":
             return {"branch": body.get("branch", "main")}
         if method == "PUT" and path == "/pulls/7/merge":
@@ -256,7 +260,7 @@ class Fullsend:
         if path == "/collaborators/tester/permission":
             return {"permission": self.permission}
         if path == "/pulls/7":
-            return {"head": {"sha": HEAD}, "base": {"ref": "main"}}
+            return {"head": {"sha": HEAD}, "base": {"ref": self.base}}
         if path == "/branches/main/protection":
             return {"required_pull_request_reviews": self.rule} if self.rule else 404
         if path == "/branches/main":
@@ -470,7 +474,6 @@ def test_non_object_fields(server, field, invalid):
         ("create_pull_request_review_comment", PULL | {"path": "a", "body": "Note"}),
         ("create_pull_request_review", PULL | {"event": "APPROVE"}),
         ("update_pull_request", PULL | {"state": "closed"}),
-        ("update_pull_request", PULL | {"base": "release"}),
         ("dismiss_pull_request_review", PULL | {"review_id": 3, "message": "Resolved"}),
         ("create_check_run", REPO | {"head_sha": HEAD, "name": "build"}),
         ("create_commit_status", REPO | {"sha": HEAD, "state": "success"}),
@@ -549,3 +552,19 @@ def test_duplicate_login(tmp_path, role, monkeypatch, capsys):
     assert error.value.code == 2
     assert "once" in capsys.readouterr().err
     assert not seeded and not output.exists()
+
+
+def test_pull_request_base_is_fixed(server, service):
+    """An approved pull request keeps its original target even for writers."""
+    result = server.call_tool("update_pull_request", PULL | {"base": "release"})
+    assert result["isError"] and service.base == "main"
+    assert (
+        "base"
+        not in server.BY_NAME["update_pull_request"].listing()["inputSchema"][
+            "properties"
+        ]
+    )
+    assert (
+        "base"
+        in server.BY_NAME["create_pull_request"].listing()["inputSchema"]["required"]
+    )
