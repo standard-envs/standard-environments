@@ -461,4 +461,18 @@ describe("GitHub callback", () => {
     );
     expect(open).not.toHaveBeenCalled();
   });
+
+  it("sets the Connect GitHub title when a PR state returns without a code", async () => {
+    search.value = new URLSearchParams(
+      "error=access_denied&state=pr.9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11.abc",
+    );
+    document.title = "";
+
+    render(<GithubCallbackPage />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Connect GitHub repositories" }),
+    ).toBeInTheDocument();
+    expect(document.title).toBe("Connect GitHub — Standard Environments");
+  });
 });

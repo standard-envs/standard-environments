@@ -77,7 +77,11 @@ export function WorkflowFolder({ workflowId, requireRefinement = true, fallbackT
   });
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
   const data = refused ? undefined : folder.data;
-  useDocumentTitle(data?.name ? (titleSuffix ? `${data.name} — ${titleSuffix}` : data.name) : undefined, fallbackTitle);
+  const syncTitle = fallbackTitle !== undefined || titleSuffix !== undefined;
+  useDocumentTitle(
+    syncTitle && data?.name ? (titleSuffix ? `${data.name} — ${titleSuffix}` : data.name) : undefined,
+    syncTitle ? fallbackTitle : undefined,
+  );
   useFollowPlugins(data?.owner_id === identity.userId);
   const retry = () => void folder.refetch();
   // The app shell clips what overflows, so every state scrolls in here.

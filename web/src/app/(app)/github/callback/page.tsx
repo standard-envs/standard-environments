@@ -38,8 +38,9 @@ function GithubReturn() {
   const code = params.get("code");
   const state = params.get("state");
   const [tag, benchmarkId = ""] = (state ?? "").split(".");
-  useDocumentTitle(tag === "pr" ? "Pull request" : "Connect GitHub");
-  if (tag !== "pr" || !code || !state) return <GithubCallback />;
+  const isPrReturn = tag === "pr" && Boolean(code) && Boolean(state);
+  useDocumentTitle(isPrReturn ? "Pull request" : "Connect GitHub");
+  if (!isPrReturn || !code || !state) return <GithubCallback />;
   if (!UUID.test(benchmarkId)) {
     return (
       <p role="alert" className="mx-auto max-w-3xl p-6 text-[12.5px] text-warn">

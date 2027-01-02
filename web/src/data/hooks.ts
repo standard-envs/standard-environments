@@ -2357,20 +2357,22 @@ export function useWorkspace(
   );
 
   const taskQueries = authoringMode ? [authoring] : liveWorkspace ? [previewWorkspace] : [task, criteria];
+  const liveRefetchBlocked = !authoringMode && liveWorkspace && taskReauthorizing;
   return {
     transcriptRead,
     recordedTrial: recordedDetail.isSuccess ? recordedDetail.data : undefined,
     isLoading: taskQueries.some((query) => query.isPending && query.fetchStatus !== "idle") || taskReauthorizing && !previewWorkspace.error,
     error: (authoringMode ? authoring.error : liveWorkspace ? previewWorkspace.error : task.error) as Error | null,
-    refetch: /** Re-read the active task workspace query after a load failure. */ () => {
-      if (authoringMode) void authoring.refetch();
-      else if (liveWorkspace) {
-        if (!taskReauthorizing) void previewWorkspace.refetch();
-      } else {
-        void task.refetch();
-        void criteria.refetch();
-      }
-    },
+    refetch: liveRefetchBlocked
+      ? undefined
+      : /** Re-read the active task workspace query after a load failure. */ () => {
+          if (authoringMode) void authoring.refetch();
+          else if (liveWorkspace) void previewWorkspace.refetch();
+          else {
+            void task.refetch();
+            void criteria.refetch();
+          }
+        },
     resources,
     actions,
   };
