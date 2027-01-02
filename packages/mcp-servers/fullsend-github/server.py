@@ -46,6 +46,7 @@ class Tool:
     route: str
     required: str = ""
     optional: str = ""
+    admin_only: bool = False
 
     def listing(self) -> Schema:
         """Expose repository and route parameters alongside body or query fields."""
@@ -165,12 +166,14 @@ TOOLS = (
     ),
     Tool(
         name="create_check_run",
+        admin_only=True,
         route="POST /check-runs",
         required="name head_sha",
         optional="status conclusion details_url output external_id",
     ),
     Tool(
         name="create_commit_status",
+        admin_only=True,
         route="POST /statuses/{sha}",
         required="state",
         optional="context description target_url",
@@ -300,11 +303,11 @@ def authorize_write(tool: Tool, repo: str, path: str, params: Schema) -> None:
     user = request("GET", "/user")
     login = segment(user["login"])
     access = request("GET", f"{repo}/collaborators/{login}/permission")
-    if user.get("site_admin") is not True and access["permission"] not in {
-        "admin",
-        "write",
-    }:
+    admin = user.get("site_admin") is True or access["permission"] == "admin"
+    if not admin and access["permission"] != "write":
         raise AdapterError("This tool requires write permission")
+    if tool.admin_only and not admin:
+        raise AdapterError("Publishing CI results requires admin permission")
 
     if tool.name == "create_or_update_file":
         # Fullsend's contents endpoint does not enforce branch protection.

@@ -56,6 +56,12 @@ each write the adapter checks for repository write or admin permission or
 site admin status. This policy applies to MCP calls. Restrict direct access
 to Fullsend separately.
 
+To publish CI results with `create_check_run` or `create_commit_status`,
+provision a separate trusted CI or operator identity with repository admin
+permission or site admin status. Keep its token out of agent environments.
+Bootstrap grants neither role to trial seats. Writers can inspect results
+with `get_pull_request_checks`.
+
 After a failed seed or between trials,
 stop Fullsend and start with a new data directory and new token file.
 There is no HTTP reset.

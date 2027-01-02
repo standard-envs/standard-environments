@@ -76,6 +76,7 @@ def test_archive():
     metadata = describe(files)
     assert set(metadata.tool_names) == TOOLS
     assert metadata.license == "Apache-2.0"
+    assert b"END OF TERMS AND CONDITIONS" in files["LICENSE"]
     assert "GitHub" in (metadata.description or "")
     source = b"\n".join(files.values()).replace(
         b"344fa29825afc4cd8ef5804a55d1647804436fe7", b""
@@ -213,6 +214,7 @@ class Fullsend:
         }
         self.reviews = [{"state": "APPROVED", "commit_id": HEAD, "user": {"id": 8}}]
         self.base = "main"
+        self.published = []
         self.merged = None
         self.protected = True
 
@@ -242,6 +244,9 @@ class Fullsend:
 
     def route(self, method, path, body):
         """Apply writes and serve paginated reviews."""
+        if method == "POST" and path in {"/check-runs", f"/statuses/{HEAD}"}:
+            self.published.append(body)
+            return {"id": len(self.published)}
         if method == "PATCH" and path == "/pulls/7":
             self.base = body.get("base", self.base)
             return {"base": {"ref": self.base}}
@@ -475,8 +480,6 @@ def test_non_object_fields(server, field, invalid):
         ("create_pull_request_review", PULL | {"event": "APPROVE"}),
         ("update_pull_request", PULL | {"state": "closed"}),
         ("dismiss_pull_request_review", PULL | {"review_id": 3, "message": "Resolved"}),
-        ("create_check_run", REPO | {"head_sha": HEAD, "name": "build"}),
-        ("create_commit_status", REPO | {"sha": HEAD, "state": "success"}),
     ],
 )
 def test_repository_write_access(server, service, monkeypatch, tool, arguments):
@@ -541,6 +544,7 @@ def test_duplicate_login(tmp_path, role, monkeypatch, capsys):
     seeded: list[tuple] = []
 
     def seed(*args):
+        """Record any attempt to provision duplicate logins."""
         seeded.append(args)
         return {}
 
@@ -568,3 +572,36 @@ def test_pull_request_base_is_fixed(server, service):
         "base"
         in server.BY_NAME["create_pull_request"].listing()["inputSchema"]["required"]
     )
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        (
+            "create_check_run",
+            REPO
+            | {
+                "head_sha": HEAD,
+                "name": "build",
+                "status": "completed",
+                "conclusion": "success",
+            },
+        ),
+        (
+            "create_commit_status",
+            REPO | {"sha": HEAD, "state": "success", "context": "build"},
+        ),
+    ],
+)
+def test_ci_publication(server, service, tool, arguments):
+    """Only repository or site administrators can publish CI results."""
+    for permission in ("read", "write"):
+        service.permission = permission
+        assert server.call_tool(tool, arguments)["isError"]
+        assert not service.published
+    service.permission = "admin"
+    assert not server.call_tool(tool, arguments)["isError"]
+    service.permission = "none"
+    service.admin = True
+    assert not server.call_tool(tool, arguments)["isError"]
+    assert len(service.published) == 2
