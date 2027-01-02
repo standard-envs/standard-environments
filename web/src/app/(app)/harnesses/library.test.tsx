@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
@@ -255,6 +255,28 @@ it.each(["import", "upload"])("recovers from a refused %s and allows retry", /**
   else await user.upload(screen.getByLabelText("Upload .tar.gz"), file);
   expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
   await waitFor(/** Wait for the previous save error to clear. */ () => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
+it("scopes private upload and import error alerts to the My harnesses tab without masking catalog errors", /** Verify F3 mutation errors stay inside My harnesses. */ async () => {
+  const user = userEvent.setup();
+  catalog.initialData = false;
+  catalog.fetch.mockRejectedValue(new Error("Catalog temporarily unavailable"));
+  const request = mutationResponse();
+  renderLibrary();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Catalog temporarily unavailable");
+  await user.click(screen.getByRole("tab", { name: "My harnesses" }));
+  await screen.findByRole("option", { name: "owner/harness" });
+  await user.upload(screen.getByLabelText("Upload .tar.gz"), new File(["archive"], "harness.tar.gz", { type: "application/gzip" }));
+  await act(/** Fail the upload request inside React updates. */ async () => request.complete(Response.json({ detail: "Source validation failed" }, { status: 422 })));
+  const minePanel = screen.getByRole("tabpanel", { name: "My harnesses" });
+  const uploadAlert = await within(minePanel).findByRole("alert");
+  expect(uploadAlert).toHaveTextContent("Source validation failed");
+
+  await user.click(screen.getByRole("tab", { name: "Library" }));
+  const alerts = await screen.findAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]).toHaveTextContent("Catalog temporarily unavailable");
+  expect(screen.queryByText("Source validation failed")).not.toBeInTheDocument();
 });
 
 it("shows an actionable error for malformed private-version metadata", /** Check malformed version metadata produces a visible error. */ async () => {

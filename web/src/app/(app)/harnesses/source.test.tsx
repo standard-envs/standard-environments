@@ -224,9 +224,52 @@ it("reports clipboard denial and lets the user retry copying", /** Verify visibl
   expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Copy" }));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Copied" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "Copied" })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Copy clone command" })).toBeVisible();
   expect(writeText).toHaveBeenNthCalledWith(1, "print(42)\n");
   expect(writeText).toHaveBeenNthCalledWith(2, "print(42)\n");
+});
+
+it("scopes clone copy feedback separately from file copy, clears on view or path change, and shows manual clone text on failure", /** Verify F2 clipboard scoping and clone failure recovery. */ async () => {
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText")
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("Clipboard access denied"));
+  vi.stubGlobal("fetch", vi.fn(/** Serve two files in original and one in adapter. */ async (url: string) => {
+    const req = new URL(url, "http://localhost");
+    const adapter = req.searchParams.get("view") === "adapter";
+    if (req.pathname.endsWith("/tree")) {
+      return Response.json({
+        kind: "github",
+        repository: "https://github.com/example/source",
+        revision: adapter ? "b".repeat(40) : "a".repeat(40),
+        paths: adapter ? ["adapter.py"] : ["src/main.py", "src/other.py"],
+        sizes: adapter ? { "adapter.py": 10 } : { "src/main.py": 10, "src/other.py": 10 },
+        entrypoints: [adapter ? "adapter.py" : "src/main.py"],
+        view: adapter ? "adapter" : "original",
+      });
+    }
+    return new Response("print(42)\n");
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  await user.click(await screen.findByRole("button", { name: "Copy clone command" }));
+  expect(screen.getAllByRole("button", { name: "Copied" })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
+  expect(writeText).toHaveBeenNthCalledWith(1, "git clone https://github.com/example/source.git");
+
+  await user.click(screen.getByRole("button", { name: /other\.py/ }));
+  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Copy clone command" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not copy. Copy manually: git clone https://github.com/example/source.git",
+  );
+  expect(screen.getByRole("alert")).not.toHaveTextContent("Raw / download");
+
+  await user.click(screen.getByRole("tab", { name: "Harbor adapter" }));
+  await screen.findByRole("button", { name: /adapter\.py/ });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
 });
 
 

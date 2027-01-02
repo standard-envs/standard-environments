@@ -86,8 +86,8 @@ export function HarnessSource({
   const view = chosen ?? defaultView;
   const [refresh, setRefresh] = useState(false);
   const [selected, setSelected] = useState<string | null>(initialPath);
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<{ kind: "clone" | "file"; key: string } | null>(null);
+  const [copyError, setCopyError] = useState<{ key: string; message: string } | null>(null);
   const external = !privateVersion && view === "original"
     ? safeHttpsUrl(harness?.upstreamUrl, ["github.com"]) : null;
   // The catalog's reason a view has no source here: shown as status, with no request that would fail.
@@ -182,6 +182,10 @@ export function HarnessSource({
   const [downloadError, setDownloadError] = useScopedDownloadError(
     `${privateVersion}:${name}:${view}:${displayedTree?.revision ?? ""}`,
   );
+  const copyScope = `${privateVersion}:${name}:${view}:${displayedTree?.revision ?? ""}:${path ?? ""}`;
+  const cloneCopied = copied?.kind === "clone" && copied.key === copyScope;
+  const fileCopied = copied?.kind === "file" && copied.key === copyScope;
+  const activeCopyError = copyError?.key === copyScope ? copyError.message : null;
   const installedSource = displayedTree?.kind === "harbor" || displayedTree?.kind === "ge";
   const repository = displayedTree?.repository.startsWith("https://github.com/")
     ? displayedTree.repository
@@ -189,21 +193,25 @@ export function HarnessSource({
   /** Keep the selected source and its immutable revision in the browser URL. */
   const selectFile = useCallback((path: string) => {
     setSelected(path);
-    setCopied(false);
+    setCopied(null);
     setCopyError(null);
     if (!privateVersion && tree.data) window.history.replaceState(
       null, "", `?${new URLSearchParams({ view, revision: tree.data.revision, path })}`,
     );
   }, [privateVersion, tree.data, view, setSelected, setCopied, setCopyError]);
-  /** Copy the exact displayed code or repository command. */
-  async function copy(value: string) {
-    setCopied(false);
+  /** Copy the exact displayed code or repository command for the current scope. */
+  async function copy(value: string, kind: "clone" | "file") {
+    const key = copyScope;
+    setCopied(null);
     setCopyError(null);
     try {
       await navigator.clipboard.writeText(value);
-      setCopied(true);
+      setCopied({ kind, key });
     } catch {
-      setCopyError("Could not copy. Try again or use Raw / download.");
+      const message = kind === "clone"
+        ? `Could not copy. Copy manually: ${value}`
+        : "Could not copy. Try again or use Raw / download.";
+      setCopyError({ key, message });
     }
   }
   useEffect(/** Sync the browser tab title once private version metadata loads. */ () => {
@@ -284,9 +292,9 @@ export function HarnessSource({
                     <Button
                       type="button"
                       variant="secondary"
-                      onClick={/** Copy the upstream repository clone command. */ () => void copy(`git clone ${repository}.git`)}
+                      onClick={/** Copy the upstream repository clone command. */ () => void copy(`git clone ${repository}.git`, "clone")}
                     >
-                      {copied ? "Copied" : "Copy clone command"}
+                      {cloneCopied ? "Copied" : "Copy clone command"}
                     </Button>
                   </>
                 )}
@@ -314,6 +322,8 @@ export function HarnessSource({
                       setSelected(null);
                       setRefresh(false);
                       setBaseline(null);
+                      setCopied(null);
+                      setCopyError(null);
                       window.history.replaceState(null, "", `?view=${tab}`);
                     }}
                     className={cn("min-h-7 py-1 text-[13px]", underlineTabClass(active))}
@@ -361,7 +371,7 @@ export function HarnessSource({
           </p>
         )}
         {downloadError && <p role="alert" className="text-sm text-err"><CreditRefusalText text={downloadError} /></p>}
-        {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
+        {activeCopyError && <p role="alert" className="text-sm text-warn">{activeCopyError}</p>}
         {version.error && <p role="alert">{version.error.message}</p>}
         {displayedView && tree.error && (
           <p
@@ -393,7 +403,7 @@ export function HarnessSource({
               tree={displayedTree} path={path} onSelect={selectFile}
               content={file.data} loading={file.isFetching} error={file.error}
               errorAction={renderArchiveDownload("Download archive")}
-              copied={copied} onCopy={copy}
+              copied={fileCopied} onCopy={/** Copy the open file preview contents. */ (value) => copy(value, "file")}
               rawUrl={path ? privateVersion
                 ? `${privateHarnessUrl(name, "file", path)}&raw=true`
                 : harnessFileUrl(name, view, displayedTree.revision, path, true)

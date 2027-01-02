@@ -229,9 +229,9 @@ export function HarnessLibrary() {
             className="w-full rounded-lg border border-field-border bg-panel px-3 py-1.5 text-sm text-text sm:ml-auto sm:w-64"
           />
         </div>
-        {(error || (!mine && catalog.error) || (mine && versions.error)) && (
+        {((!mine && catalog.error) || (mine && versions.error)) && (
           <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-warn">
-            <span>{error || (mine ? versions.error?.message : catalog.error?.message)}</span>
+            <span>{mine ? versions.error?.message : catalog.error?.message}</span>
             {!mine && catalog.error && (
               <Button
                 type="button"
@@ -321,6 +321,9 @@ export function HarnessLibrary() {
                   <p role="alert" className="w-full text-xs text-warn">{repositories.error.message}</p>
                 )}
               </div>
+              {error && (
+                <p role="alert" className="text-sm text-warn">{error}</p>
+              )}
             </section>
             {versions.isPending ? (
               <p role="status" className="text-sm text-muted">Loading your harnesses…</p>
