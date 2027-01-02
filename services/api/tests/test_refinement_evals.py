@@ -700,7 +700,7 @@ async def _put_refinement(
 
 
 async def test_owner_binds_and_clears_verified_state_pack_on_ended_run(
-    world: Presses,
+    world: Presses, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify pack manifest and connected repo before recording run eval inputs."""
     run_id = uuid4()
@@ -824,6 +824,17 @@ async def test_owner_binds_and_clears_verified_state_pack_on_ended_run(
     assert cleared.json()["sanitized_state_pack_revision"] is None
     assert cleared.json()["work_repository_id"] is None
     assert run.eval_inputs is None
+
+    # Unexpected handler failures return 500 with Cache-Control: no-store.
+    async def _explode(*_args: Any, **_kwargs: Any) -> Any:
+        """Simulate an unexpected persistence error inside the handler."""
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(refinement, "bind_run_eval_inputs", _explode)
+    crashed = await _put_refinement(world, OWNER, path, {"state_pack_id": None})
+    assert crashed.status_code == 500
+    assert crashed.text == "Internal Server Error"
+    assert crashed.headers["cache-control"] == "no-store"
 
 
 async def test_a_team_s_start_asks_to_map_it_with_the_builder_alone(

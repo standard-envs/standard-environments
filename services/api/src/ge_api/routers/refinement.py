@@ -4,6 +4,7 @@ and what the app keeps for it: credentials, databases (ADR-0092), staged setting
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Annotated, Any, Literal, Protocol
@@ -23,7 +24,7 @@ from fastapi import (
 )
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import (
     AliasChoices,
@@ -3016,6 +3017,9 @@ class EvalRole(BaseModel):
     credential_id: UUID | None = None
 
 
+_logger = logging.getLogger(__name__)
+
+
 class _NoStoreRoute(APIRoute):
     """Route class that attaches ``Cache-Control: no-store`` to every outcome."""
 
@@ -3048,6 +3052,17 @@ class _NoStoreRoute(APIRoute):
                             for err in jsonable_encoder(exc.errors())
                         ]
                     },
+                    headers={"Cache-Control": "no-store"},
+                )
+            except ClientDisconnect:
+                raise
+            except Exception:
+                _logger.exception(
+                    "Unhandled error in %s %s", request.method, request.url.path
+                )
+                return PlainTextResponse(
+                    "Internal Server Error",
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     headers={"Cache-Control": "no-store"},
                 )
             response.headers.setdefault("Cache-Control", "no-store")
