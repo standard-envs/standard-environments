@@ -8,7 +8,7 @@
       "origin": "benchmark_native",
       "description": "Direct Harbor loop policy with bounded turns and usage accounting; it uses Harbor shell execution when task MCP is absent, or a nonempty task-provided stdio MCP catalog when configured.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
-      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "upstream_revision": "888cfeef61d2b2244e9db2abd33d4241aa155c85",
       "source_paths": [
         "agents/runner/agents/loop_agent/main.py"
       ],
@@ -26,7 +26,7 @@
         "Configured model route"
       ],
       "evidence": [
-        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/888cfeef61d2b2244e9db2abd33d4241aa155c85/agents/runner/agents/loop_agent/main.py",
         "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
         "okf/agents/qualification-2026-09-10.md"
       ],
@@ -39,7 +39,7 @@
       "origin": "benchmark_native",
       "description": "Direct Harbor loop policy that truncates tool observations; it uses Harbor shell execution when task MCP is absent, or a nonempty task-provided stdio MCP catalog when configured.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
-      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "upstream_revision": "888cfeef61d2b2244e9db2abd33d4241aa155c85",
       "source_paths": [
         "agents/runner/agents/loop_truncated_tools_agent/main.py"
       ],
@@ -57,7 +57,7 @@
         "Configured model route"
       ],
       "evidence": [
-        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/888cfeef61d2b2244e9db2abd33d4241aa155c85/agents/runner/agents/loop_truncated_tools_agent/main.py",
         "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
         "okf/agents/qualification-2026-09-10.md"
       ],
@@ -70,7 +70,7 @@
       "origin": "benchmark_native",
       "description": "Direct Harbor ReAct Toolbelt policy with dynamic discovery, planning, context summarization and explicit final answers over a required nonempty task-provided stdio MCP catalog.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
-      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "upstream_revision": "888cfeef61d2b2244e9db2abd33d4241aa155c85",
       "source_paths": [
         "agents/runner/agents/react_toolbelt_agent/main.py",
         "agents/runner/agents/react_toolbelt_agent/tools.py",
@@ -90,9 +90,9 @@
         "Configured model route"
       ],
       "evidence": [
-        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py",
-        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py",
-        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/888cfeef61d2b2244e9db2abd33d4241aa155c85/agents/runner/agents/react_toolbelt_agent/main.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/888cfeef61d2b2244e9db2abd33d4241aa155c85/agents/runner/agents/react_toolbelt_agent/tools.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/888cfeef61d2b2244e9db2abd33d4241aa155c85/agents/runner/agents/react_toolbelt_agent/resum.py",
         "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
         "okf/agents/qualification-2026-09-10.md"
       ],
@@ -105,7 +105,7 @@
       "origin": "benchmark_native",
       "description": "Direct Harbor single-request Chat Completions policy that refuses task MCP and does not execute model-emitted tools.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
-      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "upstream_revision": "888cfeef61d2b2244e9db2abd33d4241aa155c85",
       "source_paths": [
         "agents/runner/agents/singleshot_agent/main.py"
       ],
@@ -123,7 +123,7 @@
         "Chat Completions-compatible model route"
       ],
       "evidence": [
-        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/888cfeef61d2b2244e9db2abd33d4241aa155c85/agents/runner/agents/singleshot_agent/main.py",
         "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
         "okf/agents/qualification-2026-09-10.md"
       ],
@@ -136,7 +136,7 @@
       "origin": "benchmark_native",
       "description": "Direct Harbor single-request Responses policy that refuses task MCP and records provider-hosted tool events without operating a local execution service.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
-      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "upstream_revision": "888cfeef61d2b2244e9db2abd33d4241aa155c85",
       "source_paths": [
         "agents/runner/agents/responses_agent/main.py",
         "agents/runner/agents/responses_agent/conversion.py"
@@ -155,8 +155,8 @@
         "Responses-compatible model route"
       ],
       "evidence": [
-        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py",
-        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/888cfeef61d2b2244e9db2abd33d4241aa155c85/agents/runner/agents/responses_agent/main.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/888cfeef61d2b2244e9db2abd33d4241aa155c85/agents/runner/agents/responses_agent/conversion.py",
         "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
         "okf/agents/qualification-2026-09-10.md"
       ],

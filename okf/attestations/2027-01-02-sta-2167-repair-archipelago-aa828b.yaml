@@ -1,0 +1,7 @@
+- note: "okf/agents/README.md"
+  by: "codex/sta-2167-repair-archipelago"
+  at: "2027-01-02T08:26:12.489157Z"
+  kind: reread
+  status: pass
+  method: "Read the added Archipelago revision sentence against custom_agents.py:62-105 and catalog.json:11,42,73,108,139; the unchanged text was not reverified."
+  details: "Distinguishes the retained port base from the updated catalog browsing revision."

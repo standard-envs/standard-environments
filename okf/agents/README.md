@@ -55,6 +55,8 @@ of fixture evidence.
 | APEX-SWE | `apex-swe-integration` |
 | EnterpriseBench | `enterprisebench-react` |
 
+The Archipelago port base remains `5782671c5bfefb154fd13210b21705feb29e38f0`, while its catalog browsing reference is `888cfeef61d2b2244e9db2abd33d4241aa155c85`.
+
 All twelve completed real-model Harbor trials on 2026-09-10; eight passed their
 chosen task and four completed execution but failed grading. See the
 [qualification record](qualification-2026-09-10.md), including unsuccessful runs.
