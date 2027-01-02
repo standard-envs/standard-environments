@@ -7,7 +7,10 @@ timestamp: "2027-01-01"
 tags: [adr, refinement, evaluations]
 sources:
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-catalog.tsx"
+  - "web/src/app/(app)/tasks/eval-planner/eval-planner-scope.tsx"
+  - "web/src/app/(app)/tasks/eval-planner/eval-planner-scope-input.ts"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-workspace.tsx"
+  - "web/src/app/(app)/tasks/eval-planner/eval-planner-writes.ts"
   - "web/src/data/eval-planner-client.ts"
   - "services/api/src/ge_api/routers/refinement_eval_planner.py"
   - "services/api/src/ge_api/routers/refinement_repo_scan.py"
@@ -18,6 +21,7 @@ related:
   - "okf/architectures/live-events.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-2117"
+  - "https://linear.app/standard-environments/issue/STA-2118"
   - "https://linear.app/standard-environments/issue/STA-2108"
   - "https://linear.app/standard-environments/issue/STA-2095"
   - "https://linear.app/standard-environments/issue/STA-2072"
@@ -85,10 +89,45 @@ The App Library and draft controls share the workspace's refinement status
 check. The standalone catalog checks availability when it mounts.
 
 Traces lists the owner's workflows and searches the selected workflow's recorded
-sessions. A selected session stays in the view until the workflow changes; it
-does not change the draft. Convert and Seeds display the selected draft's data.
+sessions. A selected session stays in the view until the workflow changes; only
+Add session changes the draft's scope. Convert and Seeds display the selected draft's data.
 Previews renders a brief, scaffold or gym for the selected draft and version.
 These three views prompt for a draft when none is selected.
+
+## Scope changes
+
+App Library, Plan, Traces and Convert share one tray of unapplied scope changes
+(STA-2118). It is kept per draft in the page, so a view or draft switch keeps
+it, and leaving the Planner or changing account drops it. Nothing is written
+until Apply scope. The standalone catalog offers no additions.
+
+A drag carries a private type whose value is a random UUID. The drop is taken
+only when the page that started the drag still shows that row, draft and
+version, and the payload holds no other type. The Add buttons make the same
+change. The App Library offers `mcp_servers` rows of the emulator, fake app and
+action library tiers, by the exact ID the service sent.
+
+Apply scope sends changed fields alone, and sends the saved goal again when the
+owner asks to infer from it. New apps go first in an update that names every
+saved component and connection by ID, because the service replaces graph
+membership. The scope follows only if that update returned the next
+version with the new components. If the scope then fails, the page keeps it due
+and sends it alone, or Discard drops it and leaves the components saved. Apps
+cannot be added while a saved row has a missing or repeated ID or a connection
+to a missing component.
+
+One write runs per draft at a time: scope, recompute, save or delete. Reload
+latest and Reload draft hold the draft the same way while they read. An
+uncertain reply offers the same request again. A newer version or a reused
+request keeps the changes and offers Reload latest, which carries them to the
+version read and drops choices for components that are gone. Until the newer
+version a refusal named is read, the page sends neither those changes nor a new
+recompute. When a staged app was saved elsewhere meanwhile, the owner's choice
+on that component wins, then the choice on the staged app, then In scope if it
+was left out. Each failed scope or recompute rereads the draft once. A failed
+recompute is kept per draft, and is neither shown nor repeated once that draft
+moves past the version it met. Recompute waits while the draft has unapplied
+scope changes.
 
 ## Rollout
 

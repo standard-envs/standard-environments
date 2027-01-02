@@ -13,6 +13,8 @@ export interface EvalPlannerConversionProps {
   plan: EvalPlan;
   onRecompute?: () => void;
   busy?: boolean;
+  /** Hold the recompute while another change to the draft is pending or unapplied. */
+  held?: boolean;
   onOpenBrief?: () => void;
 }
 
@@ -176,7 +178,7 @@ function parseConversion(raw: unknown) {
 
 /** Render the standalone Convert & Gaps view. The Planner shell owns mounting and actions. */
 export function EvalPlannerConversion({
-  plan, onRecompute, busy = false, onOpenBrief,
+  plan, onRecompute, busy = false, held = false, onOpenBrief,
 }: EvalPlannerConversionProps) {
   const [filter, setFilter] = useState<FilterKey>("all");
   const conversion = parseConversion(plan.conversion);
@@ -195,7 +197,7 @@ export function EvalPlannerConversion({
         <div className="flex flex-wrap items-center gap-2">
           {onOpenBrief ? <button type="button" className="button-secondary" onClick={onOpenBrief}>Open brief</button> : null}
           {onRecompute ? (
-            <button type="button" className={conversion ? "button-secondary" : "button-primary"} disabled={busy} onClick={onRecompute}>
+            <button type="button" className={conversion || held ? "button-secondary" : "button-primary"} disabled={busy || held} onClick={onRecompute}>
               {busy ? "Recomputing…" : "Recompute conversion"}
             </button>
           ) : null}
