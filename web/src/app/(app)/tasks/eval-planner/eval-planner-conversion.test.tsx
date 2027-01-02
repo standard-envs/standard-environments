@@ -670,3 +670,101 @@ it("hides Retry on 422 refusals, keeps convert-failed alerts visible after refre
   expect(screen.getByText(/Override saved, but gaps are out of date/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
 });
+
+it("renders full container notes, user-facing resolution labels, and human note label fallback", () => {
+  const plan = samplePlan(
+    sampleConversion({
+      human_notes: [
+        {
+          note_id: "note-label-only",
+          note_kind: "wiring",
+          label: "Wire local webhook",
+          text: "",
+          target_labels: ["CRM Sync"],
+        },
+        {
+          note_id: "note-target-only",
+          note_kind: "wiring",
+          label: "",
+          text: "",
+          target_labels: ["App Postgres"],
+        },
+      ],
+      items: [
+        conversionItem({
+          node_id: "app-db",
+          label: "App Postgres",
+          kind: "database",
+          resolution: "keep_real_container",
+          match_name: "postgres:16",
+          wiring_notes: ["Run postgres:16 on port 5432.", "Mount init.sql read-only."],
+          conflict_notes: ["Local version differs from prod 15."],
+          needs_agent_action: false,
+        }),
+        conversionItem({
+          node_id: "edge-proxy",
+          label: "Edge Proxy",
+          kind: "runtime_boundary",
+          resolution: "runtime_boundary",
+          match_name: "envoy",
+          wiring_notes: [],
+          conflict_notes: [],
+          summary: "Boundary summary fallback.",
+          needs_agent_action: false,
+        }),
+        conversionItem({
+          node_id: "github-api",
+          label: "GitHub API",
+          resolution: "reuse_emulator",
+          needs_agent_action: false,
+        }),
+        conversionItem({
+          node_id: "ci-runner",
+          label: "CI Runner",
+          resolution: "reuse_gym_component",
+          needs_agent_action: false,
+        }),
+        conversionItem({
+          node_id: "crm-sync",
+          label: "CRM Sync",
+          resolution: "build_new_fake",
+          needs_agent_action: true,
+        }),
+        conversionItem({
+          node_id: "stripe-fake",
+          label: "Stripe Fake",
+          resolution: "extend_existing_fake",
+          needs_agent_action: true,
+        }),
+      ],
+    }),
+  );
+
+  render(<EvalPlannerConversion plan={plan} />);
+
+  const contTable = screen.getByRole("table", { name: "Real / Ephemeral Containers & Runtime Boundaries" });
+  expect(within(contTable).getByText("Run postgres:16 on port 5432.")).toBeVisible();
+  expect(within(contTable).getByText("Mount init.sql read-only.")).toBeVisible();
+  expect(within(contTable).getByText("Local version differs from prod 15.")).toBeVisible();
+  expect(within(contTable).getByText("Boundary summary fallback.")).toBeVisible();
+  expect(within(contTable).getByText("Real container")).toBeVisible();
+  expect(within(contTable).getByText("Runtime boundary")).toBeVisible();
+  expect(within(contTable).queryByText("keep_real_container")).not.toBeInTheDocument();
+  expect(within(contTable).queryByText("runtime_boundary")).not.toBeInTheDocument();
+
+  const reusedTable = screen.getByRole("table", { name: "Reused Local Emulators & Gym Components" });
+  expect(within(reusedTable).getByText("Emulator")).toBeVisible();
+  expect(within(reusedTable).getByText("Gym component")).toBeVisible();
+  expect(within(reusedTable).queryByText("reuse_emulator")).not.toBeInTheDocument();
+  expect(within(reusedTable).queryByText("reuse_gym_component")).not.toBeInTheDocument();
+
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getByText("Build new fake")).toBeVisible();
+  expect(within(gapsTable).getByText("Extend fake")).toBeVisible();
+  expect(within(gapsTable).queryByText("build_new_fake")).not.toBeInTheDocument();
+  expect(within(gapsTable).queryByText("extend_existing_fake")).not.toBeInTheDocument();
+
+  const directives = screen.getByRole("region", { name: "Human Canvas Directives & Custom Links" });
+  expect(within(directives).getByText("Wire local webhook")).toBeVisible();
+  expect(within(directives).getAllByText("(empty sticky note)")).toHaveLength(1);
+});

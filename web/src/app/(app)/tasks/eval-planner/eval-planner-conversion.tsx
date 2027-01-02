@@ -62,9 +62,18 @@ type WriteErrorState = {
     | { kind: "scope"; body: ScopeEvalPlanInput };
 };
 
-const RESOLUTION_TONES = new Map<string, Tone>([
-  ["reuse_emulator", "ok"], ["reuse_gym_component", "ok"], ["keep_real_container", "accent"],
-  ["extend_existing_fake", "warn"], ["build_new_fake", "err"], ["runtime_boundary", "neutral"],
+const RESOLUTION_META = new Map<string, readonly [string, Tone]>([
+  ["reuse_emulator", ["Emulator", "ok"]],
+  ["reuse_gym_component", ["Gym component", "ok"]],
+  ["keep_real_container", ["Real container", "accent"]],
+  ["extend_existing_fake", ["Extend fake", "warn"]],
+  ["build_new_fake", ["Build new fake", "err"]],
+  ["runtime_boundary", ["Runtime boundary", "neutral"]],
+]);
+const FIDELITY_META = new Map<string, readonly [string, Tone]>([
+  ["extended", ["Extended", "accent"]],
+  ["simplified", ["Simplified", "warn"]],
+  ["off", ["off", "neutral"]],
 ]);
 const QUALITY_BADGE = new Map<string, readonly [Tone, string]>([
   ["strong", ["ok", "Strong fit"]], ["partial", ["warn", "Partial"]],
@@ -100,6 +109,11 @@ function parseList<T>(raw: unknown, parse: (row: unknown) => T | null): { items:
     return parsed ? [parsed] : [];
   });
   return { items, dropped: raw.length - items.length };
+}
+
+/** Map a resolution key to its display label and Chip tone. */
+function resolutionChip(key: string): readonly [string, Tone] {
+  return RESOLUTION_META.get(key) ?? [key || "Unknown", "neutral"];
 }
 
 /** Format a note kind safely without prototype lookups. */
@@ -267,10 +281,10 @@ function FidelityChip({ item, onSetFidelity, disabled }: {
 }) {
   const fid = item.fidelity || "extended";
   const nextFid: FidelityChoice = fid === "simplified" ? "extended" : "simplified";
-  const tone: Tone = fid === "simplified" ? "warn" : fid === "extended" ? "accent" : "neutral";
+  const [fidLabel, tone] = FIDELITY_META.get(fid) ?? [fid, "neutral"];
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1">
-      <Chip tone={tone}>{fid === "simplified" ? "Simplified" : fid === "extended" ? "Extended" : fid}</Chip>
+      <Chip tone={tone}>{fidLabel}</Chip>
       {onSetFidelity ? (
         <>
           <Button type="button" variant="default" size="sm" disabled={disabled}
@@ -439,11 +453,21 @@ export function EvalPlannerConversion({
   }
 
   /** Dispatch candidate selection to the parent callback or built-in write helper. */
-  const handleOverride = (nodeId: string, candidate: ConversionCandidate) =>
-    onOverrideMatch ? onOverrideMatch(nodeId, candidate) : canWrite ? void saveOverride(nodeId, candidate.id) : undefined;
+  function handleOverride(nodeId: string, candidate: ConversionCandidate) {
+    if (onOverrideMatch) {
+      onOverrideMatch(nodeId, candidate);
+    } else if (canWrite) {
+      void saveOverride(nodeId, candidate.id);
+    }
+  }
   /** Dispatch fidelity change to the parent callback or built-in write helper. */
-  const handleFidelity = (nodeId: string, fidelity: FidelityChoice) =>
-    onApplyScope ? onApplyScope({ fidelity_overrides: { [nodeId]: fidelity } }) : canWrite ? void saveFidelity(nodeId, fidelity) : undefined;
+  function handleFidelity(nodeId: string, fidelity: FidelityChoice) {
+    if (onApplyScope) {
+      onApplyScope({ fidelity_overrides: { [nodeId]: fidelity } });
+    } else if (canWrite) {
+      void saveFidelity(nodeId, fidelity);
+    }
+  }
   /** Replay the failed update, convert, or scope request verbatim. */
   function handleRetry() {
     const retry = activeError?.retry;
@@ -540,7 +564,7 @@ export function EvalPlannerConversion({
               <li key={`${hn.note_id || hn.label}:${index}`} className="flex flex-wrap items-center gap-1.5">
                 <Chip tone="warn">{noteKindLabel(hn.note_kind)}</Chip>
                 {hn.target_labels.length > 0 ? <><strong>{hn.target_labels.join(", ")}</strong> →</> : null}
-                <span>{hn.text || <em className="text-muted">(empty sticky note)</em>}</span>
+                <span>{hn.text || hn.label || <em className="text-muted">(empty sticky note)</em>}</span>
               </li>
             ))}
             {conversion.manual_connections.map((mc, index) => (
@@ -565,11 +589,13 @@ export function EvalPlannerConversion({
         <TableCard title={<><Wrench size={14} /> Fakes, Stubs &amp; Harvesters to Build / Extend</>} label="Fakes, Stubs & Harvesters to Build / Extend"
           count={gaps.length} action={onOpenBrief ? <Button type="button" variant="secondary" size="sm" onClick={() => onOpenBrief("scaffold_gaps")}>Copy Build / HAR / Search Brief</Button> : null}
           headers={["Component & Fidelity", "Resolution & Method", "Interception / Missing Methods", "Gaps, Wiring & Candidate Quality"]}>
-          {gaps.map((item, index) => (
+          {gaps.map((item, index) => {
+            const [resLabel, resTone] = resolutionChip(item.resolution);
+            return (
             <tr key={`${item.node_id}:${index}`}>
               <td className="px-3 py-2.5"><NodeIdentity item={item} onFocusNode={onFocusNode} /><FidelityChip item={item} onSetFidelity={canFidelity ? handleFidelity : undefined} disabled={locked} /></td>
               <td className="px-3 py-2.5">
-                <Chip tone={RESOLUTION_TONES.get(item.resolution) ?? "neutral"}>{item.resolution || "unknown"}</Chip>
+                <Chip tone={resTone}>{resLabel}</Chip>
                 {item.method ? <div className="mt-1"><Chip tone="neutral" className="font-mono">{item.method}</Chip></div> : null}
                 {item.match_name ? <div className="mt-1 text-[11px] text-muted">Base: <code className="font-mono">{item.match_name}</code></div> : null}
               </td>
@@ -580,7 +606,8 @@ export function EvalPlannerConversion({
               </td>
               <td className="px-3 py-2.5"><HumanNotesCallout notes={item.human_notes} /><ItemNotes item={item} showGaps /><CandidateCompare item={item} onSelectCandidate={canOverride ? handleOverride : undefined} disabled={locked} /></td>
             </tr>
-          ))}
+            );
+          })}
         </TableCard>
       ) : null}
 
@@ -601,26 +628,33 @@ export function EvalPlannerConversion({
 
       <TableCard title="Reused Local Emulators & Gym Components" label="Reused Local Emulators & Gym Components" count={reused.length}
         headers={["Component", "Resolution", "Library Match", "Wiring & Candidate Notes"]}>
-        {reused.map((item, index) => (
+        {reused.map((item, index) => {
+          const [resLabel, resTone] = resolutionChip(item.resolution);
+          return (
           <tr key={`${item.node_id}:${index}`}>
             <td className="px-3 py-2.5"><NodeIdentity item={item} /><FidelityChip item={item} onSetFidelity={canFidelity ? handleFidelity : undefined} disabled={locked} /></td>
-            <td className="px-3 py-2.5"><Chip tone="ok">{item.resolution}</Chip></td>
+            <td className="px-3 py-2.5"><Chip tone={resTone}>{resLabel}</Chip></td>
             <td className="px-3 py-2.5 font-mono text-[11.5px] text-text">{item.match_name || "-"}{item.match_path ? <div className="mt-0.5 break-all text-[11px] text-muted">{item.match_path}</div> : null}</td>
             <td className="px-3 py-2.5"><HumanNotesCallout notes={item.human_notes} /><ItemNotes item={item} showGaps={false} /><CandidateCompare item={item} onSelectCandidate={canOverride ? handleOverride : undefined} disabled={locked} /></td>
           </tr>
-        ))}
+          );
+        })}
       </TableCard>
 
       <TableCard title="Real / Ephemeral Containers & Runtime Boundaries" label="Real / Ephemeral Containers & Runtime Boundaries" count={containers.length}
         headers={["Component & Fidelity", "Resolution", "Image / Boundary", "Notes"]}>
-        {containers.map((item, index) => (
+        {containers.map((item, index) => {
+          const [resLabel, resTone] = resolutionChip(item.resolution);
+          const hasNotes = item.wiring_notes.length > 0 || item.conflict_notes.length > 0;
+          return (
           <tr key={`${item.node_id}:${index}`}>
             <td className="px-3 py-2.5"><NodeIdentity item={item} /><FidelityChip item={item} onSetFidelity={canFidelity ? handleFidelity : undefined} disabled={locked} /></td>
-            <td className="px-3 py-2.5"><Chip tone={RESOLUTION_TONES.get(item.resolution) ?? "neutral"}>{item.resolution}</Chip></td>
+            <td className="px-3 py-2.5"><Chip tone={resTone}>{resLabel}</Chip></td>
             <td className="px-3 py-2.5 font-mono text-[11.5px] text-text">{item.match_name || "-"}</td>
-            <td className="px-3 py-2.5 text-[12px] text-muted">{item.wiring_notes[0] || item.summary}</td>
+            <td className="px-3 py-2.5 text-[12px] text-muted">{hasNotes ? <ItemNotes item={item} showGaps={false} /> : item.summary}</td>
           </tr>
-        ))}
+          );
+        })}
       </TableCard>
 
       {conversion.excluded_items.length > 0 ? (
