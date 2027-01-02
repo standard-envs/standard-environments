@@ -5,8 +5,9 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as client from "@/data/eval-planner-client";
+import * as tracesClient from "@/data/traces-client";
 
-import { EvalPlannerTraces } from "./eval-planner-traces";
+import { EvalPlannerTraces, InlineTracePicker } from "./eval-planner-traces";
 
 const WORKFLOW = "11111111-1111-4111-8111-111111111111";
 const WORKFLOW_B = "22222222-2222-4222-8222-222222222222";
@@ -167,4 +168,32 @@ it("draws session controls with the exact session, and removes them when a refre
   expect(await screen.findByText(UNAVAILABLE)).toBeVisible();
   expect(screen.getByRole("button", { name: "main · run 1" })).toBeVisible();
   expect(screen.queryByText("Use trace_1 as main · run 1")).toBeNull();
+});
+
+it("loads owned workflows and recorded sessions in InlineTracePicker and retries failures", async () => {
+  vi.spyOn(tracesClient, "fetchTraceFolders").mockResolvedValue([
+    { folder_id: WORKFLOW, owner_id: "user-1", name: "Owned", created_at: "2027-01-01T00:00:00Z" },
+    { folder_id: WORKFLOW_B, owner_id: "other", name: "Shared", created_at: "2027-01-01T00:00:00Z" },
+  ]);
+  const search = vi
+    .spyOn(client, "searchEvalPlannerTraces")
+    .mockRejectedValueOnce(new DatasetRequestError("down", 503))
+    .mockResolvedValueOnce(sessions([{ id: "trace-9", title: "Run 9" }]));
+  const onChange = vi.fn();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <InlineTracePicker userId="user-1" workflowId="" sessionId="" onChange={onChange} />
+    </QueryClientProvider>,
+  );
+  const wfSelect = await screen.findByLabelText("Workflow for recorded session");
+  expect(wfSelect).toHaveValue(WORKFLOW);
+  expect(wfSelect.querySelectorAll("option")).toHaveLength(1);
+  const retry = await screen.findByRole("button", { name: "Retry traces" });
+  await userEvent.click(retry);
+  const traceSelect = screen.getByLabelText("Pick a recorded session");
+  await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("option", { name: /Run 9/ })).toBeInTheDocument();
+  await userEvent.selectOptions(traceSelect, "trace-9");
+  expect(onChange).toHaveBeenCalledWith({ workflowId: WORKFLOW, sessionId: "trace-9" });
 });

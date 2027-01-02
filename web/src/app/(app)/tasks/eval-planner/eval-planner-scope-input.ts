@@ -8,6 +8,12 @@ import { newPress } from "./eval-planner-writes";
 
 export type ScopePreset = NonNullable<ScopeEvalPlanInput["preset"]>;
 export type NodeChoice = NonNullable<ScopeEvalPlanInput["node_overrides"]>[string];
+export type FidelityLevel = "off" | "simplified" | "extended";
+
+/** Three-state fidelity choices matching local T2S ScopeView.jsx. */
+export const FIDELITY_OPTS: readonly { readonly id: FidelityLevel; readonly label: string }[] = [
+  { id: "off", label: "Off" }, { id: "simplified", label: "Simplified" }, { id: "extended", label: "Extended" },
+];
 
 /** What a drag or an Add button can put in scope. */
 export type ScopeItem =
@@ -17,6 +23,19 @@ export type ScopeItem =
 type StagedSession = Extract<ScopeItem, { kind: "session" }>;
 /** An app keeps one component ID from the press that added it through every retry. */
 type StagedApp = Extract<ScopeItem, { kind: "app" }> & { readonly nodeId: string };
+
+/** Partial fields accepted by an immediate `POST /scope` call. */
+export interface ImmediateScopePatch {
+  readonly preset?: ScopePreset | null;
+  readonly capabilities?: readonly string[] | null;
+  readonly goal_text?: string | null;
+  readonly workflow_id?: string | null;
+  readonly session_id?: string | null;
+  readonly separate_migration_db?: boolean | null;
+  readonly node_overrides?: Readonly<Record<string, NodeChoice>> | null;
+  readonly fidelity_overrides?: Readonly<Record<string, FidelityLevel>> | null;
+  readonly reset_locks?: boolean;
+}
 
 /** Unapplied changes to one draft. An absent field is unchanged and is never sent. */
 export interface ScopeEdits {
@@ -61,18 +80,31 @@ export function hasUnapplied(edits: ScopeEdits): boolean {
 }
 
 const text = z.string().nullish().catch(undefined).transform((value) => value ?? "");
+const stringList = z.array(z.string()).nullish().catch(undefined).transform((value) => value ?? []);
 const nodeSchema = z.object({
   id: z.string().refine((id) => id.trim() !== ""),
   label: text, kind: text, repo: text, scope: text, fidelity: text,
+  scope_track: text, scope_reason: text, provider: text,
+  scope_locked: z.boolean().nullish().catch(undefined),
   override: z.object({ match_name: text }).nullish().catch(undefined),
+  collector_meta: z.object({
+    detected_scripts: stringList,
+    reusable_ready: z.boolean().nullish().catch(undefined),
+  }).nullish().catch(undefined),
 });
+const collectorRowSchema = z.object({ status: text });
 const savedSchema = z.object({
   graph: z.object({ nodes: z.array(z.unknown()) }).nullish().catch(undefined),
   scope_profile: z.object({
     goal_text: text, preset: text,
     capabilities: z.array(z.string()).nullish().catch(undefined),
+    cues: stringList,
+    recommended_presets: stringList,
     separate_migration_db: z.boolean().nullish().catch(undefined),
-    trace: z.object({ id: z.string(), title: text }).nullish().catch(undefined),
+    trace: z.object({ id: z.string(), title: text, workflow_id: text.optional() }).nullish().catch(undefined),
+  }).nullish().catch(undefined),
+  seed_plan: z.object({
+    collectors: z.array(z.unknown()).nullish().catch(undefined),
   }).nullish().catch(undefined),
 });
 
@@ -83,8 +115,49 @@ export interface ScopeNode {
   readonly kind: string;
   readonly repo: string;
   readonly fidelity: string;
+  readonly scope?: string;
+  readonly scopeTrack?: string;
+  readonly scopeReason?: string;
+  readonly scopeLocked?: boolean;
+  readonly provider?: string;
+  readonly detectedScripts?: readonly string[];
+  readonly reusableReady?: boolean;
   /** The catalog entry pinned to this component, or empty. */
   readonly appId: string;
+}
+
+/** Resolve a node's effective 3-state fidelity matching local ScopeView.jsx. */
+export function nodeFidelity(node: Pick<ScopeNode, "fidelity" | "scope"> | null | undefined): FidelityLevel {
+  if (node?.fidelity === "off" || node?.fidelity === "simplified" || node?.fidelity === "extended") {
+    return node.fidelity;
+  }
+  return node?.scope === "out_of_scope" ? "off" : "extended";
+}
+
+/** Describe what a component's current fidelity produces in the eval gym. */
+export function fidelityHint(
+  node: Pick<ScopeNode, "kind" | "provider" | "detectedScripts" | "reusableReady">,
+  fidelity: FidelityLevel,
+): string {
+  if (node.kind === "state_collector") {
+    if (fidelity === "off") return "Harvester disabled";
+    if ((node.detectedScripts?.length ?? 0) > 0) {
+      return `Reuses ${node.detectedScripts![0]!.split("/").slice(-2).join("/")}`;
+    }
+    if (fidelity === "simplified") return "Synthetic JSON / empty schema fixture";
+    return node.reusableReady ? "Built-in State Pack capture" : "Needs pre-run / daily harvester script";
+  }
+  if (fidelity === "off") return "Excluded from build & export";
+  if (node.kind === "workflow_ci") {
+    return fidelity === "simplified" ? "Timed scripted stub (deploy_run.py pattern)" : "Real isolated workflow / OCR worker";
+  }
+  if (node.kind === "database") {
+    return fidelity === "simplified" ? "Disposable empty local DB (ci-db.sh pattern)" : "Real seeded / migrated Postgres container";
+  }
+  if (node.kind === "bot_channel" || node.provider === "slack") {
+    return fidelity === "simplified" ? "Single-channel stub / fs-grade fault twin" : "AutomationBench 28-action Slack + HTTP/TLS shim";
+  }
+  return fidelity === "simplified" ? "Deterministic scripted fixture stub" : "Full local emulator / container replica";
 }
 
 /** Read the saved components and scope choices, skipping rows with no usable ID. */
@@ -94,15 +167,36 @@ export function savedScope(plan: EvalPlan) {
   const nodes = (saved?.graph?.nodes ?? []).flatMap((row): ScopeNode[] => {
     const node = nodeSchema.safeParse(row).data;
     if (!node) return [];
-    const { id, label, kind, repo, scope, fidelity, override } = node;
+    const {
+      id, label, kind, repo, scope, fidelity, scope_track, scope_reason,
+      scope_locked, provider, override, collector_meta,
+    } = node;
     return [{
-      id, label: label || id, kind, repo, appId: override?.match_name ?? "",
+      id, label: label || id, kind, repo, scope,
+      scopeTrack: scope_track || "app_runtime_services",
+      scopeReason: scope_reason,
+      scopeLocked: scope_locked === true,
+      provider,
+      detectedScripts: collector_meta?.detected_scripts ?? [],
+      reusableReady: collector_meta?.reusable_ready === true,
+      appId: override?.match_name ?? "",
       fidelity: scope === "out_of_scope" ? "off" : fidelity || "extended",
     }];
   });
+  const rawCollectors = saved?.seed_plan?.collectors ?? [];
+  const collectors = rawCollectors.flatMap((row) => collectorRowSchema.safeParse(row).data ?? []);
+  const readyCollectors = collectors.filter((c) => c.status !== "needs_script").length;
   return {
-    nodes, goal: profile?.goal_text ?? "", preset: profile?.preset ?? "", session: profile?.trace ?? undefined,
-    capabilities: profile?.capabilities ?? [], separateDb: profile?.separate_migration_db ?? false,
+    nodes,
+    goal: profile?.goal_text ?? "",
+    preset: profile?.preset ?? "",
+    session: profile?.trace ?? undefined,
+    capabilities: profile?.capabilities ?? [],
+    cues: profile?.cues ?? [],
+    recommendedPresets: profile?.recommended_presets ?? [],
+    separateDb: profile?.separate_migration_db ?? false,
+    collectorCount: collectors.length,
+    readyCollectors,
   };
 }
 export type SavedScope = ReturnType<typeof savedScope>;
@@ -197,6 +291,19 @@ export function graphWith(plan: EvalPlan, apps: readonly StagedApp[]): EvalPlanU
   };
 }
 
+/** Build a `POST /scope` payload for an immediate choice, omitting undefined fields. */
+export function buildScopeRequest(patch: ImmediateScopePatch, version: number): ScopeEvalPlanInput {
+  const { capabilities, node_overrides, fidelity_overrides, ...rest } = patch;
+  return {
+    ...newPress(version),
+    ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
+    ...(capabilities !== undefined && { capabilities: capabilities && [...capabilities] }),
+    ...(node_overrides !== undefined && { node_overrides: node_overrides && { ...node_overrides } }),
+    ...(fidelity_overrides !== undefined && { fidelity_overrides: fidelity_overrides && { ...fidelity_overrides } }),
+    auto_convert: true,
+  };
+}
+
 /**
  * Send the changed fields alone, so the service keeps or infers the rest; a goal sent again is inferred from again.
  * A null session clears the saved one, as a blank ID does.
@@ -219,10 +326,18 @@ export function scopeRequest(edits: ScopeEdits, version: number, savedGoal: stri
   };
 }
 
-const named = z.object({ id: z.string(), title: z.string() });
-const presetRow = named.extend({
+const trackRow = z.object({
+  id: z.string(),
+  title: z.string(),
+  action_chain: text,
+  description: text,
+});
+const presetRow = z.object({
   id: scopeEvalPlanInputSchema.shape.preset.unwrap().unwrap(),
-  capabilities: z.array(z.string()).catch([]), separate_migration_db: z.boolean().catch(false),
+  title: z.string(),
+  summary: text,
+  capabilities: z.array(z.string()).catch([]),
+  separate_migration_db: z.boolean().catch(false),
 });
 
 /** Keep the catalog's presets and tracks that the scope request accepts. */
@@ -230,6 +345,6 @@ export function scopeOptions(catalog: Record<string, unknown> | undefined) {
   const scope = z.object({ presets: z.array(z.unknown()), tracks: z.array(z.unknown()) }).safeParse(catalog?.scope).data;
   return {
     presets: (scope?.presets ?? []).flatMap((row) => presetRow.safeParse(row).data ?? []),
-    tracks: (scope?.tracks ?? []).flatMap((row) => named.safeParse(row).data ?? []),
+    tracks: (scope?.tracks ?? []).flatMap((row) => trackRow.safeParse(row).data ?? []),
   };
 }

@@ -1,8 +1,10 @@
 "use client";
 
 import { skipToken, useQuery } from "@tanstack/react-query";
+import { History } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Tile, TileGrid } from "@/components/ui/tile-grid";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -10,6 +12,8 @@ import {
   evalPlannerTracesParamsSchema,
   searchEvalPlannerTraces,
 } from "@/data/eval-planner-client";
+import { fetchTraceFolders, traceKeys } from "@/data/traces-client";
+import { accessFailure } from "@/lib/benchmark-query";
 
 export interface TraceSession {
   readonly id: string;
@@ -26,7 +30,7 @@ interface EvalPlannerTracesProps {
 }
 
 /** A displayable session, or null when the row carries no string id. */
-function parseSession(row: unknown): TraceSession | null {
+export function parseSession(row: unknown): TraceSession | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const raw = row as Record<string, unknown>;
   if (!Object.hasOwn(raw, "id") || typeof raw.id !== "string" || !raw.id.trim()) return null;
@@ -38,6 +42,79 @@ function parseSession(row: unknown): TraceSession | null {
 /** The unavailable copy on 503, otherwise the fallback. */
 function errorText(error: unknown, fallback: string): string {
   return error instanceof DatasetRequestError && error.status === 503 ? UNAVAILABLE : fallback;
+}
+
+/** Query recorded sessions for one validated workflow, keeping the shared cache key. */
+export function useTraceSessions(
+  userId: string,
+  workflowId: string | null | undefined,
+  query: string,
+) {
+  const workflowKey = workflowId ?? "";
+  const parsed = evalPlannerTracesParamsSchema.safeParse({
+    workflow_id: workflowKey,
+    q: query || undefined,
+  });
+  const filters = parsed.success ? parsed.data : null;
+  const traces = useQuery({
+    queryKey: ["eval-planner-traces", userId, workflowKey, query],
+    queryFn: filters
+      ? /** Fetch recorded sessions for the validated workflow. */ ({ signal }) =>
+          searchEvalPlannerTraces(filters, { signal })
+      : skipToken,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const rows = traces.data?.sessions ?? [];
+  const sessions = rows.flatMap((row) => {
+    const session = parseSession(row);
+    return session ? [session] : [];
+  });
+  return { traces, sessions, validWorkflow: parsed.success, hasFilters: filters !== null };
+}
+
+/** Inline workflow + recorded session picker matching T2S ScopeView.jsx for hosted GE. */
+export function InlineTracePicker({ userId, workflowId, sessionId, savedTitle, disabled, onChange }: {
+  readonly userId: string; readonly workflowId: string; readonly sessionId: string;
+  readonly savedTitle?: string; readonly disabled?: boolean;
+  readonly onChange: (next: { workflowId: string; sessionId: string }) => void;
+}) {
+  const folders = useQuery({
+    queryKey: traceKeys.folders(userId), queryFn: ({ signal }) => fetchTraceFolders(signal),
+    retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
+  });
+  const owned = accessFailure(folders.error) ? [] : (folders.data ?? []).filter((f) => f.owner_id === userId);
+  const activeWorkflowId = owned.some((f) => f.folder_id === workflowId) ? workflowId : owned[0]?.folder_id ?? "";
+  const { traces, sessions } = useTraceSessions(userId, activeWorkflowId, "");
+  const hasError = folders.isError || traces.isError;
+  const placeholder = hasError ? "Recorded sessions unavailable (use goal text above or retry)"
+    : sessions.length > 0 ? "Optional: pull tool/command cues from a recorded Trace to Skill session..."
+      : "No recorded sessions in this workspace (use goal text above)";
+  const missingSelected = sessionId !== "" && !sessions.some((s) => s.id === sessionId);
+  return (
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+      <History size={14} className="shrink-0 text-muted" aria-hidden="true" />
+      {owned.length > 0 && (
+        <select aria-label="Workflow for recorded session" className="input w-full min-w-0 max-w-full text-[13px] sm:w-auto sm:max-w-[200px]"
+          disabled={disabled} value={activeWorkflowId} onChange={(e) => onChange({ workflowId: e.target.value, sessionId: "" })}>
+          {owned.map((f) => <option key={f.folder_id} value={f.folder_id}>{f.name}</option>)}
+        </select>
+      )}
+      <select aria-label="Pick a recorded session" className="input w-full min-w-0 max-w-full flex-1 text-[13px] sm:max-w-[420px]"
+        disabled={disabled} value={sessionId} onChange={(e) => onChange({ workflowId: activeWorkflowId, sessionId: e.target.value })}>
+        <option value="">{placeholder}</option>
+        {missingSelected && <option value={sessionId}>{savedTitle || sessionId.slice(0, 12)}</option>}
+        {sessions.map((s) => <option key={s.id} value={s.id}>{s.title} · {s.id.slice(0, 12)}</option>)}
+      </select>
+      {hasError && (
+        <Button type="button" variant="default" size="sm" disabled={disabled} onClick={() => {
+          if (folders.isError) void folders.refetch();
+          if (activeWorkflowId) void traces.refetch();
+        }}>Retry traces</Button>
+      )}
+    </div>
+  );
 }
 
 /** Pick a recorded session of one owned workflow, with the caller's controls when given. */
@@ -58,28 +135,7 @@ export function EvalPlannerTraces({
     setQuery("");
   }
 
-  const parsed = evalPlannerTracesParamsSchema.safeParse({
-    workflow_id: workflowKey,
-    q: query || undefined,
-  });
-
-  const filters = parsed.success ? parsed.data : null;
-  const traces = useQuery({
-    queryKey: ["eval-planner-traces", userId, workflowKey, query],
-    queryFn: filters
-      ? /** Fetch recorded sessions for the validated workflow. */ ({ signal }) =>
-          searchEvalPlannerTraces(filters, { signal })
-      : skipToken,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
-
-  const rows = traces.data?.sessions ?? [];
-  const sessions = rows.flatMap((row) => {
-    const session = parseSession(row);
-    return session ? [session] : [];
-  });
+  const { traces, sessions, validWorkflow, hasFilters } = useTraceSessions(userId, workflowKey, query);
 
   /** Commit the typed text as the search. */
   const submit = (event: FormEvent) => {
@@ -114,18 +170,18 @@ export function EvalPlannerTraces({
         <button type="button" className="button-secondary" onClick={clear}>
           Clear
         </button>
-        {filters !== null ? (
+        {hasFilters ? (
           <button type="button" className="button-secondary" onClick={() => void traces.refetch()}>
             Refresh
           </button>
         ) : null}
       </form>
       {alert}
-      {parsed.success ? null : <p className="text-sm text-faint">Choose a workflow to see its recorded sessions.</p>}
+      {validWorkflow ? null : <p className="text-sm text-faint">Choose a workflow to see its recorded sessions.</p>}
       {traces.isPending && traces.fetchStatus !== "idle" ? (
         <p role="status" className="font-mono text-[11px] text-faint">Loading recorded sessions…</p>
       ) : null}
-      {parsed.success && traces.isSuccess && sessions.length === 0 ? (
+      {validWorkflow && traces.isSuccess && sessions.length === 0 ? (
         <p className="text-sm text-faint">No recorded sessions.</p>
       ) : null}
       <TileGrid>
