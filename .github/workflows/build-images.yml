@@ -182,8 +182,10 @@ jobs:
               | tee /dev/stderr | tail -n 1 > "$rows/$image.json"
           done
           # Zero is a display replica (users read over REST meanwhile): its failure only warns.
+          # ${a[@]+"${a[@]}"} gives no words for an empty array under set -u (bash 3.2 and 5.2
+          # both pass zero arguments), so an unpaired build adds no empty argument.
           if ! uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse \
-            --build-record "$verified" --json "${hosted_args[@]}" | tee /dev/stderr | tail -n 1 > "$rows/zero.json"; then
+            --build-record "$verified" --json ${hosted_args[@]+"${hosted_args[@]}"} | tee /dev/stderr | tail -n 1 > "$rows/zero.json"; then
             rm -f "$rows/zero.json"
             echo "::warning title=Zero image not built::the next built commit retries"
           fi

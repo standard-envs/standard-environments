@@ -135,6 +135,7 @@ System blueprints, component topologies, and runtime data flows:
 - [Prompt workspaces on repository benchmarks](architectures/prompt-workspaces.md)
 - [Repository-declared human preference](architectures/repository-human-review.md)
 - [Retained human review documents](architectures/human-review-artifacts.md)
+- [resumable-evals: Resume a Failed Eval Episode from Its Recording](architectures/resumable-evals.md)
 
 ### 2. [Architectural Decision Records (ADRs)](adrs/)
 Immutable historical records of key engineering decisions:

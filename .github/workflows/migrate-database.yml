@@ -91,7 +91,9 @@ jobs:
             # A skipped build job published no images, so it stands only when Deploy's own
             # decision, read from the same arguments, builds nothing.
             pending="$(infra/main-vm/last-release.sh pending-args)"
-            mapfile -t args <<<"$pending"
+            # Not mapfile, which the macOS bash 3.2 the workflow tests run it with lacks.
+            args=()
+            while IFS= read -r pending_arg; do args+=("$pending_arg"); done <<<"$pending"
             decision="$(python3 scripts/deploy_decide.py pending "${args[@]}" --head "$1")"
             if [ "$decision" = deploy=false ]; then
               echo "$1 needs no new images (${args[*]}); its skipped build stands"

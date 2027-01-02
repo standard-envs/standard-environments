@@ -279,7 +279,7 @@ lint-py:
 	uv run ruff format --check .
 
 type-py:
-	uv run mypy packages/ge-cli-core/src packages/ge-core/src packages/ge-criteria/src packages/ge-cloud-run-identity/src packages/ge-okf/src services/api/src services/gateway-runtime/src services/orchestrator/src services/worker/src cli/src
+	uv run mypy packages/ge-cli-core/src packages/ge-core/src packages/ge-criteria/src packages/ge-cloud-run-identity/src packages/ge-okf/src packages/resumable-evals/src services/api/src services/gateway-runtime/src services/orchestrator/src services/worker/src cli/src
 
 lint-web: web/node_modules services/zero/node_modules
 	cd web && $(WEB_NODE_RUN) type-check

@@ -1,0 +1,314 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/dependabot-2026-12-28.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/package-updates-2026-12-28.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/adrs/adr-0131-resumable-evals-package.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T17:38:30.274512Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against the branch head: EventServer and its shutdown in model_proxy.py, the reap thread with exited.wait(10) in mcp_proxy.py, the wake event with on_diverge, on_live and one deadline in orchestrator.py, the one container-start check in environments.py, the waiter's pidfd and inotify modes with the Linux and Python 3.9 refusal, RESUMABLE_EVALS_TIMEOUT and RESUMABLE_EVALS_WAITER, --idle-wait with not_idle in settle_timeouts, and pytest --collect-only (88 tests, 15 in test_docker.py). Fixed the note saying the Docker tests use the pids mode; they use the file mode. The image builds, DESIGN.md's record and rebuild semantics, and rebuild behaviour beyond the tests were not checked."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T17:38:30.274512Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against the branch head: EventServer and its shutdown in model_proxy.py, the reap thread with exited.wait(10) in mcp_proxy.py, the wake event with on_diverge, on_live and one deadline in orchestrator.py, the one container-start check in environments.py, the waiter's pidfd and inotify modes with the Linux and Python 3.9 refusal, RESUMABLE_EVALS_TIMEOUT and RESUMABLE_EVALS_WAITER, --idle-wait with not_idle in settle_timeouts, and pytest --collect-only (88 tests, 15 in test_docker.py). Fixed the note saying the Docker tests use the pids mode; they use the file mode. The image builds, DESIGN.md's record and rebuild semantics, and rebuild behaviour beyond the tests were not checked."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:27:33.273035Z"
+  kind: reread
+  status: pass
+  method: "Re-read the signer rollback paragraphs against restore_signer in infra/runner-builder/provision.sh: the replay still reads signer-rollback line by line (link, unit file, activity, InvocationID, then symlinks), now with a while-read loop instead of mapfile so bash 3.2 runs it; ran services/orchestrator/tests/test_runner_signer_provision.py (17 passed, 46 Linux-only skips). The rest of the note and the live VM were not checked."
+  details: "provision.sh reads the rollback record without mapfile; no behaviour the note states changed."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:27:35.695754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: provision.sh's restore_signer reads its rollback record with a while-read loop instead of mapfile, same fields in the same order. Searched the note for mapfile, rollback and restore_signer: none appear; it names provision.sh only as a source. Did not re-read the note."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:22.996636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: deploy.yml and migrate-database.yml read last-release.sh pending-args into args with a while-read loop instead of mapfile (same elements, since a here-string ends in a newline), and build-images.yml expands an empty hosted_args as ${hosted_args[@]+...}; both only so macOS bash 3.2 runs the workflow tests (test_deploy_workflow_script.py 149 passed, test_database_migration_workflow.py passing). Searched each note for mapfile, hosted_args and pending-args: adr-0028 and main-vm mention pending-args only as what the decision reads, which is unchanged. Did not re-read the notes."
+- note: "okf/runbooks/coverage-map.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:25.417937Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the Makefile's type-py adds packages/resumable-evals/src, pyproject testpaths adds packages/resumable-evals/tests, and ci_test_plan.py's tools row adds packages/resumable-evals; test_ci_gate.py passes (56). Searched both notes for type-py, mypy, testpaths, the tools shard and docker markers: they describe the recipes and shards generically and say an unmarked test gets a DOCKER_HOST with no daemon, which test_docker.py's new docker marker follows. Did not re-read the notes."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T18:54:25.417937Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the Makefile's type-py adds packages/resumable-evals/src, pyproject testpaths adds packages/resumable-evals/tests, and ci_test_plan.py's tools row adds packages/resumable-evals; test_ci_gate.py passes (56). Searched both notes for type-py, mypy, testpaths, the tools shard and docker markers: they describe the recipes and shards generically and say an unmarked test gets a DOCKER_HOST with no daemon, which test_docker.py's new docker marker follows. Did not re-read the notes."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T20:53:04.683588Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: read the Tests and waiter paragraphs against tests/ (93 unmarked, 18 docker-marked) and waiter.wait_file (IN_IGNORED clears the watched path so the next pass re-adds it). The rest of the note was not re-read this round."
+  details: "Test counts 88/17 become 93/18; the waiter paragraph says a dropped watch is added again."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T20:56:58.483961Z"
+  kind: reread
+  status: pass
+  method: "Review round 4, randpin device stream: read the Tests paragraph against tests/ (93 unmarked, 19 docker-marked) and the shim section against randpin.c (each opened device now reads its own stream). The rest of the note was not re-read."
+  details: "Docker test count 18 becomes 19."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T21:13:32.572597Z"
+  kind: reread
+  status: pass
+  method: "Review round 5: read the Tests paragraph against tests/ (94 unmarked, 20 docker-marked) and the shim and orchestrator passages against randpin.c (device matched by number, error log opened without following links) and main's default container name. The rest of the note was not re-read."
+  details: "Counts 93/19 become 94/20."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T21:26:55.465647Z"
+  kind: reread
+  status: pass
+  method: "Review round 6: read the waiter and Tests paragraphs against waiter.wait_file (IN_MOVE_SELF and IN_IGNORED both clear the watched path; a moved directory's watch is removed) and tests/ (94 unmarked, 21 docker-marked). The rest of the note was not re-read."
+  details: "The waiter re-watches a path whose directory was moved away; Docker count 21."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T21:46:06.142788Z"
+  kind: reread
+  status: pass
+  method: "Review round 7: read the Tests paragraph against tests/ (95 unmarked, 21 docker-marked) and the randomness passage against orchestrator.UNPINNED and its five observer call sites. The rest of the note was not re-read."
+  details: "Observers run with an empty seed; plain test count 95."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T22:01:29.177177Z"
+  kind: reread
+  status: pass
+  method: "Review round 7: read the Tests paragraph against tests/ (100 unmarked, 22 docker-marked) and the episode.json and process-list passages against orchestrator._load (final statuses stand), PORT (only address(port) masked) and _wait_exits (a failed listing fails the wait). The rest of the note was not re-read."
+  details: "Counts 95/21 become 100/22."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T22:17:34.628543Z"
+  kind: reread
+  status: pass
+  method: "Review round 8: read the Tests and waiter paragraphs against tests/ (101 unmarked, 23 docker-marked) and waiter.wait_file (an ENOENT from inotify_add_watch looks for the nearest directory again). The rest of the note was not re-read."
+  details: "Counts 100/22 become 101/23."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T22:36:02.983923Z"
+  kind: reread
+  status: pass
+  method: "Review round 9: read the Tests and episode.json passages against tests/ (105 unmarked, 24 docker-marked) and orchestrator.run (a final status returns before any attempt; an interrupted archive is finished and counted), PYTHONHASHSEED (seed mod 2**32) and _random_fallbacks (regular file only, one-shot deadline). The rest of the note was not re-read."
+  details: "Counts 101/23 become 105/24."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T22:53:48.225309Z"
+  kind: reread
+  status: pass
+  method: "Review round 10: read the waiter and Tests paragraphs against waiter.wait_file (ancestors watched for IN_MOVE_SELF; any move drops every watch and re-watches the path) and tests/ (105 unmarked, 25 docker-marked). The rest of the note was not re-read."
+  details: "The waiter follows a moved ancestor; Docker count 25."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T23:14:34.191874Z"
+  kind: reread
+  status: pass
+  method: "Review round 11: read the Tests and waiter paragraphs against tests/ (107 unmarked, 26 docker-marked) and waiter.wait_file (the path is looked at again after watches are added). The proxies' divergence order (error sent, then the attempt woken) was read against mcp_proxy._diverge and model_proxy._after_reply. The rest of the note was not re-read."
+  details: "Counts 105/25 become 107/26."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T23:29:27.435740Z"
+  kind: reread
+  status: pass
+  method: "Review round 12: read the Tests paragraph against tests/ (110 unmarked, 26 docker-marked). The rest of the note was not re-read; the round's other changes (start cleanup, credential removal, example server, LICENSE, Dockerfile pin) are not described in it."
+  details: "Plain count 107 becomes 110."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-01T23:41:27.672714Z"
+  kind: reread
+  status: pass
+  method: "Review round 13: read the waiter and Tests paragraphs against waiter.wait_file (symlinks on the path watched with IN_DONT_FOLLOW) and tests/ (110 unmarked, 27 docker-marked). The rest of the note was not re-read."
+  details: "The waiter follows a swapped symlink; Docker count 27."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T00:07:49.927387Z"
+  kind: reread
+  status: pass
+  method: "Review round 14: read the Tests paragraph against tests/ (111 unmarked, 27 docker-marked). The rest of the note was not re-read."
+  details: "Plain test count 111."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T00:20:06.202991Z"
+  kind: reread
+  status: pass
+  method: "Review round 15: read the Tests paragraph against tests/ (112 unmarked, 27 docker-marked). The rest of the note was not re-read."
+  details: "Plain test count 112."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T00:30:21.982569Z"
+  kind: reread
+  status: pass
+  method: "Review round 16: read the waiter and Tests paragraphs against waiter.wait_file (the resolved directory of a symlinked file watched) and tests/ (112 unmarked, 28 docker-marked). The rest of the note was not re-read."
+  details: "The waiter watches a symlinked file's target directory; Docker count 28."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T00:42:32.228893Z"
+  kind: reread
+  status: pass
+  method: "Review round 17: read the Tests paragraph against tests/ (112 unmarked, 29 docker-marked). The rest of the note was not re-read."
+  details: "Docker count 29."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T00:56:41.520804Z"
+  kind: reread
+  status: pass
+  method: "Review round 18: read the Tests paragraph against tests/ (113 unmarked, 29 docker-marked). The rest of the note was not re-read."
+  details: "Plain test count 113."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T01:14:06.063494Z"
+  kind: reread
+  status: pass
+  method: "Review round 19: read the Tests paragraph against tests/ (115 unmarked, 29 docker-marked). The rest of the note was not re-read."
+  details: "Plain test count 115."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T01:25:16.224288Z"
+  kind: reread
+  status: pass
+  method: "Review round 20: read the attempt and container-start bullets against Episode._attempt (clocks set before Popen, a failed start recorded by _unstarted) and the Tests paragraph against tests/ (117 unmarked, 29 docker-marked). The rest of the note was not re-read."
+  details: "Start failures are failed attempts; clocks start before the harness."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T01:54:11.642808Z"
+  kind: reread
+  status: pass
+  method: "Review round 21: read the Tests paragraph against tests/ (126 unmarked test items, 31 docker-marked). The rest of the note was not re-read."
+  details: "Test counts 126 and 31."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T02:19:22.809733Z"
+  kind: reread
+  status: pass
+  method: "Review round 22: read the container-start bullet against Episode._attempt (setup after start guarded, undo list, _unstarted) and the Tests paragraph against tests/ (128 unmarked items, 32 docker-marked). The rest of the note was not re-read."
+  details: "Setup failures after the start are failed attempts; test counts."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T02:32:34.566413Z"
+  kind: reread
+  status: pass
+  method: "Review round 23: read the attempt-end paragraph against ModelProxy._messages (closed check before probing and forwarding) and the Tests paragraph against tests/ (129 unmarked items, 32 docker-marked). The rest of the note was not re-read."
+  details: "A queued model request after close is not forwarded."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T03:02:56.363806Z"
+  kind: reread
+  status: pass
+  method: "Review round 24: read the Tests paragraph against tests/ (132 unmarked items, 33 docker-marked). The rest of the note was not re-read."
+  details: "Test counts 132 and 33."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T03:18:28.004901Z"
+  kind: reread
+  status: pass
+  method: "Review round 25: read the Tests paragraph against tests/ (133 unmarked items, 33 docker-marked). The rest of the note was not re-read."
+  details: "Test count 133."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T03:27:41.152168Z"
+  kind: reread
+  status: pass
+  method: "Review round 26: read the Tests paragraph against tests/ (136 unmarked items, 33 docker-marked). The rest of the note was not re-read."
+  details: "Test count 136."

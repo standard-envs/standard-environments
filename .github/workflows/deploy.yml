@@ -90,7 +90,9 @@ jobs:
           # The last release, and --retry after a failed attempt; Migrate's preflight reads
           # the same arguments, so it admits a skipped build only when this builds nothing.
           pending="$(infra/main-vm/last-release.sh pending-args)"
-          mapfile -t args <<<"$pending"
+          # Not mapfile, which the macOS bash 3.2 the workflow tests run it with lacks.
+          args=()
+          while IFS= read -r pending_arg; do args+=("$pending_arg"); done <<<"$pending"
           if [[ -n "${READER_APP_ID:-}" ]]; then
             selection="$RUNNER_TEMP/selected.json"
             python3 scripts/hosted_build_record.py "$selection" --migrated "$MIGRATE_RUN" "$HEAD_SHA"
