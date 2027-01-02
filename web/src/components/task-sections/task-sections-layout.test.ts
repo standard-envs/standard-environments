@@ -41,6 +41,15 @@ describe("task section layout", () => {
     expect(Math.min(...sizes)).toBeGreaterThanOrEqual(11);
   });
 
+  it("reads gate explanations at the 12.5px body size and keeps mono for measurements", () => {
+    expect(css).toMatch(/\.gateFact span\s*\{[^}]*font: 12\.5px\/1\.4 var\(--font-sans\)/);
+    expect(css).toMatch(/\.gateFact span\[data-measured\][^{]*\{[^}]*font-family: var\(--font-mono\)/);
+  });
+
+  it("aligns a criterion's outcome with the first line of its heading", () => {
+    expect(css).toMatch(/\.reportCriteria > div\s*\{[^}]*align-items: baseline/);
+  });
+
   it("keeps hover states and loading skeletons flat without hover lift or shimmer gradients", () => {
     expect(css).not.toMatch(/translateY\(/);
     expect(css).not.toMatch(/linear-gradient\(/);

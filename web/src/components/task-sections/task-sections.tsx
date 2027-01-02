@@ -226,7 +226,7 @@ export function TaskGateEvidence({ task }: { task: Task }) {
 /** One gate rung's name, status, reward detail, lane and active-job link. */
 function GateFact({ check, task }: { check: GateCheck; task: Task }) {
   const name = gateFactName(check);
-  const detail = gateFactDetail(check, task);
+  const { text: detail, measured } = gateFactDetail(check, task);
   const status =
     check.kind === "info"
       ? task.gateEvidence?.canaryPresent
@@ -241,7 +241,7 @@ function GateFact({ check, task }: { check: GateCheck; task: Task }) {
     >
       <small>{name}</small>
       <strong>{status}</strong>
-      {detail ? <span>{detail}</span> : null}
+      {detail ? <span data-measured={measured || undefined}>{detail}</span> : null}
       {check.executionLane ? (
         <span className={styles.executionLane}>{check.executionLane}</span>
       ) : null}
@@ -310,13 +310,13 @@ function gateFactName(check: GateCheck) {
   return check.id[0].toUpperCase() + check.id.slice(1);
 }
 
-/** The detail under a rung: its void reason, recorded reward or info note. */
-function gateFactDetail(check: GateCheck, task: Task) {
-  if (check.status === "void" && check.detail) return check.detail;
-  if (check.id === "nop") return rewardDetail(task.gateEvidence?.nopReward, 0);
-  if (check.id === "oracle") return rewardDetail(task.gateEvidence?.oracleReward, 1);
-  if (check.kind === "info") return check.detail ?? "Informational provenance";
-  return check.detail;
+/** The detail under a rung: its void reason, recorded reward (a measurement) or info note. */
+function gateFactDetail(check: GateCheck, task: Task): { text?: string; measured?: boolean } {
+  if (check.status === "void" && check.detail) return { text: check.detail };
+  if (check.id === "nop") return { text: rewardDetail(task.gateEvidence?.nopReward, 0), measured: true };
+  if (check.id === "oracle") return { text: rewardDetail(task.gateEvidence?.oracleReward, 1), measured: true };
+  if (check.kind === "info") return { text: check.detail ?? "Informational provenance" };
+  return { text: check.detail };
 }
 
 /** The style class for a report criterion's outcome. */

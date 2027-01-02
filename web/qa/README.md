@@ -8,6 +8,10 @@ Open a saved Task QA conversation at a 390 × 844 viewport, choose **Show select
 
 Repeat after layout changes. The focused jsdom suite covers selection, focus and draft persistence separately.
 
+## Floating Task QA focus
+
+Open Task QA as a floating drawer on a conversation with a finished answer, at 390 × 844 and 1440 × 900. Press Shift+Tab, then run `task-qa-floating-focus.check.js` from an automation tool's page-evaluation API, because clicking into the console moves focus. It throws if focus left the drawer or sits under it, the history list is too narrow to read, or a feedback button is under 24px tall. Then press Escape: the drawer closes and the Task QA button has focus. It reads layout only and sends no request.
+
 ## Agent picker width
 
 On run setup, a team seat and the benchmark launcher, pick a harness whose card shows a route or model select, with a saved sign-in whose name is long. Run `agent-picker-width.check.js` in the console at 390 × 844 on all three, and at 1440 × 900 on run setup. It throws if a select ends right of its card. It reads layout only and sends no request.

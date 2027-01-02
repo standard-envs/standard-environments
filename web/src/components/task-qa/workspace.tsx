@@ -22,7 +22,7 @@ import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { useGroupingChoice } from "@/components/leaderboard-model-groups";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { restoreVisibleFocus } from "@/lib/modal-focus";
+import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 import { useMarkContent } from "@/lib/page-reads";
 
 const emptyContext: QaContext = {
@@ -103,8 +103,10 @@ export function TaskQaWorkspace({
     setOpen(false);
   }
 
-  /** Handle Escape inside the floating drawer without discarding text drafts or skipping open disclosures. */
+  /** Keep Tab in the floating drawer, and handle Escape without discarding drafts or skipping open disclosures. */
   function handleFloatingKeyDown(event: KeyboardEvent<HTMLElement>) {
+    // Keys from the portalled Width popover bubble here too, and it manages its own focus.
+    if (event.target instanceof Node && drawerRef.current?.contains(event.target)) trapTab(event, drawerRef.current);
     if (event.key !== "Escape" || widthOpen || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.target instanceof HTMLElement) {
       if (event.target.matches('textarea, input:not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]), [contenteditable="true"]')) return;
@@ -308,6 +310,8 @@ export function TaskQaWorkspace({
           type="button"
           variant="primary"
           className="fixed bottom-5 right-5 z-30 shadow-lg"
+          // The open drawer covers the trigger, so keyboard focus skips it until the drawer closes.
+          tabIndex={open ? -1 : undefined}
           onClick={() => {
             setOpen(true);
             onOpen?.();
@@ -383,7 +387,7 @@ export function TaskQaWorkspace({
             ) : null}
             <select
               aria-label="Conversation history"
-              className="min-w-0 flex-1 rounded border border-border-soft bg-panel p-2 text-sm"
+              className="min-w-0 flex-[1_1_9rem] rounded border border-border-soft bg-panel p-2 text-sm"
               value={sessionId ?? ""}
               title={conversations.find((row) => row.session_id === sessionId)?.label ?? "Choose a conversation"}
               onChange={(event) => select(event.target.value || null)}

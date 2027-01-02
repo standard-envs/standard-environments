@@ -237,7 +237,10 @@ Task QA and the Benchmark builder share this view.
 The transcript is one centered column between the header and the composer. Each answer
 keeps its sources in a collapsed `Sources · N` disclosure and shows its `Useful` and
 `Needs work` feedback buttons directly beneath the answer, so evidence reads per message
-while feedback stays accessible without expanding sources. Revision cards and
+while feedback stays accessible without expanding sources. While the floating drawer is
+open, Tab pressed inside it wraps at its first and last control (`trapTab`), except in the
+portalled Width popover, and the trigger it covers leaves the tab order until it closes
+(`workspace.tsx`). Revision cards and
 prompt proposals render in the transcript where they were prepared, ordered by server
 timestamps (`timeline.tsx`): a revision follows the last saved turn at or before its
 `created_at`, and one with no timestamp yet is the newest item. The current revision is

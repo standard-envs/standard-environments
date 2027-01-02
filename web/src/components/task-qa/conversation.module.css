@@ -245,22 +245,10 @@
 .sources { margin-top: 8px; font-size: 12px; color: var(--muted); }
 .sources summary { cursor: pointer; width: fit-content; }
 
-.turnActions { display: flex; gap: 2ch; margin-top: 8px; }
-.turnActions :global(.button-secondary) {
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.turnActions :global(.button-secondary):hover { color: var(--text); }
-.turnActions :global(.button-secondary)[aria-pressed="true"] { color: var(--accent-soft-foreground); }
+/* The negative margin offsets the small button's side padding, so its text lines up with the answer. */
+.turnActions { display: flex; gap: 4px; margin: 6px 0 0 -8px; }
+.turnActions button { font-weight: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.turnActions button[aria-pressed="true"] { color: var(--accent-soft-foreground); }
 
 .composer {
   padding: 10px 12px 8px;
