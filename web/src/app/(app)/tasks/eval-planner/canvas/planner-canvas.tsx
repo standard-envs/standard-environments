@@ -46,8 +46,8 @@ export function PlannerCanvas({ plan, showExcluded, onShowExcluded }: {
   }), []);
 
   return (
-    <section aria-label="Canvas" className="planner-canvas relative min-h-96 flex-1 overflow-clip rounded-2xl border border-border">
-      <ReactFlow<PlannerNode> className="absolute! inset-0" nodes={nodes} edges={flow.edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange}
+    <section aria-label="Canvas" className="planner-canvas relative min-h-96 flex-1 rounded-2xl border border-border">
+      <ReactFlow<PlannerNode> className="absolute! inset-0 rounded-[inherit]" nodes={nodes} edges={flow.edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange}
         fitView fitViewOptions={OPENING_VIEW} minZoom={0.1} colorMode={NO_THEME_CLASS} deleteKeyCode={null} edgesFocusable={false} ariaLabelConfig={SPOKEN}>
         <Background gap={18} size={1} />
         <Controls fitViewOptions={WHOLE_MAP} />
