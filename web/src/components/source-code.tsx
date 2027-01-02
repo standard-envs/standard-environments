@@ -49,7 +49,7 @@ export function SourceCode({
       >
         <div
           aria-hidden="true"
-          className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-panel py-4 pr-3 pl-4 text-right text-faint"
+          className="sticky left-0 z-10 shrink-0 self-start select-none border-r border-border bg-panel py-4 pr-3 pl-4 text-right text-faint"
         >
           {lines.slice(0, MAX_PREVIEW_LINES).map(/** Number each visible source line. */ (_, index) => (
             <span key={index} className="block">{index + 1}</span>
