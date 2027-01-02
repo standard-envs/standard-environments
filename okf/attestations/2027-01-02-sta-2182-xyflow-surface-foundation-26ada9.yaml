@@ -1,0 +1,60 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:49.335979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both bodies for width, 1440, full-height, max-w and scroll claims against the changed wrapper in tasks-surface.tsx (the EDD and Eval planner pane still scrolls); the notes' other sources were not re-read."
+- note: "okf/adrs/adr-0132-persistent-left-navigation.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:49.335979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both bodies for width, 1440, full-height, max-w and scroll claims against the changed wrapper in tasks-surface.tsx (the EDD and Eval planner pane still scrolls); the notes' other sources were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:54.822688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for package.json, pnpm, npm, xyflow and web dependency claims after adding @xyflow/react to web/package.json, with no match; the note was not read."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:59.735611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for xyflow, zustand, d3- and classcat, the packages web/pnpm-lock.yaml gains, with no match; the notes were not read."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:59.735611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for xyflow, zustand, d3- and classcat, the packages web/pnpm-lock.yaml gains, with no match; the notes were not read."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:59.735611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for xyflow, zustand, d3- and classcat, the packages web/pnpm-lock.yaml gains, with no match; the notes were not read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:59.735611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for xyflow, zustand, d3- and classcat, the packages web/pnpm-lock.yaml gains, with no match; the notes were not read."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:59.735611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for xyflow, zustand, d3- and classcat, the packages web/pnpm-lock.yaml gains, with no match; the notes were not read."
+- note: "okf/research/dependabot-2026-12-31.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:59.735611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for xyflow, zustand, d3- and classcat, the packages web/pnpm-lock.yaml gains, with no match; the notes were not read."
+- note: "okf/research/package-updates-2026-12-28.md"
+  by: "claude/sta-2182-xyflow-surface-foundation"
+  at: "2027-01-02T10:22:59.735611Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for xyflow, zustand, d3- and classcat, the packages web/pnpm-lock.yaml gains, with no match; the notes were not read."

@@ -19,6 +19,8 @@ export interface TasksSectionMeta {
   readonly label: string;
   readonly audience?: SettingsAudience;
   readonly docsFollowTarget?: DocsTargetKey;
+  /** Give the section the whole pane, uncapped and at least its height, for a canvas. */
+  readonly fullHeight?: boolean;
   readonly pathPrefixes?: readonly string[];
   readonly children?: readonly TasksSectionChildMeta[];
 }
@@ -29,8 +31,8 @@ export const CORE_TASKS_SECTIONS = [
   { id: "tasks", label: "Tasks" },
   { id: "evals", label: "Evals" },
   { id: "eval-library", label: "Eval library" },
-  { id: "edd", label: "EDD" },
-  { id: "eval-planner", label: "Eval planner" },
+  { id: "edd", label: "EDD", fullHeight: true },
+  { id: "eval-planner", label: "Eval planner", fullHeight: true },
   { id: "workflows", label: "Workflows", pathPrefixes: ["/tasks/workflows", "/tasks/traces", "/tasks/refinement-sessions"] },
   { id: "refinements", label: "Refinements" },
 ] as const satisfies readonly TasksSectionMeta[];

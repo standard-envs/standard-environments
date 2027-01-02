@@ -444,10 +444,19 @@ function IdentityTasksSurface({
     }
   }
 
+  // A canvas needs a height to fill; the outer element still scrolls, so sticky children pin as before.
+  const fullHeight = current?.fullHeight;
+
   return (
-    <div className="h-full min-h-0 min-w-0 overflow-y-auto">
+    <div className={`h-full min-h-0 min-w-0 overflow-y-auto${fullHeight ? " flex flex-col" : ""}`}>
       <h1 className="sr-only">Workspace</h1>
-      <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
+      <div
+        className={
+          fullHeight
+            ? "flex flex-1 shrink-0 flex-col p-4 sm:p-5"
+            : "mx-auto max-w-[1440px] p-4 sm:p-5"
+        }
+      >
         {picked.size > 0 ? (
           <SelectionRun
             key={shownPicks.map(/** Key the run by selected task IDs. */ (task) => task.id).join()}
