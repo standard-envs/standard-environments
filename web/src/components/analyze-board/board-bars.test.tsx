@@ -47,6 +47,8 @@ it("opens By task's chart on the typical task, lists the widest gap first, and r
 it("narrows the task select to the search, picks its first match, and draws no bars when nothing matches", () => {
   render(<TaskBars v={patched()} metric="reward" draw={draw} />);
   const search = screen.getByRole("searchbox", { name: "Find a task" });
+  expect(search).toHaveClass("input");
+  expect(taskSelect()).toHaveClass("input");
   fireEvent.change(search, { target: { value: stored.tasks[1].name.slice(-4).toUpperCase() } });
   expect(options()).toEqual([t1]);
   expect(bars()).toEqual(means(t1));

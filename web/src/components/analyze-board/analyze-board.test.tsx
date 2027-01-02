@@ -15,6 +15,7 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { fallbacks, visitFresh } from "@/test/beacons";
 import { appears } from "@/test/events";
 import { AnalyzeBoard, useAnalyzeBoardStatus } from "./analyze-board";
+import { readTheme } from "./board-theme";
 import { SECTORS } from "./board-cards";
 import { labelFor } from "./board-model";
 import { moved } from "./fixtures/frontier-rows";
@@ -410,6 +411,58 @@ it("draws no board for a group still building, and asks REST for none", async ()
   expect(await screen.findByText(/Building this board/)).toBeTruthy();
   expect(urls(fetchMock)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}&include_pending=true`)]);
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+});
+
+it("puts charts and the lineup on light paper with pill controls", async () => {
+  serve();
+  mount([row(A), row(B)]);
+  const card = (await screen.findByRole("img", { name: "Reward against cost" })).closest("article")!;
+  for (const surface of [card, screen.getByRole("region", { name: "Lineup" })]) {
+    expect(surface).toHaveAttribute("data-theme", "light");
+    expect(surface).toHaveClass("paper", "rounded-xl", "p-5");
+  }
+  expect(within(card).getByRole("button", { name: "All" })).toHaveClass("rounded-full");
+});
+
+it("reads ink and chart colors from the paper element", () => {
+  const { container } = render(<article data-theme="light" className="paper" />);
+  const card = container.querySelector("article")!;
+  card.style.setProperty("--text", "#121212");
+  card.style.setProperty("--chart-1", "#123456");
+  card.style.setProperty("--chart-7", "#654321");
+  const theme = readTheme(card);
+  expect(theme.ink).toBe("#121212");
+  expect(theme.chart?.[0]).toBe("#123456");
+  expect(theme.chart?.[6]).toBe("#654321");
+});
+
+it("dismisses chart help on Escape and outside click and lets the reader reopen it", async () => {
+  serve();
+  mount([row(A)]);
+  const [button] = await screen.findAllByRole("button", { name: /^About / });
+  const tip = document.getElementById(button.getAttribute("aria-describedby")!)!;
+  fireEvent.focus(button);
+  expect(tip).toBeVisible();
+  fireEvent.keyDown(button, { key: "Escape" });
+  expect(tip).not.toBeVisible();
+  fireEvent.click(button);
+  expect(tip).toBeVisible();
+  fireEvent.click(document.body);
+  expect(tip).not.toBeVisible();
+  expect(button).toHaveClass("h-6", "w-6");
+});
+
+it("points keyboard users to the lineup picker and toggles a run group with Space", async () => {
+  const user = userEvent.setup();
+  serve();
+  const select = mount([row(A)]);
+  const lineup = within(await screen.findByRole("region", { name: "Lineup" }));
+  expect(lineup.getByText(/Add run group.*Space/)).toBeVisible();
+  lineup.getByRole("button", { name: "+ Add run group" }).focus();
+  await user.keyboard("{Enter}");
+  lineup.getByRole("checkbox", { name: labelFor(B) }).focus();
+  await user.keyboard(" ");
+  expect(select).toHaveBeenCalledWith([row(A), row(B)]);
 });
 
 it("ties each chart's (i) button to the tooltip a screen reader announces", async () => {

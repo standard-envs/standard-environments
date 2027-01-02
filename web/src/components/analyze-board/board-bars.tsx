@@ -7,7 +7,7 @@ import { rowFit, scopedChart, widened, type Built, type Fit, type View } from ".
 import { taskNames, useCardInput } from "./card-choices";
 
 /** A select's classes, as the board's search box draws its frame. */
-const PICKER = "rounded border border-field-border bg-panel px-2 py-1 text-sm";
+const PICKER = "input min-w-0 max-w-full text-sm";
 
 /** A row's width in pixels, measured before paint so the row is laid out once, and again whenever the card resizes it. */
 export function useRowWidth(): [RefObject<HTMLDivElement | null>, number] {
@@ -70,7 +70,7 @@ export function TaskBars({ v, metric, draw }: { v: View; metric: string; draw: (
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">
       <input type="search" aria-label="Find a task" placeholder="Find a task" value={query} onChange={(e) => setQuery(e.target.value)} className={PICKER} />
-      <select aria-label="Task" value={task ?? ""} disabled={!listed.length} onChange={(e) => setPicked(e.target.value)} className={`${PICKER} min-w-0 max-w-full`}>
+      <select aria-label="Task" value={task ?? ""} disabled={!listed.length} onChange={(e) => setPicked(e.target.value)} className={PICKER}>
         {listed.map((t) => <option key={t} value={t}>{v.m.taskShort(t)}</option>)}
       </select>
     </div>
@@ -145,7 +145,7 @@ export function ReferenceJudgeBars({ v, draw }: { v: View; draw: (built: Built) 
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex items-center gap-2 text-xs text-muted">Reference judge
-        <select aria-label="Reference judge" value={active.reference} onChange={(e) => setPickedRef(e.target.value)} className={`${PICKER} min-w-0 max-w-full`}>
+        <select aria-label="Reference judge" value={active.reference} onChange={(e) => setPickedRef(e.target.value)} className={PICKER}>
           {entries.map((e) => <option key={e.reference} value={e.reference}>{displayModelName(e.reference)}</option>)}
         </select>
       </label>

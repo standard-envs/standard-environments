@@ -163,6 +163,7 @@ Its Team and multi-step workflows section describes Team Comparison, By Role / S
 Read a trial explains how the breakdowns link from a configuration to its Trial pages.
 The Analyze guide also says the frontier scatters' reward axis fits their dots and intervals, and where their names stand on a phone (STA-1234).
 Its `analyze-metrics-lineup` and `analyze-metrics-p` paragraphs (STA-1233) cover the lineup before a viewer chooses and a board with no complete round; [`analyze-board.md`](analyze-board.md#reading-a-board) states the rules.
+The lineup paragraph also explains how to toggle a checkbox with Space and dismiss chart help with Escape.
 Its `analyze-metrics-workflow-api` paragraph explains how to match step scores to seat usage and identify overflow in the board API.
 The Analyze guide's `analyze-metrics-traces` paragraph explains when Metrics and Export CSV can reuse a saved reading during a trace update (STA-1538).
 The Analyze and Custom benchmarks guides describe Create model group on the Standard group bar, including who is offered it, and say the form it opens scrolls into view (STA-1285).

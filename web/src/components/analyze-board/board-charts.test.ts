@@ -971,6 +971,19 @@ it("offers the measures built on shell reads only where every run group runs one
   }
 });
 
+it("uses the paper palette for stacked time and tool series", () => {
+  const theme = { ...T, chart: ["#123456", "#234567", "#345678", "#456789", "#567890", "#678901", "#789012"] };
+  /** Read the displayed fill of each stack by its legend name. */
+  const fills = (id: string, v: View) => {
+    const { opt } = CARDS.find((c) => c.id === id)!.build!({ ...v, T: theme }, { scope: "all", metric: "", tau: "0.5" }, null);
+    const series = opt.series as { name: string; itemStyle: { color: string } }[];
+    return Object.fromEntries(series.map((s) => [s.name, s.itemStyle.color]));
+  };
+  const configs = ["c0", "c1"].flatMap((id) => ["agent_execution_seconds", "wall_seconds"].map((key) => configRow(key, id, 30)));
+  expect(fills("t-split", patched({ configs }))).toMatchObject({ "Agent working": "#123456" });
+  expect(fills("b-mix", readers(["codex", "codex", "codex"]))).toMatchObject({ Read: "#123456", Run: "#345678", Edit: "#567890" });
+});
+
 it("orders Tool mix by read share on a one-harness board and as the lineup stands on a mixed one", () => {
   const card = CARDS.find((c) => c.id === "b-mix")!;
   /** The run groups Tool mix draws, top to bottom, with the lineup set to *lineup*. */

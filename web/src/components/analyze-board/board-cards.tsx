@@ -5,7 +5,7 @@ import {
   frontierScatter, headToHead, isMedian, judgeCases, judgeDumbbell, metricRows, outcomes,
   pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, stacked, taskDifficulty, taskQuality, undrawnTasks, tenthRow, thinRow, typicalLabel,
 } from "./board-charts";
-import { stackFills } from "./board-theme";
+import { chartColor, stackFills } from "./board-theme";
 import { printed, tellsApart, type Built, type Fit, type View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
 import { bad, barUnit, coversHalf, failedBy, failSignals, fewN, fmt, INFO, isFullRounds, isMatched, meta, mixesHarnesses, pIs, say, setName, type Model } from "./board-model";
@@ -263,8 +263,8 @@ export const CARDS: Card[] = [
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
   { sector: "time", id: "t-split", scope: true, info: "time_split", title: "Where the time goes, mean per trial",
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: stackFills(v.T).setup }, { key: "agent_setup_seconds", label: "Agent setup", color: stackFills(v.T).agentSetup },
-      { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
-      after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
+      { key: "agent_execution_seconds", label: "Agent working", color: chartColor(v.T, 1) }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
+      after: { key: "verifier_seconds", label: "Grading", color: chartColor(v.T, 3) } }) },
   { sector: "time", id: "t-first-token", wide: true, showSingleMetric: true, title: "Time to first token by configuration", ...sectorRanking(firstToken),
     detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}` },
   { sector: "time", id: "t-task", wide: true, detailed: true, scope: true, widens: true, views: true, later: "task values", table: taskTable, ...byTask(TIME), title: "Time and speed by task",
@@ -273,8 +273,8 @@ export const CARDS: Card[] = [
   { sector: "behaviour", id: "b-rank", wide: true, ...sectorRanking(BEHAV), title: "Ranked",
     detail: (v, k) => [typical(v, k), bySize(v, k)].filter(Boolean).join(" ") },
   { sector: "behaviour", id: "b-mix", scope: true, info: "tool_mix", title: "Tool mix",
-    build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: stackFills(v.T).search }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
-      { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: stackFills(v.T).other }], { scope: c.scope, sortKey: mixesHarnesses(v.m) ? undefined : "share_read", unit: "fraction", infoKey: "tool_mix" }) },
+    build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: chartColor(v.T, 1) }, { key: "share_search", label: "Search", color: stackFills(v.T).search }, { key: "share_edit", label: "Edit", color: chartColor(v.T, 5) },
+      { key: "share_run", label: "Run", color: chartColor(v.T, 3) }, { key: "share_other", label: "Other", color: stackFills(v.T).other }], { scope: c.scope, sortKey: mixesHarnesses(v.m) ? undefined : "share_read", unit: "fraction", infoKey: "tool_mix" }) },
   { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, widens: true, later: "tool calls", info: "tools_called", title: "Tools called",
     table: (v) => <ToolTable v={v} ids={v.lineup} /> },
   { sector: "behaviour", id: "b-task", wide: true, detailed: true, scope: true, widens: true, views: true, later: "task values", table: taskTable, ...byTask(BEHAV), title: "Behaviour by task",

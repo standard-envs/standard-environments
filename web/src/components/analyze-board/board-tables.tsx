@@ -43,7 +43,7 @@ function PagedTable({ v, noun, headers, rows, names, sorts, empty, matchesAll }:
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <input aria-label={`Search ${noun}`} placeholder={`Search ${noun}…`} value={query} onChange={(e) => setQuery(e.target.value)}
-        className="rounded border border-field-border bg-panel px-2 py-1 text-sm" />
+        className="input min-w-0 max-w-full text-sm" />
       {sorts.length > 1 ? <div role="group" aria-label="Order" className="flex gap-1">{sorts.map(([key, label]) =>
         <button key={key} type="button" aria-pressed={order === key} onClick={() => setOrder(key)}
           className={chip(order === key)}>{label}</button>)}</div> : null}

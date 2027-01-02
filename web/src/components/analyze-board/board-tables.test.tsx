@@ -51,6 +51,7 @@ it("opens a task table on the task where the run groups differ most", () => {
   const gap = (t: string) => { const xs = ids.flatMap((id) => v.m.cell("reward", id, t)?.mean ?? []); return Math.max(...xs) - Math.min(...xs); };
   const widest = [...v.m.tasks].filter((t) => ids.filter((id) => v.m.cell("reward", id, t)).length > 1).sort((a, b) => gap(b) - gap(a))[0];
   render(<TaskTable v={v} metric="reward" ids={ids} />);
+  expect(screen.getByRole("textbox")).toHaveClass("input");
   const [, first] = screen.getAllByRole("row");
   expect(within(first).getAllByRole("cell")[0].getAttribute("title")).toBe(v.m.taskName(widest));
 });
