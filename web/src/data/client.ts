@@ -61,7 +61,7 @@ import type {
   UnreadableAgent,
 } from "@/contracts";
 
-import { MIN_CREDENTIAL_LENGTH, TASK_VISIBILITIES } from "@/contracts";
+import { COST_MEASUREMENT_SOURCES, MIN_CREDENTIAL_LENGTH, TASK_VISIBILITIES } from "@/contracts";
 import { z } from "zod";
 
 import * as fixtures from "./fixtures";
@@ -330,7 +330,7 @@ export const trialWireSchema = z.object({
   n_output_tokens: z.number().nullable().default(null).transform(tokenCount),
   n_reasoning_tokens: z.number().nullable().default(null).transform(tokenCount),
   cost_measurement_source: z
-    .enum(["harbor_context", "atif_final_metrics", "model_gateway_snapshot"])
+    .enum(COST_MEASUREMENT_SOURCES)
     .nullable()
     .default(null),
   redacted: z.boolean().optional(),

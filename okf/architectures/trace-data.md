@@ -2535,6 +2535,12 @@ The diagnostics `trajectory-viewer` (`web/src/lib/atif.ts` `deriveRun`, on `/ben
 and counts neither as failed nor as passed. Training export
 (`web/src/components/training-export/records.ts`) exports the recorded text and is unchanged.
 
+**ATIF v2 in the browser (STA-2176).** `web/src/contracts/atif.ts` types the v2 records of the
+`atif` 2.0.0 SDK beside the v1 types. `detectAtifFormat` (`web/src/lib/atif.ts`) names a text as v1,
+v2 `trajectories` or v2 `events` from line 1, or from the whole text for an indented v1 file, and
+otherwise gives a reason. No page calls it yet. `useWorkflowSessionStream` labels a live session with
+its `schema_version` when one is sent, else `ATIF-v1.7-preview`; the API sends none.
+
 **Failed tool results (GROK-FAIL, STA-1490).** Readers such as Grok (`grok_session.py`) set
 `extra.tool_result_is_error` true without adding an `[error]` text line. Both
 `transcriptFromAtifView` (`web/src/data/hooks.ts`, run page, trial page and live view) and

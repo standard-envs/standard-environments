@@ -64,3 +64,11 @@ it("takes no other file for an agent's transcript", () => {
     "agent/agent1/log.txt", "artifacts/agent/agent1/trajectory.json", "agent/agent1/nested/trajectory.json",
   ])).toEqual([]);
 });
+
+it("knows an agent's ATIF v2 files, and lists an agent with several formats once by its v1 one", () => {
+  const rows = ["atif.tar.zst", "atif-e.jsonl", "atif.jsonl", "json"].map((kind) => ({ name: `agent/lead/trajectory.${kind}` }));
+  for (const row of rows) expect(seatTraces([row]).map((trace) => trace.row)).toEqual([row]);
+  expect(seatTraces(rows).map((trace) => trace.row.name)).toEqual(["agent/lead/trajectory.json"]);
+  expect(seatTraces(rows.slice(0, 3)).map((trace) => trace.row.name)).toEqual(["agent/lead/trajectory.atif.jsonl"]);
+  expect(labels(["agent/lead/trajectory.atif", "agent/lead/other.atif.jsonl", "agent/trajectory.atif.jsonl"])).toEqual([]);
+});

@@ -1821,6 +1821,18 @@ describe("fetchTranscript / fetchGrade", () => {
     expect(grade.reportedReward).toBe(0);
   });
 
+  it("reads a cost source ATIF v2 names, and still refuses one nobody defined", async () => {
+    /** The transcript of a trial whose cost has this *source*. */
+    const read = (source: string) => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json(apiTrialWire({ cost_measurement_source: source }))));
+      return client.fetchTranscript(apiTrialWire().trial_id, "dev-contributor");
+    };
+    for (const source of ["reported", "estimated", "uploader_estimate", "harbor_context"]) {
+      expect(present(await read(source)).costMeasurementSource).toBe(source);
+    }
+    await expect(read("guessed")).rejects.toThrow();
+  });
+
   it("gives a team run no model and carries how it ended, unlike a single agent's", async () => {
     const unnamed = { model_name: null, resolved_model_name: null };
     const team = apiTrialWire({

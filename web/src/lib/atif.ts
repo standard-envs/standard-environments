@@ -738,3 +738,59 @@ export function extractFinalThinkingTokens(
   }
   return { total: seen ? tokenCount(sum) : null, sealed: false };
 }
+
+/* ─────────────────────────────────────────────────────────────────────────
+   ATIF v1 and v2 documents, told apart
+   ───────────────────────────────────────────────────────────────────────── */
+
+/** `trajectory.json`, `.atif.jsonl` and `.atif-e.jsonl`, known by content and never by name. */
+export type AtifFormat = "v1" | "v2-trajectories" | "v2-events";
+export type AtifDetection =
+  | { readonly format: AtifFormat; readonly schemaVersion: string | null }
+  | { readonly format: null; readonly reason: string };
+
+const V2_VERSION = /^ATIF-v2\.(0|[1-9][0-9]*)$/;
+
+/** *value* when it is a JSON object, else null. */
+function asObject(value: unknown): Readonly<Record<string, unknown>> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Readonly<Record<string, unknown>>) : null;
+}
+
+/** *text* parsed, or undefined when it is not JSON. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Which ATIF format *text* is, by the SDK's rule: from line 1, or from the whole text for an indented v1 file. */
+export function detectAtifFormat(text: string): AtifDetection {
+  /** The answer for a text in no known format. */
+  const refuse = (reason: string) => ({ format: null, reason });
+  const body = text.replace(/^\uFEFF/, "");
+  if (!body.trim()) return refuse("The file is empty.");
+  const end = body.indexOf("\n");
+  const line = parseJson(end < 0 ? body : body.slice(0, end));
+  const first = asObject(line);
+  if (first?.type === "meta") {
+    const { schema_version: version, document_type: kind } = asObject(first.meta) ?? {};
+    if (typeof version !== "string" || !V2_VERSION.test(version)) return refuse(`Unsupported ATIF version: ${String(version)}.`);
+    if (kind === "events" || kind === "trajectories") return { format: `v2-${kind}`, schemaVersion: version };
+    return refuse(`Unsupported ATIF v2 document type: ${String(kind)}.`);
+  }
+  // Review, shown invalid: "ATIF-v10.0" counts as v1 because the SDK's detect_format takes any "ATIF-v1" prefix.
+  const stated = first?.schema_version;
+  if (typeof stated === "string" && stated.startsWith("ATIF-v1")) return { format: "v1", schemaVersion: stated };
+  if (first?.type === "event") return { format: "v2-events", schemaVersion: null };
+  const parsed = line !== undefined && (end < 0 || !body.slice(end).trim()) ? line : parseJson(body);
+  if (parsed === undefined) return refuse("The file is not JSON.");
+  const whole = asObject(parsed);
+  const version = typeof whole?.schema_version === "string" ? whole.schema_version : null;
+  if (whole?.type === "meta" || (version && V2_VERSION.test(version))) return refuse("An ATIF v2 file holds one record on each line.");
+  if (version?.startsWith("ATIF-v1")) return { format: "v1", schemaVersion: version };
+  if (version?.startsWith("ATIF-v")) return refuse(`Unsupported ATIF version: ${version}.`);
+  if (!whole || !("steps" in whole || "agent" in whole)) return refuse("The file is not an ATIF document.");
+  return { format: "v1", schemaVersion: null };
+}

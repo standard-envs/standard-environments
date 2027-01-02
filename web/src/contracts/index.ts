@@ -31,6 +31,10 @@ export interface RetainedMetrics {
   readonly estimated_cost_usd: number | null;
   readonly estimated_trajectories: number;
   readonly pricing_basis: string | null;
+  readonly known_cache_write_tokens?: number | null;
+  readonly cache_write_tokens_covered_trajectories?: number;
+  readonly known_reasoning_tokens?: number | null;
+  readonly reasoning_tokens_covered_trajectories?: number;
 }
 
 /* ── Identity (SPEC §6.2, D2) ─────────────────────────────────────────── */
@@ -1195,6 +1199,12 @@ export interface JudgeSelectors {
   readonly effort: string | null;
 }
 
+/** Where a run's cost came from; the last two are what an ATIF v2 `cost_source` says. */
+export const COST_MEASUREMENT_SOURCES = [
+  "harbor_context", "atif_final_metrics", "model_gateway_snapshot", "uploader_estimate", "reported", "estimated",
+] as const;
+export type CostMeasurementSource = (typeof COST_MEASUREMENT_SOURCES)[number];
+
 export interface Transcript {
   readonly trialId: string;
   /** The reference the page streams this run by, or did; rows with the same one are the same run, whatever their id. */
@@ -1240,12 +1250,7 @@ export interface Transcript {
     readonly exceptionType: string | null;
     readonly message: string | null;
   } | null;
-  readonly costMeasurementSource:
-    | "harbor_context"
-    | "atif_final_metrics"
-    | "model_gateway_snapshot"
-    | "uploader_estimate"
-    | null;
+  readonly costMeasurementSource: CostMeasurementSource | null;
   /** True for live runs that omit the cost field instead of showing "cost not retained". */
   readonly hideMissingCost?: boolean;
   readonly tokens: {

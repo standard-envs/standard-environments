@@ -21,6 +21,10 @@ export const retainedMetricsSchema: z.ZodType<RetainedMetrics> = z.object({
   estimated_cost_usd: z.number().nullable().default(null),
   estimated_trajectories: z.number().int().default(0),
   pricing_basis: z.string().nullable().default(null),
+  known_cache_write_tokens: z.number().nullable().optional(),
+  cache_write_tokens_covered_trajectories: z.number().int().optional(),
+  known_reasoning_tokens: z.number().nullable().optional(),
+  reasoning_tokens_covered_trajectories: z.number().int().optional(),
 });
 
 /** Accept recorded totals only when their scope or retained coverage establishes authority. */

@@ -1,0 +1,42 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-2176-frontend-atif-v2-contracts"
+  at: "2027-01-02T09:02:09.342721Z"
+  kind: reread
+  status: pass
+  method: "Read the 'A team's transcripts' bullet and lines 215-230, and checked the changed sentences against web/src/lib/team-run.ts (SEAT_TRACE, TRACE_ORDER, seatTraces), trial-review.tsx lines 411-417, trace-body.tsx, parseRecordedTrajectoryText and ge_cli_core/team.py is_seat_trace. The rest of the note was not re-read."
+  details: "seatTraces and the trace-missing rows accept the ATIF v2 file names, one button for each step and seat."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-2176-frontend-atif-v2-contracts"
+  at: "2027-01-02T09:02:13.073409Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2525-2545 and checked the new STA-2176 paragraph against web/src/contracts/atif.ts, detectAtifFormat in web/src/lib/atif.ts, use-workflow-session-stream.ts line 41, workflow-runs-client.ts line 110 and WorkflowSessionRead in trace_reads.py. The rest of the note was not re-read."
+  details: "Added the ATIF v2 contracts, the format detector and the live session's schema_version."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "claude/sta-2176-frontend-atif-v2-contracts"
+  at: "2027-01-02T09:02:16.969152Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts (and, for adr-0065, web/src/contracts/index.ts) changed; searched each note for cost measurement source, atif_final_metrics, uploader_estimate, retained metrics, schema_version and ATIF. Only task-qa.md matched, on server-side ATIF artifacts this diff does not touch. The notes were not otherwise read."
+  details: "The cost measurement source values moved to one list with reported and estimated added; no fork, relay or Task QA behavior changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-2176-frontend-atif-v2-contracts"
+  at: "2027-01-02T09:02:16.969152Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts (and, for adr-0065, web/src/contracts/index.ts) changed; searched each note for cost measurement source, atif_final_metrics, uploader_estimate, retained metrics, schema_version and ATIF. Only task-qa.md matched, on server-side ATIF artifacts this diff does not touch. The notes were not otherwise read."
+  details: "The cost measurement source values moved to one list with reported and estimated added; no fork, relay or Task QA behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-2176-frontend-atif-v2-contracts"
+  at: "2027-01-02T09:02:16.969152Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts (and, for adr-0065, web/src/contracts/index.ts) changed; searched each note for cost measurement source, atif_final_metrics, uploader_estimate, retained metrics, schema_version and ATIF. Only task-qa.md matched, on server-side ATIF artifacts this diff does not touch. The notes were not otherwise read."
+  details: "The cost measurement source values moved to one list with reported and estimated added; no fork, relay or Task QA behavior changed."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/sta-2176-frontend-atif-v2-contracts"
+  at: "2027-01-02T09:02:20.945317Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/workflow-runs-client.ts changed; searched the note for workflowSessionSchema, workflow-runs-client, schema_version and session. It matched only on its own source list and on session closes. The note was not otherwise read."
+  details: "workflowSessionSchema accepts an optional schema_version; the run-ended event is unchanged."
