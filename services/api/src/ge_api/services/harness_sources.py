@@ -194,7 +194,7 @@ async def source_tree(
     refresh: bool = False,
     requested_revision: str | None = None,
 ) -> SourceTree:
-    """Resolve one commit, then list its real files; refresh never mutates a run pin."""
+    """List an immutable source revision, accepting refresh for API compatibility."""
     location = await source_thread(source_location, name, view)
     revision = location.revision
     if location.kind == "harbor":
@@ -234,9 +234,9 @@ async def source_tree(
             view=view,
         )
     repo = repository_name(location.repository)
-    # The catalog pin and a HEAD resolved here are server-chosen; any other is not.
-    chosen = not requested_revision or requested_revision == revision
-    revision = requested_revision or (None if refresh else revision)
+    # Store the resolved HEAD or an explicitly requested catalog pin.
+    chosen = not requested_revision or requested_revision == location.revision
+    revision = requested_revision
     keep = None
     if not revision:
         revision = await harness_upstream.head_commit(client, repo)

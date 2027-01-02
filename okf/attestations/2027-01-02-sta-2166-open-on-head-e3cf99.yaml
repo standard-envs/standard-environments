@@ -1,0 +1,21 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2166-open-on-head"
+  at: "2027-01-02T08:28:30.663472Z"
+  kind: reread
+  status: pass
+  method: "Read the changed harness-library paragraphs and ADR decision against source_tree, the tree route, head_commit, tree_sizes, catalog_pins, the web Refresh handler and the adapter source hash. The rest of the architecture note was outside this check."
+  details: "GitHub originals resolve HEAD on revisionless tree requests. Named commits retain the catalog-pin storage rule. A stored HEAD preserves catalog-pinned rows."
+- note: "okf/adrs/adr-0135-harness-source-library-opens-on-head.md"
+  by: "codex/sta-2166-open-on-head"
+  at: "2027-01-02T08:28:30.663472Z"
+  kind: reread
+  status: pass
+  method: "Read the changed harness-library paragraphs and ADR decision against source_tree, the tree route, head_commit, tree_sizes, catalog_pins, the web Refresh handler and the adapter source hash. The rest of the architecture note was outside this check."
+  details: "GitHub originals resolve HEAD on revisionless tree requests. Named commits retain the catalog-pin storage rule. A stored HEAD preserves catalog-pinned rows."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2166-open-on-head"
+  at: "2027-01-02T08:31:11.927462Z"
+  kind: reread
+  status: pass
+  method: "Read the Harnesses guide and seed coverage passages in docs-authoring.md against the changed Original source cell in harnesses.json and its existing block, targets and source references. The rest of the authoring note was outside this check."
+  details: "The original source table describes the GitHub HEAD default and exact commit links in its existing cell."
