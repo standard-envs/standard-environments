@@ -271,6 +271,7 @@ class TraceLane(Base):
         ),
         digest_check("native_digest"),
         digest_check("atif_digest"),
+        digest_check("atif_v2_manifest_digest"),
         sa.Index(
             "uq_trace_lanes_group_lead",
             "group_id",
@@ -290,6 +291,7 @@ class TraceLane(Base):
     harness: Mapped[str] = mapped_column(sa.Text, nullable=False)
     native_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     atif_digest: Mapped[str | None] = mapped_column(sa.Text)
+    atif_v2_manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
     event_count: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default=sa.text("0")
     )

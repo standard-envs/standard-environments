@@ -1013,8 +1013,18 @@ def test_only_one_parentless_lane_is_allowed_per_group() -> None:
     )
 
 
+def test_atif_v2_manifest_is_optional_text() -> None:
+    """A lane can omit the v2 manifest and store a null digest."""
+    assert "atif_v2_manifest_digest" in TraceLane.__table__.c
+    column = TraceLane.__table__.c.atif_v2_manifest_digest
+    assert column.type.compile(dialect=postgresql.dialect()) == "TEXT"
+    assert column.nullable
+    assert column.default is None
+    assert column.server_default is None
+
+
 def test_trace_digests_are_live_content_store_roots() -> None:
-    """The existing sweep discovers pending manifests and both stored lane formats."""
+    """The sweep discovers the upload manifest and the native, v1 and v2 lane roots."""
     trace_roots = {
         (column.table.name, column.name)
         for column in digest_check_columns()
@@ -1024,6 +1034,7 @@ def test_trace_digests_are_live_content_store_roots() -> None:
         ("trace_groups", "upload_manifest_digest"),
         ("trace_lanes", "native_digest"),
         ("trace_lanes", "atif_digest"),
+        ("trace_lanes", "atif_v2_manifest_digest"),
     }
 
 
