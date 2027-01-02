@@ -14,6 +14,8 @@ function rows<T>(row: z.ZodType<T>) {
   }));
 }
 
+// Review note (STA-2216): the service stores one row per id, turns an unknown kind into `service`, and puts a component with
+// fidelity `off` out of scope, so repeated ids, other kinds and an included `off` component do not reach this page.
 const words = rows(z.string().min(1));
 const nodeSchema = z.object({
   id: z.string().min(1), kind: text, label: text, description: text, repo: text, scope: text, fidelity: text,

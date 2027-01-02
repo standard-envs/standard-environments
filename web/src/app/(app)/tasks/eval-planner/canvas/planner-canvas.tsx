@@ -15,7 +15,7 @@ import { PlannerNodeCard } from "./planner-node-card";
 import { PlannerNoteCard } from "./planner-note-card";
 
 const NODE_TYPES = { component: PlannerNodeCard, note: PlannerNoteCard };
-/** Opens no smaller than the local planner does; Fit then shows the whole map. */
+/** Opens no smaller than the local planner does. Show excluded keeps the view the user chose, and Fit shows the whole map. */
 const OPENING_VIEW = { padding: 0.2, minZoom: 0.5 };
 const WHOLE_MAP = { padding: 0.1 };
 /** React Flow adds its mode as a class, and `light` or `dark` would put HeroUI's own theme back inside the canvas. */
@@ -35,6 +35,7 @@ export function PlannerCanvas({ plan, showExcluded, onShowExcluded }: {
   // The minimap draws a card only once its measured size is handed back on the node.
   const [seen, setSeen] = useState<ReadonlyMap<string, Pick<PlannerNode, "measured" | "selected">>>(new Map());
   const nodes = useMemo(() => flow.nodes.map((node) => ({ ...node, ...seen.get(node.id) })), [flow, seen]);
+  /** Keep the sizes and selection React Flow reports, and drop every other change. */
   const onNodesChange = useCallback((changes: NodeChange<PlannerNode>[]) => setSeen((old) => {
     const next = new Map(old);
     for (const change of changes) {
