@@ -12,6 +12,7 @@ import {
   filterSteps,
   isFailureContent,
   mergeSteps,
+  normalizeAtif,
   parseObservation,
   redactSecrets,
   resumeCursor,
@@ -997,7 +998,7 @@ describe("a step's thinking", () => {
   });
 });
 
-/* ── telling ATIF v1 and v2 apart ─────────────────────────────────────────── */
+/* ── ATIF v1 and v2 documents ─────────────────────────────────────────── */
 
 const V2_META = { type: "meta", meta: { schema_version: "ATIF-v2.0", document_type: "trajectories" } };
 const V2_EVENTS_META = { type: "meta", meta: { schema_version: "ATIF-v2.0", document_type: "events" } };
@@ -1042,5 +1043,293 @@ describe("detectAtifFormat", () => {
     expect(reasonOf(ndjson({ type: "meta", meta: { schema_version: "ATIF-v3.0", document_type: "events" } }))).toMatch(/ATIF-v3\.0/);
     expect(reasonOf(ndjson({ type: "meta", meta: { schema_version: "ATIF-v2.0", document_type: "other" } }))).toMatch(/other/);
     expect(reasonOf(JSON.stringify({ hello: 1 }))).toMatch(/not an ATIF document/);
+  });
+});
+
+/** A v2 shell call with everything a step and an action can record about it. */
+const ACTION = {
+  action_id: "a1", name: "Bash", arguments: { command: "make" }, parent_action_id: "a0", errored: true,
+  error: { code: "EXIT", message: "failed" }, approval: { decision: "approved", authority: "user" },
+  canonical: { shell_command: { command: "make", exit_code: 2 } },
+  start_time: "2027-01-02T00:00:01Z", end_time: "2027-01-02T00:00:03.500Z",
+  output: [{ type: "text", text: "boom" }],
+  modified_fields: { output: { truncation: { original_bytes: 9000, strategy: "tail" }, redactions: [{ strategy: "masked", reason: "secret", count: 1 }] } },
+};
+const STEP = {
+  source: "agent", start_time: "2027-01-02T00:00:00Z", end_time: "2027-01-02T00:00:04Z",
+  content: [{ type: "reasoning", reasoning: { text: "think" } }, { type: "text", text: "before" }, { type: "action", action_id: "a1" }, { type: "text", text: "after" }],
+  actions: [ACTION],
+  metrics: {
+    input_tokens: 100, output_tokens: 20, cache_read_tokens: 60, cache_write_tokens: 0, reasoning_tokens: 7,
+    cost_usd: 0.01, cost_source: "reported", time_to_first_token_ms: 350, duration_ms: 1200,
+  },
+};
+const RUN = {
+  parent_trajectory_id: "t0", parent_reason: "subagent", parent_action_id: "a0",
+  agent: {
+    name: "claude-code", system_instructions: "Be brief.", skills: [{ name: "review" }],
+    mcp_servers: [{ name: "linear", transport: "stdio" }], subagents: [{ name: "explorer" }],
+  },
+  environments: [{ name: "main", sandbox: { network_restricted: true }, vcs: { repo_uri: "https://example.com/r", branch: "main", commit: "abc" } }],
+  final_metrics: { total_input_tokens: 100, total_cache_write_tokens: 0, total_cost_usd: 0.01, cost_source: "estimated" },
+};
+const COMPACTION = { source: "system", compaction: { trigger: "limit", summary: "short", tokens_before: 900, tokens_after: 100 } };
+/** One event line of trajectory `t`, a second after the one before it. */
+const eventLine = (n: number, body: object) => ({
+  type: "event", session_id: "s", trajectory_id: "t",
+  event: { event_id: `e${n}`, timestamp: `2027-01-02T00:01:${String(n).padStart(2, "0")}Z`, ...body },
+});
+
+describe("normalizeAtif on v2", () => {
+  it.each([
+    ["trajectories", ndjson(V2_META,
+      { type: "trajectory", session_id: "s", trajectory_id: "t", trajectory: RUN },
+      { type: "step", trajectory_id: "t", step: { ...STEP, step_id: 1 } },
+      { type: "step", trajectory_id: "t", step: { ...COMPACTION, step_id: 2 } })],
+    ["events", ndjson(V2_EVENTS_META, eventLine(1, { trajectory: RUN }), eventLine(2, { step: { ...STEP, end_time: null } }), eventLine(3, { step: COMPACTION }))],
+  ])("keeps all eight field groups of a %s document", (_kind, text) => {
+    const { trajectories: [run], unreadLines, v1 } = normalizeAtif(text);
+    const [first, second] = run.steps;
+    const [action] = first.actions;
+    expect({ unreadLines, v1, sessionId: run.sessionId }).toEqual({ unreadLines: [], v1: null, sessionId: "s" });
+    // Times, first token and durations.
+    expect(first).toMatchObject({ startTime: "2027-01-02T00:00:00Z", metrics: { timeToFirstTokenMs: 350, durationMs: 1200 } });
+    expect(action).toMatchObject({ startTime: ACTION.start_time, endTime: ACTION.end_time, durationMs: 2500 });
+    // Failure and exit code; typed action, in its place in the turn.
+    expect(action).toMatchObject({ errored: true, exitCode: 2, outputText: "boom", canonicalType: "shell_command" });
+    expect(first.record.content.map((part) => part.type)).toEqual(["reasoning", "text", "action", "text"]);
+    expect([first.message, first.reasoning]).toEqual(["beforeafter", "think"]);
+    // Cache writes, thinking and where the cost came from.
+    expect(first.metrics).toMatchObject({ cacheReadTokens: 60, cacheWriteTokens: 0, reasoningTokens: 7, costSource: "reported" });
+    expect(run.totals).toMatchObject({ inputTokens: 100, outputTokens: null, cacheWriteTokens: 0, costUsd: 0.01, costSource: "estimated" });
+    expect(second.compaction).toEqual(COMPACTION.compaction);
+    expect(run.agent).toEqual(RUN.agent);
+    expect(run.environments).toEqual(RUN.environments);
+    // Approval, parents, and what was cut or redacted.
+    expect(action).toMatchObject({ approval: ACTION.approval, parentActionId: "a0", record: { modified_fields: ACTION.modified_fields } });
+    expect(run.record).toMatchObject({ parent_trajectory_id: "t0", parent_reason: "subagent", parent_action_id: "a0" });
+  });
+
+  it("reports what was not recorded as null, and keeps an exit code of 0", () => {
+    const { trajectories: [run] } = normalizeAtif(ndjson(V2_META,
+      { type: "trajectory", trajectory_id: "t", trajectory: { agent: { name: "a" } } },
+      { type: "step", trajectory_id: "t", step: { step_id: 1, source: "agent", metrics: {}, actions: [
+        { action_id: "x", name: "Bash", canonical: { shell_command: { exit_code: 0 } } }, { action_id: "y", name: "Read" }] } },
+      { type: "step", trajectory_id: "t", step: { step_id: 2, source: "user" } }));
+    expect(Object.values(run.steps[0].metrics!)).toEqual(Array(9).fill(null));
+    expect(run.steps[0].actions[0].exitCode).toBe(0);
+    expect(run.steps[0].actions[1]).toMatchObject({ exitCode: null, errored: null, durationMs: null, outputText: null, approval: null, canonicalType: null, metrics: null });
+    expect([run.steps[1].metrics, run.totals, run.steps[1].compaction]).toEqual([null, null, null]);
+  });
+
+  it("reads past a torn or unusable line and skips a record type it does not know", () => {
+    const text = ndjson(
+      V2_EVENTS_META,
+      eventLine(1, { step: { source: "user", content: [{ text: "hi" }] } }),
+      { type: "later" },
+      { type: "step", trajectory_id: "t" },
+      { type: "step", trajectory_id: "t", step: { step_id: 2, source: "agent", content: [null] } },
+      eventLine(2, { step: { source: "agent", content: [null] } }),
+      eventLine(3, { step: { source: "agent", actions: [null] } }),
+      { type: "step", trajectory_id: "t", step: { step_id: 3, source: "agent", actions: [null] } },
+      eventLine(4, { action: { action_id: "a1", output: [null] } }),
+      eventLine(5, { step: { source: "agent", actions: [{ action_id: "a2", output: [null] }] } }),
+      eventLine(6, { action: { action_id: "a3", canonical: { multi: { actions: [null] } } } }),
+      eventLine(7, { timestamp: "", step: { source: "agent", content: [{ text: "empty-ts" }] } }),
+      { type: "event", session_id: "s", trajectory_id: "t", event: { event_id: "e8", step: { source: "agent", content: [{ text: "no-ts" }] } } },
+    );
+    const { trajectories: [run], unreadLines } = normalizeAtif(`${text}{"type":"ev`);
+    expect(run.steps.map((step) => step.message)).toEqual(["hi"]);
+    expect(unreadLines).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+  });
+});
+
+describe("normalizeAtif on a v2 event stream", () => {
+  /** Agent step payload with *text* and any extra fields. */
+  const say = (text: string, over: object = {}) => ({ step: { source: "agent", content: [{ text }], ...over } });
+  /** Bare shell action payload with *id*. */
+  const call = (id: string) => ({ action_id: id, name: "Bash" });
+  /** Normalize event *bodies* into their one trajectory. */
+  const read = (...bodies: object[]) => normalizeAtif(ndjson(V2_EVENTS_META, ...bodies.map((body, i) => eventLine(i + 1, body)))).trajectories[0];
+
+  it("joins a turn's chunks, results out of order and late usage into one step", () => {
+    const { steps } = read(
+      say("Run"), say("ning", { actions: [call("a"), call("b")], stop_reason: "tools" }),
+      { action: { action_id: "b", output: [{ text: "two" }], errored: true } },
+      { action: { action_id: "a", output: [{ text: "one" }] } },
+      { action: { action_id: "b", errored: false } },
+      { step: { source: "agent", metrics: { input_tokens: 5 } } }, { step: { source: "agent", metrics: { input_tokens: 9 } } },
+      say("Done"),
+    );
+    expect(steps.map((step) => step.message)).toEqual(["Running", "Done"]);
+    expect(steps[0].actions.map((action) => [action.id, action.outputText, action.errored])).toEqual([["a", "one", null], ["b", "two", true]]);
+    expect(steps[0].actions[1].endTime).toBe("2027-01-02T00:01:03Z");
+    expect(steps[0].metrics?.inputTokens).toBe(9);
+    expect(steps[1].metrics).toBeNull();
+  });
+
+  it("resolves compaction step ranges from header, alias, action, and step events without overwriting explicit ids", () => {
+    const { steps } = read(
+      { trajectory: { agent: { name: "a" } } },
+      { step: { source: "user", content: [{ text: "go" }] } },
+      say("old"),
+      { branch: { after_event_id: "e2", reason: "retry" } },
+      say("first", { actions: [call("a1")] }),
+      { action: { action_id: "a1", output: [{ text: "ok" }] } },
+      { step: { source: "system", compaction: { trigger: "limit", boundary: "replace", event_id_start: "e1", event_id_end: "e6", tokens_before: 900 } } },
+      { step: { source: "system", compaction: { summary: "short", tokens_after: 100 } } },
+      { step: { source: "system", compaction: { trigger: "manual", event_id_start: "e4", event_id_end: "e5", step_id_end: 2 } } },
+    );
+    expect(steps[2].compaction).toMatchObject({ event_id_start: "e1", event_id_end: "e6", step_id_start: 1, step_id_end: 2, summary: "short", tokens_before: 900, tokens_after: 100 });
+    expect(steps[3].compaction).toMatchObject({ event_id_start: "e4", event_id_end: "e5", step_id_start: 1, step_id_end: 2 });
+    expect(steps[1].record.event_ids).toEqual(["e5"]);
+  });
+
+  it("reads protojson decimal string fields in compaction as numbers on events and trajectories", () => {
+    const { steps: eventSteps } = read(
+      { step: { source: "user", content: [{ text: "go" }] } },
+      { step: { source: "system", compaction: { event_id_start: "e1", step_id_start: "bad", step_id_end: "5", tokens_before: "900", tokens_after: "0" } } },
+    );
+    expect(eventSteps[1].compaction).toMatchObject({ step_id_start: 1, step_id_end: 5, tokens_before: 900, tokens_after: 0 });
+    const { trajectories: [traj] } = normalizeAtif(ndjson(V2_META,
+      { type: "trajectory", trajectory_id: "t", trajectory: { agent: { name: "a" } } },
+      { type: "step", trajectory_id: "t", step: { step_id: 1, source: "system", compaction: { step_id_start: "2", step_id_end: "4", tokens_before: "1000", tokens_after: "0" } } },
+    ));
+    expect(traj.steps[0].compaction).toEqual({ step_id_start: 2, step_id_end: 4, tokens_before: 1000, tokens_after: 0 });
+  });
+
+  it("rewinds to a header event when branch.after_event_id names it", () => {
+    const { steps, displacedEventIds } = read(
+      { trajectory: { agent: { name: "a" } } },
+      say("first"),
+      { branch: { after_event_id: "e1", reason: "retry" }, ...say("second") },
+    );
+    expect(steps.map((step) => step.message)).toEqual(["second"]);
+    expect(displacedEventIds).toEqual(["e2"]);
+  });
+
+  it("applies a rewind carried on a trajectory patch event and anchors later events to the rewound head", () => {
+    const { steps, displacedEventIds, agent } = read(
+      { trajectory: { agent: { name: "a" } } },
+      { step: { source: "user", content: [{ text: "go" }] } },
+      say("old"),
+      { branch: { after_event_id: "e2", reason: "retry" }, trajectory: { agent: { role: "helper" } } },
+      say("new"),
+      { step: { source: "system", compaction: { trigger: "manual", event_id_start: "e4", event_id_end: "e5" } } },
+    );
+    expect(steps.map((step) => step.message)).toEqual(["go", "new", ""]);
+    expect(displacedEventIds).toEqual(["e3"]);
+    expect(agent).toEqual({ name: "a", role: "helper" });
+    expect(steps[2].compaction).toMatchObject({ step_id_start: 1, step_id_end: 2 });
+  });
+
+  it("keeps consecutive reasoning parts separate when nested reasoning metadata differs", () => {
+    const { steps } = read(
+      { step: { source: "agent", content: [{ reasoning: { text: "a", extensions: { "p.k": { n: 1 } } } }] } },
+      { step: { source: "agent", content: [{ reasoning: { text: "b", extensions: { "p.k": { n: 2 } } } }] } },
+    );
+    expect(steps[0].record.content).toEqual([
+      { type: "reasoning", reasoning: { text: "a", extensions: { "p.k": { n: 1 } } } },
+      { type: "reasoning", reasoning: { text: "b", extensions: { "p.k": { n: 2 } } } },
+    ]);
+  });
+
+  it("rejects action events whose action_id is missing or not a nonempty string", () => {
+    const { trajectories: [run], unreadLines } = normalizeAtif(ndjson(V2_EVENTS_META,
+      eventLine(1, { step: { source: "user", content: [{ text: "go" }] } }),
+      eventLine(2, { action: { name: "Bash", output: [{ text: "first" }] } }),
+      eventLine(3, { action: { action_id: "", name: "Bash", output: [{ text: "second" }] } }),
+      eventLine(4, { action: { action_id: 123, name: "Bash", output: [{ text: "third" }] } }),
+      eventLine(5, { event_id: 1, step: { source: "agent", content: [{ text: "numeric" }] } }),
+    ));
+    expect(run.steps.map((step) => step.message)).toEqual(["go"]);
+    expect(unreadLines).toEqual([3, 4, 5, 6]);
+  });
+
+  it("follows the branch in force after a rewind, and keeps a late result off it", () => {
+    const { steps, displacedEventIds } = read(
+      { step: { source: "user", content: [{ text: "go" }] } },
+      say("slow", { actions: [call("a")] }),
+      { branch: { after_event_id: "e1", reason: "retry" }, ...say("fast") },
+      { action: { action_id: "a", output: [{ text: "late" }] } },
+    );
+    expect(steps.map((step) => [step.stepId, step.message, step.actions.length])).toEqual([[1, "go", 0], [2, "fast", 0]]);
+    expect(displacedEventIds).toEqual(["e2", "e4"]);
+  });
+
+  it("takes an event sent twice once, and merges an agent's catalogs by name", () => {
+    const line = eventLine(2, say("once"));
+    const { trajectories: [run] } = normalizeAtif(ndjson(V2_EVENTS_META,
+      eventLine(1, { trajectory: { agent: { name: "a", skills: [{ name: "x", version: "1" }, { name: "y" }] } } }), line, line,
+      eventLine(3, { trajectory: { agent: { skills: [{ name: "x", description: "d" }] } } })));
+    expect(run.steps.map((step) => step.message)).toEqual(["once"]);
+    expect(run.agent).toEqual({ name: "a", skills: [{ name: "x", version: "1", description: "d" }, { name: "y" }] });
+  });
+
+  it("never lets a document reach the prototype its objects share", () => {
+    const patch = '{"trajectory":{"agent":{"__proto__":{"polluted":true},"name":"a"}}}';
+    read(JSON.parse(patch), JSON.parse(patch));
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  it("recovers when a named list follows a non-list or null entry in an earlier patch", () => {
+    const { agent } = read(
+      { trajectory: { agent: { tools: {}, skills: [null] } } },
+      { trajectory: { agent: { tools: [{ name: "a" }], skills: [{ name: "s" }] } } },
+    );
+    expect(agent).toMatchObject({ tools: [{ name: "a" }], skills: [null, { name: "s" }] });
+  });
+
+  it("accepts an event step continuation slice that omits source", () => {
+    const { steps } = read(
+      { step: { source: "agent", content: [{ text: "hi" }] } },
+      { step: { content: [{ text: " more" }] } },
+    );
+    expect(steps.map((step) => step.message)).toEqual(["hi more"]);
+  });
+});
+
+describe("normalizeAtif on v1", () => {
+  it("reads both real trials whole, and hands back the document `deriveRun` takes", () => {
+    for (const { trajectory } of [CODEX, CLAUDE]) {
+      const { format, trajectories: [run], v1 } = normalizeAtif(JSON.stringify(trajectory));
+      const derived = deriveRun(trajectory);
+      expect(format).toBe("v1");
+      expect(v1).toEqual(trajectory);
+      expect(run.steps.map((step) => step.stepId)).toEqual(derived.steps.map((step) => step.stepId));
+      expect(run.steps.flatMap((step) => step.actions.map((action) => action.name))).toEqual(derived.steps.flatMap((step) => step.toolCalls.map((tool) => tool.name)));
+      expect(run.totals?.inputTokens).toBe(derived.summary.promptTokens);
+      expect(run.totals?.costUsd).toBe(derived.summary.costUsd);
+    }
+  });
+
+  it("carries results, failure flags, thinking and cache writes, and leaves the rest null", () => {
+    const { trajectories: [run] } = normalizeAtif(JSON.stringify(trajectoryOf([
+      step({
+        step_id: 2, message: "hi", reasoning_content: "hm",
+        tool_calls: [{ tool_call_id: "a", function_name: "Bash" }, { tool_call_id: "b", function_name: "Read" }],
+        observation: { results: [
+          { source_call_id: "a", content: "bad", extra: { tool_result_is_error: true } },
+          { source_call_id: "b", content: "none", extra: { tool_result_missing: true } }, { source_call_id: "", content: "loose" }] },
+        metrics: { prompt_tokens: 10, extra: { cache_creation_input_tokens: 4, reasoning_tokens: 3 } },
+      }),
+      step({ step_id: 1, source: "user", message: "go" }),
+    ])));
+    expect(run.steps.map((item) => item.stepId)).toEqual([1, 2]);
+    const turn = run.steps[1];
+    expect([turn.message, turn.reasoning, turn.looseResults]).toEqual(["hi", "hm", ["loose"]]);
+    expect(turn.actions.map((action) => [action.outputText, action.errored, action.exitCode, action.durationMs])).toEqual([["bad", true, null, null], [null, null, null, null]]);
+    expect(turn.metrics).toMatchObject({ inputTokens: 10, outputTokens: null, cacheWriteTokens: 4, reasoningTokens: 3, costUsd: null, timeToFirstTokenMs: null, durationMs: null });
+    expect(run.totals).toBeNull();
+  });
+
+  it("throws the detector's reason for a file that is neither", () => {
+    expect(() => normalizeAtif("{}")).toThrow("The file is not an ATIF document.");
+    expect(() => normalizeAtif(ndjson({ schema_version: "ATIF-v1.6", steps: [] }, { extra: 1 }))).toThrow("not a single JSON object");
+  });
+
+  it("skips non-object entries in v1 steps instead of throwing", () => {
+    const { trajectories: [run] } = normalizeAtif(JSON.stringify({ schema_version: "ATIF-v1.6", steps: [null, step({ step_id: 1, source: "user", message: "ok" })] }));
+    expect(run.steps.map((item) => item.message)).toEqual(["ok"]);
   });
 });

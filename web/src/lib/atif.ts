@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * ATIF → view model. Pure, synchronous, and the only place trajectory shape
@@ -21,6 +22,17 @@ import type {
   AtifStepMetrics,
   AtifToolCall,
   AtifTrajectory,
+  AtifV2Action,
+  AtifV2CanonicalAction,
+  AtifV2Compaction,
+  AtifV2ContentPart,
+  AtifV2Event,
+  AtifV2Extension,
+  AtifV2FinalMetrics,
+  AtifV2Session,
+  AtifV2Step,
+  AtifV2StepMetrics,
+  AtifV2Trajectory,
 } from "@/contracts/atif";
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -740,20 +752,53 @@ export function extractFinalThinkingTokens(
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
-   ATIF v1 and v2 documents, told apart
+   ATIF v1 and v2 documents, read into one shape
    ───────────────────────────────────────────────────────────────────────── */
 
-/** `trajectory.json`, `.atif.jsonl` and `.atif-e.jsonl`, known by content and never by name. */
+/** `trajectory.json`, `.atif.jsonl` and `.atif-e.jsonl`, told apart by content and never by name. */
 export type AtifFormat = "v1" | "v2-trajectories" | "v2-events";
 export type AtifDetection =
   | { readonly format: AtifFormat; readonly schemaVersion: string | null }
   | { readonly format: null; readonly reason: string };
 
-const V2_VERSION = /^ATIF-v2\.(0|[1-9][0-9]*)$/;
+export type NormalizedMetrics = NonNullable<ReturnType<typeof readMetrics>>;
+export type NormalizedAction = ReturnType<typeof readAction>;
+export type NormalizedStep = ReturnType<typeof readStep>;
+export type NormalizedTrajectory = ReturnType<typeof readTrajectory>;
+
+export interface NormalizedAtif {
+  readonly format: AtifFormat;
+  readonly schemaVersion: string | null;
+  readonly sessions: readonly { readonly id: string; readonly record: AtifV2Session }[];
+  readonly trajectories: readonly NormalizedTrajectory[];
+  readonly extensions: readonly AtifV2Extension[];
+  /** 1-based lines that are not a usable record, such as the torn last line of a live file. */
+  readonly unreadLines: readonly number[];
+  /** The v1 document itself, which `deriveRun` reads; null for v2. */
+  readonly v1: AtifTrajectory | null;
+}
+
+type Json = Record<string, unknown>;
 
 /** *value* when it is a JSON object, else null. */
-function asObject(value: unknown): Readonly<Record<string, unknown>> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Readonly<Record<string, unknown>>) : null;
+function asObject(value: unknown): Json | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : null;
+}
+
+/** *value* when it is a list, else an empty one. */
+function asList<Item>(value: readonly Item[] | null | undefined): readonly Item[] {
+  return Array.isArray(value) ? (value as readonly Item[]) : [];
+}
+
+/** *value* when it is text, else null. */
+function asText(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+/** A recorded number, or the decimal text protojson writes for an int64; else null. */
+function measured(value: unknown): number | null {
+  const read = typeof value === "string" && /^-?\d+$/.test(value) ? Number(value) : value;
+  return typeof read === "number" && Number.isFinite(read) ? read : null;
 }
 
 /** *text* parsed, or undefined when it is not JSON. */
@@ -765,11 +810,10 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** Which ATIF format *text* is, by the SDK's rule: from line 1, or from the whole text for an indented v1 file. */
-export function detectAtifFormat(text: string): AtifDetection {
+/** The SDK's detection rule, with the v1 document it had to parse on the way. */
+function readHead(body: string): { readonly found: AtifDetection; readonly v1?: Json } {
   /** The answer for a text in no known format. */
-  const refuse = (reason: string) => ({ format: null, reason });
-  const body = text.replace(/^\uFEFF/, "");
+  const refuse = (reason: string) => ({ found: { format: null, reason } as const });
   if (!body.trim()) return refuse("The file is empty.");
   const end = body.indexOf("\n");
   const line = parseJson(end < 0 ? body : body.slice(0, end));
@@ -777,20 +821,631 @@ export function detectAtifFormat(text: string): AtifDetection {
   if (first?.type === "meta") {
     const { schema_version: version, document_type: kind } = asObject(first.meta) ?? {};
     if (typeof version !== "string" || !V2_VERSION.test(version)) return refuse(`Unsupported ATIF version: ${String(version)}.`);
-    if (kind === "events" || kind === "trajectories") return { format: `v2-${kind}`, schemaVersion: version };
+    if (kind === "events" || kind === "trajectories") return { found: { format: `v2-${kind}`, schemaVersion: version } };
     return refuse(`Unsupported ATIF v2 document type: ${String(kind)}.`);
   }
   // Review, shown invalid: "ATIF-v10.0" counts as v1 because the SDK's detect_format takes any "ATIF-v1" prefix.
-  const stated = first?.schema_version;
-  if (typeof stated === "string" && stated.startsWith("ATIF-v1")) return { format: "v1", schemaVersion: stated };
-  if (first?.type === "event") return { format: "v2-events", schemaVersion: null };
+  if (first && typeof first.schema_version === "string" && first.schema_version.startsWith("ATIF-v1")) {
+    return { found: { format: "v1", schemaVersion: first.schema_version }, ...(end < 0 || !body.slice(end).trim() ? { v1: first } : {}) };
+  }
+  if (first?.type === "event") return { found: { format: "v2-events", schemaVersion: null } };
   const parsed = line !== undefined && (end < 0 || !body.slice(end).trim()) ? line : parseJson(body);
   if (parsed === undefined) return refuse("The file is not JSON.");
   const whole = asObject(parsed);
-  const version = typeof whole?.schema_version === "string" ? whole.schema_version : null;
+  const version = asText(whole?.schema_version);
   if (whole?.type === "meta" || (version && V2_VERSION.test(version))) return refuse("An ATIF v2 file holds one record on each line.");
-  if (version?.startsWith("ATIF-v1")) return { format: "v1", schemaVersion: version };
-  if (version?.startsWith("ATIF-v")) return refuse(`Unsupported ATIF version: ${version}.`);
-  if (!whole || !("steps" in whole || "agent" in whole)) return refuse("The file is not an ATIF document.");
-  return { format: "v1", schemaVersion: null };
+  const v1 = version?.startsWith("ATIF-v1") ?? false;
+  if (version?.startsWith("ATIF-v") && !v1) return refuse(`Unsupported ATIF version: ${version}.`);
+  if (!whole || !(v1 || "steps" in whole || "agent" in whole)) return refuse("The file is not an ATIF document.");
+  return { found: { format: "v1", schemaVersion: v1 ? version : null }, v1: whole };
+}
+
+const V2_VERSION = /^ATIF-v2\.(0|[1-9][0-9]*)$/;
+/** *text* without a leading UTF-8 byte order mark. */
+const withoutMark = (text: string) => text.replace(/^\uFEFF/, "");
+
+/** Which ATIF format *text* is, from line 1, or from the whole text for an indented v1 file. */
+export function detectAtifFormat(text: string): AtifDetection {
+  return readHead(withoutMark(text)).found;
+}
+
+/** Lists the SDK updates by each entry's name; any other list is replaced whole. */
+const NAMED_LISTS = new Set(["skills", "mcp_servers", "subagents", "tools", "environments"]);
+/** A producer's own JSON, replaced whole because its keys are not ATIF's to merge. */
+const OPAQUE = new Set(["arguments", "data", "parameters", "input_schema", "output_schema", "annotations", "headers", "requested_schema", "blob", "source", "diff"]);
+const KEYED_MAPS = new Set(["extensions", "modified_fields"]);
+
+/** The variants set on a canonical action, such as `shell_command`. */
+function variantsOf(canonical: Json): string[] {
+  return Object.keys(canonical).filter((key) => key !== "mcp" && key !== "extensions" && asObject(canonical[key]));
+}
+
+/** Apply a v2 patch to *target* as the SDK's typed merges do: absent and null fields change nothing, nor do *apart*. */
+function mergePatch(target: Json, patch: Json, apart: readonly string[] = []): void {
+  for (const [key, value] of Object.entries(patch)) {
+    // A `__proto__` key would reach the prototype every object shares.
+    if (value == null || key === "__proto__" || apart.includes(key)) continue;
+    const held = Object.hasOwn(target, key) ? asObject(target[key]) : null;
+    const next = asObject(value);
+    if (next && held && KEYED_MAPS.has(key)) target[key] = { ...held, ...next };
+    else if (next && held && !OPAQUE.has(key)) {
+      if (key === "canonical") dropOtherVariants(held, next);
+      mergePatch(held, next);
+    } else if (NAMED_LISTS.has(key) && Array.isArray(value) && value.length > 0 && value.every((item) => asText(asObject(item)?.name) !== null)) {
+      const list = Array.isArray(target[key]) ? [...(target[key] as unknown[])] : [];
+      for (const item of value as Json[]) {
+        const same = list.map(asObject).find((entry) => entry?.name === item.name);
+        if (same) mergePatch(same, item);
+        else list.push(item);
+      }
+      target[key] = list;
+    } else target[key] = value;
+  }
+}
+
+/** Clear the variant a patch replaces; a patch that names only a type keeps the variant there is. */
+function dropOtherVariants(held: Json, patch: Json): void {
+  const before = variantsOf(held);
+  const after = variantsOf(patch);
+  if (after.length === 0 && before.length > 0) delete patch.type;
+  if (after.length === 0 || (after.length === 1 && before.length === 1 && after[0] === before[0])) return;
+  for (const key of [...before, "type"]) delete held[key];
+}
+
+/** *part* with the type its one payload implies, when it names none. */
+function typedPart(part: AtifV2ContentPart): AtifV2ContentPart {
+  if (part.type) return part;
+  const media = part.source?.media_type?.split("/")[0] ?? "";
+  const implied = part.action_id != null ? "action" : part.text != null ? "text" : part.reasoning ? "reasoning"
+    : part.data ? "data" : part.source ? (["image", "audio", "video"].includes(media) ? media : "document") : null;
+  return implied ? { ...part, type: implied } : part;
+}
+
+/** Whether *part* carries *key* and nothing else that joining would lose. */
+function holdsOnly(part: object, key: string): boolean {
+  return Object.entries(part).every(([name, value]) => value == null || name === "type" || name === key);
+}
+
+/** Whether *reasoning* carries only `text` and `summarized` and nothing else that joining would lose. */
+function isPlainReasoning(reasoning: NonNullable<AtifV2ContentPart["reasoning"]>): boolean {
+  return Object.entries(reasoning).every(([name, value]) => value == null || name === "text" || name === "summarized");
+}
+
+/** Add a streamed part to *parts*, joining plain text or thinking to the same kind just before it. */
+function appendPart(parts: AtifV2ContentPart[], incoming: AtifV2ContentPart): void {
+  const part = typedPart(incoming);
+  const last = parts.at(-1);
+  const [a, b] = [last?.reasoning, part.reasoning];
+  if (last?.text != null && part.text != null && last.type === part.type && holdsOnly(last, "text") && holdsOnly(part, "text")) {
+    parts[parts.length - 1] = { ...last, text: last.text + part.text };
+  } else if (a?.text != null && b?.text != null && holdsOnly(last!, "reasoning") && holdsOnly(part, "reasoning")
+    && isPlainReasoning(a) && isPlainReasoning(b) && Boolean(a.summarized) === Boolean(b.summarized)) {
+    parts[parts.length - 1] = { ...last, reasoning: { ...a, text: a.text + b.text } };
+  } else parts.push(part);
+}
+
+/** The later of two timestamps, keeping *held* on a tie. */
+function later(held: unknown, next: string): string {
+  return typeof held === "string" && !(Date.parse(next) > Date.parse(held)) ? held : next;
+}
+
+/** One trajectory's events as the tree its rewinds make, with the path now in force. */
+interface EventTree {
+  readonly nodes: Map<string, { readonly before: string | null; readonly event: AtifV2Event }>;
+  /** Where a rewind or trajectory patch that carried no step of its own points. */
+  readonly aliases: Map<string, string | null>;
+  /** Trajectory patch events that arrived before any step or action node. */
+  readonly headerEventIds: Set<string>;
+  /** The event that first declared each action on its branch. */
+  readonly declared: Map<string, string>;
+  readonly displacedTips: string[];
+  active: Set<string>;
+  head: string | null;
+}
+
+/** The ids from *leaf* back to the first event. */
+function pathTo(tree: EventTree, leaf: string | null): string[] {
+  const path: string[] = [];
+  for (let id = leaf; id !== null; id = tree.nodes.get(id)?.before ?? null) path.push(id);
+  return path;
+}
+
+/** Hang a trajectory, step, action or rewind event on *tree*, moving the active path when it rewinds. */
+function addEvent(tree: EventTree, event: AtifV2Event): void {
+  if (event.branch && !event.action) {
+    const after = event.branch.after_event_id ?? null;
+    const target = after === null || tree.nodes.has(after) ? after : tree.aliases.get(after);
+    // An event id nobody sent is no place to rewind to, so the event follows on.
+    if (target !== undefined && target !== tree.head) {
+      if (tree.head !== null) tree.displacedTips.push(tree.head);
+      tree.head = target;
+      tree.active = new Set(pathTo(tree, target));
+    }
+  }
+  if (!event.step && !event.action) {
+    tree.aliases.set(event.event_id, tree.head);
+    if (event.trajectory && tree.nodes.size === 0) tree.headerEventIds.add(event.event_id);
+    return;
+  }
+  const owner = event.action ? tree.declared.get(event.action.action_id) : undefined;
+  if (owner !== undefined && !tree.active.has(owner)) {
+    // A late result belongs to the branch that made the call, not to the one that replaced it.
+    const tip = tree.displacedTips.findIndex((leaf) => pathTo(tree, leaf).includes(owner));
+    if (tip >= 0) {
+      tree.nodes.set(event.event_id, { before: tree.displacedTips[tip], event });
+      tree.displacedTips[tip] = event.event_id;
+      return;
+    }
+  }
+  tree.nodes.set(event.event_id, { before: tree.head, event });
+  tree.head = event.event_id;
+  tree.active.add(event.event_id);
+  for (const { action_id: id } of event.action ? [event.action] : asList(event.step?.actions)) {
+    if (!tree.active.has(tree.declared.get(id) ?? "")) tree.declared.set(id, event.event_id);
+  }
+}
+
+/** A step being folded; its lists are its own to grow. */
+interface StepDraft {
+  readonly fields: Json;
+  readonly eventIds: string[];
+  readonly content: AtifV2ContentPart[];
+  readonly actions: Map<string, { readonly fields: Json; readonly eventIds: string[]; readonly output: AtifV2ContentPart[] }>;
+  readonly citations: unknown[];
+  responseId: string | null;
+}
+
+/** Fold an action's slice into *draft*; output with no end time of its own ends a lone action event. */
+function foldAction(draft: StepDraft, action: AtifV2Action, event: AtifV2Event, lone: boolean): void {
+  const { action_id: id, output, errored, end_time: ended } = action;
+  const held = draft.actions.get(id) ?? { fields: { action_id: id }, eventIds: [], output: [] };
+  draft.actions.set(id, held);
+  if (held.eventIds.at(-1) !== event.event_id) held.eventIds.push(event.event_id);
+  mergePatch(held.fields, action, ["event_ids", "output", "errored", "end_time"]);
+  if (errored === true || action.error != null) held.fields.errored = true;
+  else if (errored === false) held.fields.errored ??= false;
+  for (const part of asList(output)) appendPart(held.output, part);
+  const end = ended ?? (lone && asList(output).length > 0 ? event.timestamp : null);
+  if (end !== null) held.fields.end_time = later(held.fields.end_time, end);
+  const actionEnd = asText(held.fields.end_time);
+  if (actionEnd !== null) draft.fields.end_time = later(draft.fields.end_time, actionEnd);
+}
+
+/** Fold one event's step slice or lone action into *draft*. */
+function foldInto(draft: StepDraft, event: AtifV2Event): void {
+  const step: Partial<AtifV2Step> = event.step ?? {};
+  const { start_time: start, end_time: end } = step;
+  const opening = draft.eventIds.length === 0;
+  draft.eventIds.push(event.event_id);
+  draft.responseId ??= event.response_id ?? null;
+  if (opening) draft.fields.start_time = start ?? event.timestamp;
+  else if (start && later(start, String(draft.fields.start_time)) !== start) draft.fields.start_time = start;
+  draft.fields.end_time = later(draft.fields.end_time, end ?? event.timestamp);
+  mergePatch(draft.fields, step, ["source", "step_id", "event_ids", "start_time", "end_time", "content", "actions", "citations"]);
+  for (const part of asList(step.content)) appendPart(draft.content, part);
+  for (const action of asList(step.actions)) foldAction(draft, action, event, false);
+  draft.citations.push(...asList(step.citations));
+  if (event.action) {
+    const id = event.action.action_id;
+    if (!draft.content.some((part) => part.action_id === id)) draft.content.push({ type: "action", action_id: id });
+    foldAction(draft, event.action, event, true);
+  }
+}
+
+/** Fold a path of events into steps by the SDK's turn rules (R2 to R10 in its `consolidation.py`). */
+function foldEvents(events: readonly AtifV2Event[]): AtifV2Step[] {
+  const drafts: StepDraft[] = [];
+  const byResponse = new Map<string, StepDraft>();
+  const byAction = new Map<string, StepDraft>();
+  let current = null as StepDraft | null;
+  let observed = false;
+  /** Open a new draft step for *source* and append it to *drafts*. */
+  const open = (source: string) => {
+    const draft: StepDraft = { fields: { source }, eventIds: [], content: [], actions: new Map(), citations: [], responseId: null };
+    drafts.push(draft);
+    return draft;
+  };
+  for (const event of events) {
+    const { step, action, response_id: response } = event;
+    const owner = action ? byAction.get(action.action_id) : undefined;
+    if (action && owner) {
+      // Review, shown invalid: R2 appends event ids to the action, not the step (SDK consolidation.py:945,1249-1271).
+      foldAction(owner, action, event, true);
+      if (owner === current) observed = true;
+      continue;
+    }
+    let target = response != null && step?.source !== "user" && step?.source !== "system" ? byResponse.get(response) : undefined;
+    if (step && (step.source === "user" || step.source === "system")) {
+      current = null;
+      const last = drafts.at(-1);
+      target = last && summarizesCompaction(last, step) ? last : open(step.source);
+    } else if (!target && step?.source === "agent") {
+      const said = Object.entries(step).filter(([key, value]) =>
+        !["source", "step_id", "event_ids"].includes(key) && value != null && !(Array.isArray(value) && value.length === 0));
+      if (said.every(([key]) => key === "metrics" || key === "stop_reason")) {
+        // Usage that arrives late belongs to the last agent turn, and opens none of its own.
+        // Review, shown invalid: dropping orphan usage matches SDK R9 (consolidation.py:1350-1375).
+        target = current?.fields.source === "agent" ? current : [...drafts].reverse().find((draft) => draft.fields.source === "agent");
+        if (said.length === 0 || !target) continue;
+      }
+    }
+    if (!target) {
+      const joins: boolean = !observed && response == null && current?.fields.stop_reason == null;
+      target = current && joins ? current : open(step?.source ?? "agent");
+      current = target;
+      observed = false;
+    }
+    foldInto(target, event);
+    if (response != null && !byResponse.has(response)) byResponse.set(response, target);
+    for (const id of target.actions.keys()) byAction.set(id, target);
+  }
+  return drafts.map((draft, index) => {
+    const metrics = asObject(draft.fields.metrics);
+    if (metrics && draft.responseId !== null) metrics.response_id ??= draft.responseId;
+    return {
+      ...draft.fields,
+      step_id: index + 1,
+      event_ids: draft.eventIds,
+      content: draft.content,
+      actions: [...draft.actions.values()].map((held) => ({ ...held.fields, event_ids: held.eventIds, output: held.output })),
+      citations: draft.citations,
+    } as unknown as AtifV2Step;
+  });
+}
+
+/** A compaction record with its int64 fields read as numbers, keeping absent fields absent. */
+function readCompaction(comp: AtifV2Compaction): AtifV2Compaction {
+  return {
+    ...comp,
+    ...(comp.step_id_start !== undefined ? { step_id_start: measured(comp.step_id_start) } : {}),
+    ...(comp.step_id_end !== undefined ? { step_id_end: measured(comp.step_id_end) } : {}),
+    ...(comp.tokens_before !== undefined ? { tokens_before: measured(comp.tokens_before) } : {}),
+    ...(comp.tokens_after !== undefined ? { tokens_after: measured(comp.tokens_after) } : {}),
+  };
+}
+
+/** Resolve compaction `step_id_start` and `step_id_end` from `event_id_*`, mapping pre-step headers to step 1. */
+function resolveCompactionRanges(steps: readonly AtifV2Step[], headers: ReadonlySet<string>, aliases: ReadonlyMap<string, string | null>): AtifV2Step[] {
+  const byEvent = new Map<string, number>();
+  for (const step of steps) {
+    const stepId = measured(step.step_id) ?? 0;
+    for (const id of asList(step.event_ids)) byEvent.set(id, stepId);
+    for (const action of asList(step.actions)) {
+      for (const id of asList(action.event_ids)) byEvent.set(id, stepId);
+    }
+  }
+  /** Step id for compaction reference *id*, or null when neither a step nor a pre-step header matches. */
+  const stepOf = (id: string | null | undefined): number | null => {
+    if (id == null) return null;
+    const direct = byEvent.get(id);
+    if (direct != null) return direct;
+    if (headers.has(id)) return 1;
+    const resolved = aliases.get(id);
+    if (resolved == null) return null;
+    return byEvent.get(resolved) ?? (headers.has(resolved) ? 1 : null);
+  };
+  return steps.map((step) => {
+    const comp = step.compaction;
+    if (!comp) return step;
+    const start = measured(comp.step_id_start) ?? stepOf(comp.event_id_start);
+    const end = measured(comp.step_id_end) ?? stepOf(comp.event_id_end);
+    return {
+      ...step,
+      compaction: readCompaction({
+        ...comp,
+        ...(start != null ? { step_id_start: start } : {}),
+        ...(end != null ? { step_id_end: end } : {}),
+      }),
+    };
+  });
+}
+
+/** Whether *step* only adds the summary to the compaction *last* marked. */
+function summarizesCompaction(last: StepDraft, step: AtifV2Step): boolean {
+  const before = last.fields.source === "system" ? (asObject(last.fields.compaction) as AtifV2Compaction | null) : null;
+  const next = step.source === "system" ? step.compaction : null;
+  if (!before || !next || before.summary != null || next.summary == null) return false;
+  if ([next.event_id_start, next.event_id_end, next.step_id_start, next.step_id_end].some((bound) => bound != null)) return false;
+  return next.boundary == null || before.boundary == null || next.boundary === before.boundary;
+}
+
+/** Usage and timing as recorded: null is "not recorded", and a recorded 0 stays 0. *prefix* reads a run's totals. */
+function readMetrics(metrics: AtifV2StepMetrics | AtifV2FinalMetrics | null | undefined, prefix: "" | "total_" = "") {
+  const fields = asObject(metrics);
+  if (!fields) return null;
+  /** Read token count *name* with *prefix*, or null when absent. */
+  const count = (name: string) => tokenCount(measured(fields[`${prefix}${name}_tokens`]));
+  return {
+    inputTokens: count("input"),
+    outputTokens: count("output"),
+    cacheReadTokens: count("cache_read"),
+    cacheWriteTokens: count("cache_write"),
+    reasoningTokens: count("reasoning"),
+    costUsd: measured(fields[`${prefix}cost_usd`]),
+    costSource: asText(fields.cost_source),
+    timeToFirstTokenMs: measured(fields.time_to_first_token_ms),
+    durationMs: measured(fields[`${prefix}duration_ms`]),
+  };
+}
+
+/** The text of *parts*, in order; null when there is none. */
+function textOf(parts: readonly AtifV2ContentPart[]): string | null {
+  const texts = parts.flatMap((part) => (part.type === "text" && part.text != null ? [part.text] : []));
+  return texts.length > 0 ? texts.join("") : null;
+}
+
+/** *canonical* and any actions inside it, each with the type its one variant implies. */
+function typedCanonical(canonical: AtifV2CanonicalAction): AtifV2CanonicalAction {
+  const [variant, ...others] = variantsOf(canonical);
+  const nested = canonical.multi?.actions as readonly AtifV2CanonicalAction[] | undefined;
+  return {
+    ...canonical,
+    type: canonical.type ?? (others.length === 0 ? variant : null),
+    ...(nested ? { multi: { ...canonical.multi, actions: asList(nested).map(typedCanonical) } } : {}),
+  };
+}
+
+/** An action read for display; `record` is the whole v2 action, for what is not lifted out here. */
+function readAction(action: AtifV2Action) {
+  const canonical = action.canonical ? typedCanonical(action.canonical) : null;
+  const [start, end] = [ms(action.start_time), ms(action.end_time)];
+  const metrics = readMetrics(action.metrics);
+  const output = asList(action.output).map(typedPart);
+  return {
+    id: action.action_id,
+    name: action.name ?? null,
+    /** `shell_command`, `file_write`, `web_fetch` and so on; null when the harness mapped none. */
+    canonicalType: canonical?.type ?? null,
+    outputText: textOf(output),
+    exitCode: measured(canonical?.shell_command?.exit_code ?? canonical?.script_exec?.exit_code),
+    /** What the harness recorded, never guessed from the output's text. */
+    errored: action.errored ?? (action.error ? true : null),
+    approval: action.approval ?? null,
+    startTime: action.start_time ?? null,
+    endTime: action.end_time ?? null,
+    durationMs: metrics?.durationMs ?? (start !== null && end !== null && end >= start ? end - start : null),
+    parentActionId: action.parent_action_id ?? null,
+    metrics,
+    record: { ...action, canonical, output },
+  };
+}
+
+/** A v2 step read for display; `record.content` keeps the order its text, thinking and actions came in. */
+function readStep(step: AtifV2Step, looseResults: readonly string[] = []) {
+  const content = asList(step.content).map(typedPart);
+  const actions = asList(step.actions).map(readAction);
+  return {
+    stepId: measured(step.step_id) ?? 0,
+    source: step.source,
+    message: textOf(content) ?? "",
+    reasoning: content.flatMap((part) => (part.reasoning?.text ? [part.reasoning.text] : [])).join("\n\n"),
+    startTime: step.start_time ?? null,
+    endTime: step.end_time ?? null,
+    stopReason: step.stop_reason ?? null,
+    compaction: step.compaction ? readCompaction(step.compaction) : null,
+    metrics: readMetrics(step.metrics),
+    actions,
+    /** v1 results that name no call. */
+    looseResults,
+    record: { ...step, content, actions: actions.map((action) => action.record) },
+  };
+}
+
+/** A run read for display; `record` keeps its status, lineage and tags. */
+function readTrajectory(id: string | null, sessionId: string | null, record: AtifV2Trajectory, steps: readonly NormalizedStep[], displacedEventIds: readonly string[]) {
+  return {
+    id,
+    sessionId,
+    agent: record.agent ?? null,
+    environments: asList(record.environments),
+    /** The recorded totals; null when none were, never a sum of steps. */
+    totals: readMetrics(record.final_metrics, "total_"),
+    steps: [...steps].sort((a, b) => a.stepId - b.stepId),
+    /** Events a rewind or retry took off the path `steps` follows. */
+    displacedEventIds,
+    record,
+  };
+}
+
+/** The first of *keys* that *extra* records as a count. */
+function aliased(extra: Json | null | undefined, keys: readonly string[]): number | null {
+  return keys.map((key) => tokenCount(extra?.[key])).find((count) => count !== null) ?? null;
+}
+
+/** A v1 step in v2 terms, and the results that name no call. What v1 does not record stays absent. */
+function upgradeStep(step: AtifStep): NormalizedStep {
+  const calls = asList(step.tool_calls);
+  const results = parseObservation(step.observation).filter((result) => result.extra?.[MISSING_RESULT_KEY] !== true);
+  // A lone call owns a lone unkeyed result, as in `deriveRun`.
+  const lone = calls.length === 1 && results.length === 1 && !results[0].source_call_id;
+  const { metrics, extra } = step;
+  return readStep({
+    step_id: step.step_id,
+    source: step.source,
+    start_time: step.timestamp,
+    model: step.model_name ? { name: step.model_name } : null,
+    stop_reason: asText(extra?.stop_reason),
+    content: [
+      ...(step.reasoning_content ? [{ reasoning: { text: step.reasoning_content } }] : []),
+      ...(step.message ? [{ text: step.message }] : []),
+      ...calls.map((call) => ({ action_id: call.tool_call_id })),
+    ],
+    actions: calls.map((call) => {
+      const own = lone ? results : results.filter((result) => result.source_call_id === call.tool_call_id);
+      return {
+        action_id: call.tool_call_id,
+        name: call.function_name,
+        arguments: call.arguments,
+        output: own.map((result) => ({ text: result.content })),
+        errored: own.some((result) => result.extra?.[RESULT_ERROR_KEY] === true) ? true : null,
+      };
+    }),
+    metrics: metrics && {
+      input_tokens: metrics.prompt_tokens,
+      output_tokens: metrics.completion_tokens,
+      cache_read_tokens: metrics.cached_tokens,
+      cache_write_tokens: aliased(metrics.extra, ["cache_write_input_tokens", "cache_creation_input_tokens"]),
+      reasoning_tokens: extractStepThinkingTokens(metrics),
+      cost_usd: metrics.cost_usd,
+      cost_source: asText(metrics.extra?.cost_source),
+    },
+  }, lone ? [] : results.filter((result) => !calls.some((call) => call.tool_call_id === result.source_call_id)).map((result) => result.content));
+}
+
+/** A v1 document as the one trajectory it holds. */
+function upgradeTrajectory({ agent, final_metrics: final, session_id: sessionId, steps }: AtifTrajectory): NormalizedTrajectory {
+  return readTrajectory(null, sessionId ?? null, {
+    agent: agent && { name: agent.name, version: agent.version, model: agent.model_name ? { name: agent.model_name } : null },
+    final_metrics: final && {
+      total_input_tokens: final.total_prompt_tokens,
+      total_output_tokens: final.total_completion_tokens,
+      total_cache_read_tokens: final.total_cached_tokens,
+      total_cache_write_tokens: aliased(final.extra, ["total_cache_write_input_tokens", "total_cache_creation_input_tokens"]),
+      total_reasoning_tokens: aliased(final.extra, FINAL_THINKING_KEYS),
+      total_cost_usd: final.total_cost_usd,
+      cost_source: asText(final.extra?.cost_source),
+    },
+  }, asList(steps).filter((item): item is AtifStep => asObject(item) !== null).map(upgradeStep), []);
+}
+
+/** A v2 trajectory while its lines are read: steps written whole, or events to fold. */
+interface TrajectoryDraft {
+  sessionId: string | null;
+  readonly record: Json;
+  readonly steps: AtifV2Step[];
+  readonly tree: EventTree;
+}
+
+const nonEmptyString = z.string().min(1);
+const jsonObject = z.object({}).passthrough();
+const canonicalSchema: z.ZodType<AtifV2CanonicalAction> = z.lazy(() =>
+  z.object({ multi: z.object({ actions: z.array(canonicalSchema).nullish() }).passthrough().nullish() }).passthrough(),
+);
+const contentPartSchema = z.object({
+  type: z.string().nullish(),
+  text: z.string().nullish(),
+  action_id: z.string().nullish(),
+  reasoning: z.object({ text: z.string().nullish() }).passthrough().nullish(),
+  source: z.object({ media_type: z.string().nullish() }).passthrough().nullish(),
+  data: jsonObject.nullish(),
+}).passthrough();
+const actionSchema = z.object({
+  action_id: nonEmptyString,
+  name: z.string().nullish(),
+  parent_action_id: z.string().nullish(),
+  errored: z.boolean().nullish(),
+  error: jsonObject.nullish(),
+  approval: jsonObject.nullish(),
+  start_time: z.string().nullish(),
+  end_time: z.string().nullish(),
+  event_ids: z.array(z.string()).nullish(),
+  output: z.array(contentPartSchema).nullish(),
+  canonical: canonicalSchema.nullish(),
+  metrics: jsonObject.nullish(),
+}).passthrough();
+const stepSchema = z.object({
+  source: z.string(),
+  step_id: z.union([z.number(), z.string()]).nullish(),
+  event_ids: z.array(z.string()).nullish(),
+  start_time: z.string().nullish(),
+  end_time: z.string().nullish(),
+  stop_reason: z.string().nullish(),
+  content: z.array(contentPartSchema).nullish(),
+  actions: z.array(actionSchema).nullish(),
+  citations: z.array(jsonObject).nullish(),
+  compaction: jsonObject.nullish(),
+  metrics: jsonObject.nullish(),
+}).passthrough();
+const eventStepSchema = stepSchema.extend({ source: z.string().nullish() });
+const eventSchema = z.object({
+  event_id: nonEmptyString,
+  timestamp: nonEmptyString,
+  response_id: z.string().nullish(),
+  branch: jsonObject.nullish(),
+  session: jsonObject.nullish(),
+  trajectory: jsonObject.nullish(),
+  step: eventStepSchema.nullish(),
+  action: actionSchema.nullish(),
+}).passthrough().refine((event) => {
+  const payloads = [event.session, event.trajectory, event.step, event.action].filter((payload) => payload != null).length;
+  return payloads === 1 || (payloads === 0 && event.branch != null);
+});
+const v2PayloadSchemas: Readonly<Record<string, z.ZodType>> = {
+  event: eventSchema,
+  session: jsonObject,
+  trajectory: jsonObject,
+  step: stepSchema,
+  extension: jsonObject,
+};
+
+/** Read a v2 document line by line; a line that is no usable record is listed and the rest still read. */
+function readV2(body: string) {
+  const sessions = new Map<string, Json>();
+  const drafts = new Map<string, TrajectoryDraft>();
+  const seen = new Set<string>();
+  const extensions: AtifV2Extension[] = [];
+  /** Take one record, or say it cannot be used. */
+  const take = (line: Json): boolean => {
+    const type = String(line.type);
+    // `meta` and unknown minor-version record types are skipped rather than marked unread.
+    const schema = Object.hasOwn(v2PayloadSchemas, type) ? v2PayloadSchemas[type] : undefined;
+    if (!schema) return "type" in line;
+    const payload = asObject(line[type]);
+    if (!payload || !schema.safeParse(payload).success) return false;
+    const event = type === "event" ? (payload as AtifV2Event) : null;
+    if (type === "extension") return extensions.push(payload as unknown as AtifV2Extension) > 0;
+    const session = type === "session" ? payload : asObject(event?.session);
+    const [sessionId, id] = [asText(line.session_id), asText(line.trajectory_id)];
+    const scope = session ? sessionId : id;
+    if (!scope) return false;
+    const key = JSON.stringify([Boolean(session), scope, event?.event_id]);
+    if (event && seen.has(key)) return true;
+    seen.add(key);
+    if (session) {
+      if (!sessions.has(scope)) sessions.set(scope, {});
+      mergePatch(sessions.get(scope)!, session);
+      return true;
+    }
+    const draft: TrajectoryDraft = drafts.get(scope) ?? { sessionId, record: {}, steps: [],
+      tree: { nodes: new Map(), aliases: new Map(), headerEventIds: new Set(), declared: new Map(), displacedTips: [], active: new Set<string>(), head: null } };
+    drafts.set(scope, draft);
+    draft.sessionId ??= sessionId;
+    const patch = type === "trajectory" ? payload : asObject(event?.trajectory);
+    if (event) addEvent(draft.tree, event);
+    if (patch) mergePatch(draft.record, patch);
+    else if (!event) draft.steps.push(payload as unknown as AtifV2Step);
+    return true;
+  };
+  const unreadLines = body.split("\n").flatMap((text, index) => {
+    const line = text.trim() ? asObject(parseJson(text)) : null;
+    return !text.trim() || (line && take(line)) ? [] : [index + 1];
+  });
+  return {
+    sessions: [...sessions].map(([id, record]) => ({ id, record })),
+    trajectories: [...drafts].map(([id, { sessionId, record, steps, tree }]) => {
+      const path = pathTo(tree, tree.head).reverse().map((event) => tree.nodes.get(event)!.event);
+      const displaced = [...tree.nodes.keys()].filter((event) => !tree.active.has(event));
+      const folded = resolveCompactionRanges(foldEvents(path), tree.headerEventIds, tree.aliases);
+      return readTrajectory(id, sessionId, record, [...steps, ...folded].map((step) => readStep(step)), displaced);
+    }),
+    extensions,
+    unreadLines,
+  };
+}
+
+/**
+ * Read an ATIF v1 or v2 document into one shape, throwing the detector's reason when it is neither.
+ * Text is as recorded, so a viewer masks it with `redactArtifact` as `deriveRun` does.
+ */
+export function normalizeAtif(text: string): NormalizedAtif {
+  const body = withoutMark(text);
+  const { found, v1 } = readHead(body);
+  if (found.format === null) throw new Error(found.reason);
+  const document = v1 as unknown as AtifTrajectory | undefined;
+  if (found.format === "v1" && !document) throw new Error("The file is not a single JSON object.");
+  return {
+    ...found,
+    ...(document ? { sessions: [], trajectories: [upgradeTrajectory(document)], extensions: [], unreadLines: [] } : readV2(body)),
+    v1: document ?? null,
+  };
 }

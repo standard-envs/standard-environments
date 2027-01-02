@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-2178-frontend-atif-v2-normalizer"
+  at: "2027-01-02T09:42:12.505383Z"
+  kind: reread
+  status: pass
+  method: "read lines 1-60 and 2500-2600 around the ATIF v2 paragraph; did not read the rest of the 3208-line note"
+  details: "added normalizeAtif and compaction step-range resolution summary under ATIF v2 in the browser (STA-2178)"
