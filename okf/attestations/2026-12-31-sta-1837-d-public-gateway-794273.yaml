@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: Searched for package scoring and read the package-launch guide paragraph; the Runs scoring copy changes, not launcher authoring. The rest of the note was not read."
   details: "The Runs guide describes gateway-locked package-team public admission."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-1837-d"
+  at: "2027-01-02T08:17:32.604049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the whole ADR and compared its exclusion rule with ROUND_EXCLUDED_PATHS and the compaction code paths named in evaluation_config.py. The ADR's other source files, its migration and the launch form were not read."
+  details: "TeamScoring holds the package source and the exact model each seat's grant names; window and compaction handling is unchanged."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/sta-1837-d"
+  at: "2027-01-02T08:23:09.347677Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the whole ADR against the start_sh_picks change; it describes hosted teams and names start.sh launches only by linking ADR-0098. Its other source files were not read."
+  details: "start_sh_picks saves command_prefix with a package seat's gateway grant; hosted launches are unchanged."

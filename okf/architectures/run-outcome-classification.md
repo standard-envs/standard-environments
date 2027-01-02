@@ -3275,9 +3275,12 @@ of every non-scripted seat, with at least one such seat and no extra grants.
 The server accepts `byok` bindings and validated single-model proxy routes. No seat may
 use either judge's login. The judge checks must prove isolation and any required funding.
 For a `start.sh` team, the agent job's saved BYOK grants must match their frozen gateway
-routes by seat, credential and exact model. The agent and grading launch envs take no
-saved credentials; their nonempty values must match reviewed judge selectors, and
-`JUDGE_ENV_*` values must be empty. An imported launch cannot prove these grants.
+routes by seat, credential and exact model. When a seat's command writes a namespace
+before the model (`--model maker/{model}`), the launch saves it with the grant as
+`command_prefix`, and the seat's model is compared without it. The runner account that Batch
+jobs share (TM-27) does not keep a package off these boards. The agent and grading launch
+envs take no saved credentials; their nonempty values must match reviewed judge selectors,
+and `JUDGE_ENV_*` values must be empty. An imported launch cannot prove these grants.
 
 The flag belongs to the grade. Round identity, judge grouping and API output omit it.
 The public scoring query, Runs grade summaries and backfill recognize recorded seats,

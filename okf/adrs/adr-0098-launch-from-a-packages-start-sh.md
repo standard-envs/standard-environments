@@ -245,7 +245,9 @@ pick a compatible harness when the package declares all three `TEAM_SEAT_*` name
 that seat, those names are distinct, and Batch has a reachable HTTPS inference origin.
 The job freezes the named binding under `start_sh.gateway_seats` and stores a gateway
 route per selected role. Retry freezes fresh routes from that binding. A credential-only
-pick writes a model change when the gateway's served ID requires one. The package's own
+pick writes a model change when the gateway's served ID requires one.
+When the command itself writes the model's namespace, the grant keeps it as
+`command_prefix`, so scoring can match the roster's shorter name exactly. The package's own
 command must be able to send that ID. A retained command's grant records an effort
 when that command passes the bound level with the served model. The agent gets its
 scoped key through its private `.env`. For separate grading, the worker holds a grader

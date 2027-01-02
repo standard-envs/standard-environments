@@ -130,6 +130,9 @@ async def _project(
             "gateway-extra-judge": agent_key,
             "regrade-gateway-extra-judge": agent_key,
             "gateway-empty-judge-env": agent_key,
+            "gateway-command-prefix": agent_key,
+            "gateway-unsaved-prefix": agent_key,
+            "gateway-wrong-prefix": agent_key,
             "regrade-gateway-plain": agent_key,
             "regrade-gateway-in-place-source": agent_key,
             "gateway": judge,
@@ -150,12 +153,21 @@ async def _project(
                         "protocol": "messages",
                         "harness": "claude-code",
                         "version": "2.1.0",
-                        "model": "other" if case == "gateway-mismatch" else model,
+                        "model": {
+                            "gateway-mismatch": "other",
+                            "gateway-command-prefix": f"maker/{model}",
+                            "gateway-unsaved-prefix": f"maker/{model}",
+                            "gateway-wrong-prefix": f"maker/{model}",
+                        }.get(case, model),
                         "effort": None,
                     },
                 }
             },
         }
+    if case in ("gateway-command-prefix", "gateway-wrong-prefix"):
+        launch["start_sh"]["gateway_seats"]["lead"]["command_prefix"] = (
+            "maker/" if case == "gateway-command-prefix" else "other/"
+        )
     if case == "gateway-task-token":
         launch["start_sh"]["env"]["HF_TOKEN"] = {"credential": str(launcher_proxy)}
     if case == "gateway-judge-env":
@@ -551,6 +563,9 @@ async def test_gateway_locked_package_is_public_when_separately_graded(
         ("gateway-extra-judge", False),
         ("regrade-gateway-extra-judge", False),
         ("gateway-empty-judge-env", True),
+        ("gateway-command-prefix", True),
+        ("gateway-unsaved-prefix", False),
+        ("gateway-wrong-prefix", False),
         ("platform-proxy", True),
         ("platform-shared", False),
         ("platform-missing", False),

@@ -266,7 +266,10 @@ def _package_granted_models(
         if not isinstance(binding, Mapping) or binding.get("route") != "byok":
             return {}
         model, key = binding.get("model"), grant.get("credential_id")
+        prefix = grant.get("command_prefix", "")
         if not isinstance(model, str) or not model or not isinstance(key, str):
+            return {}
+        if not isinstance(prefix, str) or not model.startswith(prefix):
             return {}
         try:
             credential_id = UUID(key)
@@ -277,7 +280,7 @@ def _package_granted_models(
             model,
         ):
             return {}
-        models[name] = model
+        models[name] = model.removeprefix(prefix)
     return models
 
 
@@ -344,6 +347,9 @@ async def team_scoring(
         judge_ids = set().union(*(judges.get(key, set()) for key in pair))
         hosted = pair.isdisjoint(launches)
         package = launches.get(agent)
+        # Review finding (rank no package until each job has its own identity) declined:
+        # only its uploader may launch a package, and the grader is theirs too. Every
+        # Batch job shares that account, which STA-325 covers.
         if package is not None and separate[job]:
             models = _package_granted_models(
                 package, launches.get(job), judge_ids, routes.get(agent, {})
