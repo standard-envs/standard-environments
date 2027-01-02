@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import io
@@ -11,17 +12,18 @@ import re
 import shutil
 import tarfile
 import tempfile
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path, PurePosixPath
-from typing import NoReturn
+from typing import BinaryIO, NoReturn
 from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
 import typer
 
-from ge_cli import _push, _task_archive
-from ge_cli_core.harbor.safe_read import read_confined_bytes
+from ge_cli import _push, _state_pack_upload, _task_archive
+from ge_cli_core.harbor.safe_read import open_confined_bytes
 
 app = typer.Typer(
     help="List, pull and push saved eval artifacts.", no_args_is_help=True
@@ -401,17 +403,21 @@ def _pack_files(root: Path) -> dict[str, Path]:
     return files
 
 
-def _pack_read(root: Path, path: Path) -> bytes:
+@contextmanager
+def _pack_open(root: Path, path: Path) -> Iterator[BinaryIO]:
     """Open without following links, rechecking the inventory on Windows."""
     if not _task_archive._is_windows():
-        return read_confined_bytes(path, root=root, max_bytes=_PACK_EXPANDED)
+        with open_confined_bytes(path, root=root) as source:
+            yield source
+        return
     # Windows lacks openat. Recheck links and junctions just before reading.
     if (
         any(p.is_symlink() or p.is_junction() for p in (root, path.parent, path))
         or not path.is_file()
     ):
         raise _push.PushRefused(f"link or special entry: {path.name}")
-    return path.read_bytes()
+    with path.open("rb") as source:
+        yield source
 
 
 def _add_pack_file(
@@ -424,20 +430,48 @@ def _add_pack_file(
     archive.addfile(info, io.BytesIO(data))
 
 
-def _pack_archive(root: Path, pack_id: str) -> bytes:
-    """Hash the same bytes that enter the deterministic gzip tar."""
+class _ArchiveOverflow(_push.PushRefused):
+    """A local size overflow that allows switching to direct upload."""
+
+
+def _pack_inputs(
+    root: Path, pack_id: str, *, archive: bool
+) -> tuple[bytes, dict[str, Path], dict[str, dict]]:
+    """Check membership and read the bounded manifest before any payload."""
     files = _pack_files(root)
     top = _TOP_LEVEL["state-packs"]
     if top not in files:
         raise _push.PushRefused(f"missing {top}")
-    if sum(path.stat().st_size for path in files.values()) > _PACK_EXPANDED:
-        raise _push.PushRefused("State Pack exceeds 32 MiB expanded")
-    raw = _pack_read(root, files.pop(top))
+    if archive and sum(p.stat().st_size for p in files.values()) > _PACK_EXPANDED:
+        raise _ArchiveOverflow("State Pack exceeds 32 MiB expanded")
+    with _pack_open(root, files.pop(top)) as source:
+        raw = source.read(_push._LIST_BYTES + 1)
+    if len(raw) > _push._LIST_BYTES:
+        raise _push.PushRefused("State Pack manifest exceeds 1 MiB")
     declared = _pack_manifest(raw, pack_id)
     if extra := files.keys() - declared.keys():
         raise _push.PushRefused(f"undeclared file: {min(extra)}")
     if missing := declared.keys() - files.keys():
         raise _push.PushRefused(f"missing file: {min(missing)}")
+    return raw, files, declared
+
+
+def _check_pack_entry(name: str, entry: dict, size: int, digest: str) -> None:
+    """Check the bytes used by either transport against their manifest entry."""
+    if (
+        not isinstance(entry, dict)
+        or type(entry.get("bytes")) is not int
+        or entry["bytes"] != size
+    ):
+        raise _push.PushRefused(f"size mismatch for {name}")
+    if digest != entry.get("sha256"):
+        raise _push.PushRefused(f"hash mismatch for {name}")
+
+
+def _pack_archive(root: Path, pack_id: str) -> bytes:
+    """Hash the same bytes that enter the deterministic gzip tar."""
+    raw, files, declared = _pack_inputs(root, pack_id, archive=True)
+    top = _TOP_LEVEL["state-packs"]
     sink = io.BytesIO()
     with gzip.GzipFile(fileobj=sink, mode="wb", mtime=0, compresslevel=6) as zipped:
         with tarfile.open(
@@ -446,15 +480,11 @@ def _pack_archive(root: Path, pack_id: str) -> bytes:
             _add_pack_file(archive, top, raw)
             for name, path in sorted(files.items()):
                 entry = declared[name]
-                data = _pack_read(root, path)
-                if (
-                    not isinstance(entry, dict)
-                    or type(entry.get("bytes")) is not int
-                    or entry["bytes"] != len(data)
-                ):
-                    raise _push.PushRefused(f"size mismatch for {name}")
-                if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
-                    raise _push.PushRefused(f"hash mismatch for {name}")
+                with _pack_open(root, path) as source:
+                    data = source.read(_PACK_EXPANDED + 1)
+                _check_pack_entry(
+                    name, entry, len(data), hashlib.sha256(data).hexdigest()
+                )
                 executable = name.startswith("scenario/") and (
                     name.endswith(".sh")
                     or bool(path.stat().st_mode & 0o111)
@@ -462,9 +492,9 @@ def _pack_archive(root: Path, pack_id: str) -> bytes:
                 )
                 _add_pack_file(archive, name, data, executable)
         if zipped.tell() > _PACK_EXPANDED:
-            raise _push.PushRefused("State Pack exceeds 32 MiB expanded")
+            raise _ArchiveOverflow("State Pack exceeds 32 MiB expanded")
     if sink.tell() > _PACK_COMPRESSED:
-        raise _push.PushRefused("Compressed State Pack exceeds 16 MiB")
+        raise _ArchiveOverflow("Compressed State Pack exceeds 16 MiB")
     return sink.getvalue()
 
 
@@ -481,16 +511,33 @@ def _upload_pack(
         response = client.post(url, headers=headers, content=data)
     if response.status_code != 200:
         raise _refused(response)
-    receipt = response.json()
-    if (
-        not isinstance(receipt, dict)
-        or receipt.get("section") != "state-packs"
-        or receipt.get("id") != pack_id
-        or not isinstance(revision := receipt.get("revision"), str)
-        or not re.fullmatch("[0-9a-f]{64}", revision)
-    ):
-        raise _push.PushRefused("invalid State Pack receipt")
-    return revision
+    return _state_pack_upload.receipt_revision(response.json(), pack_id)
+
+
+def _direct_pack(root: Path, pack_id: str) -> str:
+    """Snapshot and verify every file before opening a direct upload."""
+    raw, files, declared = _pack_inputs(root, pack_id, archive=False)
+    blobs: dict[str, Path] = {}
+    try:
+        cache = Path.home() / ".cache" / "general-environments" / "tmp"
+        cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(prefix="se-state-pack-", dir=cache) as folder:
+            for i, (name, path) in enumerate(files.items()):
+                copy = Path(folder) / str(i)
+                digest = hashlib.sha256()
+                with _pack_open(root, path) as source, copy.open("wb") as target:
+                    while chunk := source.read(_CHUNK):
+                        digest.update(chunk)
+                        target.write(chunk)
+                key = digest.hexdigest()
+                _check_pack_entry(name, declared[name], copy.stat().st_size, key)
+                blobs[key] = copy
+            # Downloads mark .sh scenarios executable for both transports.
+            return _state_pack_upload.upload(pack_id, raw, blobs)
+    except OSError as exc:
+        if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+            raise _push.PushRefused("Insufficient disk space for State Pack") from exc
+        raise
 
 
 @push.command("state-packs")
@@ -508,10 +555,16 @@ def push_state_pack(
     """Upload a sanitized State Pack to your Eval library."""
     try:
         name = _artifact_id(source_dir.absolute().name if pack_id is None else pack_id)
-        data = _pack_archive(source_dir, name)
-        login = _push.load_login()
-        with _push.client() as client:
-            revision = _upload_pack(login, client, name, data)
+        try:
+            data = _pack_archive(source_dir, name)
+        except _ArchiveOverflow:
+            data = None
+        if data is None:
+            revision = _direct_pack(source_dir, name)
+        else:
+            login = _push.load_login()
+            with _push.client() as client:
+                revision = _upload_pack(login, client, name, data)
     except (
         _push.PushRefused,
         httpx.HTTPError,

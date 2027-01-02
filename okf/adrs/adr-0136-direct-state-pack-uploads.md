@@ -6,6 +6,8 @@ tags: [adr, evals, authorization, storage]
 timestamp: "2027-01-01"
 status: stable
 sources:
+  - "cli/src/ge_cli/_eval.py"
+  - "cli/src/ge_cli/_state_pack_upload.py"
   - "infra/refinement/main.tf"
   - "infra/refinement/variables.tf"
   - "infra/refinement/outputs.tf"
@@ -16,6 +18,7 @@ related:
   - "okf/architectures/gcp-control-plane.md"
   - "okf/runbooks/refinement-service.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-2134"
   - "https://linear.app/standard-environments/issue/STA-2122"
   - "https://linear.app/standard-environments/issue/STA-2048"
 ---
@@ -35,6 +38,13 @@ For direct uploads, send the manifest first. Have the refinement service
 issue a signed PUT for each missing digest. Verify the length and digest of
 the uploaded generation before publishing it to the owner's library.
 Keep the existing gzip route available during rollout.
+
+Use [the same CLI command](../architectures/trace-data.md#routes-and-access)
+for both transports. Choose direct upload on local archive size overflow.
+Verify a temporary copy before opening the session so a later source edit
+cannot change the bytes sent. Use a fresh HTTPS client for each signed PUT.
+Honor the CLI proxy settings, keep the API key on control requests and
+keep signed URLs out of request logs.
 
 Give the service `iam.serviceAccounts.signBlob` on a dedicated signer.
 Grant that signer `storage.objects.create` under `state-pack-uploads/`

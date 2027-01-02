@@ -347,7 +347,8 @@ initial 409 or 404, preview retry after a successful manifest reload, **Retry** 
 failed preview refresh, retry of the requested next page, and pinned `se eval pull` copy
 from a matching manifest with a valid revision,
 live list and manifest refresh, and the owner GET routes.
-The CLI and Tasks guides cover sanitized State Pack archives (STA-2092).
+The CLI and Tasks guides cover sanitized State Pack archives (STA-2092)
+and when the CLI switches to direct Cloud Storage uploads (STA-2134).
 The Tasks guide also describes opening a direct upload, getting each PUT
 target, finalizing or cancelling, and recovering a lost reply (STA-2133).
 STA-2135 adds `tasks-eval-library-pack-browser-p` for the Saved artifacts **State pack folder**

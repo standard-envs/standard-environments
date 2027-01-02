@@ -1039,6 +1039,21 @@ true. It verifies the files and SHA-256 digests in both tables, preserves
 scenario executability in the tar and prints a pull command pinned to the
 returned revision.
 
+The CLI skips gzip when the files total over 32 MiB. Otherwise it uses
+`/save` unless the padded tar exceeds 32 MiB or the gzip exceeds 16 MiB.
+For [direct uploads](../adrs/adr-0136-direct-state-pack-uploads.md), it
+hashes the files while copying them to a private temporary directory,
+including files the service may reuse. It sends each requested digest
+with an exact length to its signed staging path at `storage.googleapis.com`.
+Each PUT uses a fresh client with the CLI proxy settings. A 403 refreshes
+the target within the existing retry budget if its deadline has passed or
+the storage error reports an expired request, signature or token.
+After a lost PUT reply or a 412, finalize determines which files still need
+uploading. The CLI retries a lost control request once with the same IDs and
+checks the final receipt against the session revision. If both finalize replies
+are lost, the CLI tries to cancel and accepts a saved receipt that matches
+the pack and session revision. It removes the local copy on exit.
+
 On every lane, the following POSTs under `/refinement/eval-artifacts` require
 a browser session (API keys get 403). The app signs for the caller as acting
 owner with no workflows. Send a UUID `request_id` and reuse it with the same

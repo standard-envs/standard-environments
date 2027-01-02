@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import io
 import json
 import random
+import socket
+import ssl
 import tarfile
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import MagicMock
 from uuid import UUID
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
-from ge_cli import _eval, _push
+from ge_cli import _eval, _push, _state_pack_upload
 from ge_cli.main import app
 
 LOGIN_KEY = "ge-sk-0123456789ab." + "s" * 32
@@ -713,15 +718,24 @@ def test_push_pack_refuses_before_upload(
     if problem == "duplicate":
         raw = '{"privacy": {},' + raw[1:]
     top.write_text(raw)
+    if problem in {"padding", "oversize"}:
+        with pytest.raises(_eval._ArchiveOverflow, match=message):
+            _eval._pack_archive(exported, exported.name)
+        return
     result = CliRunner().invoke(app, [*PUSH, str(exported)])
     assert result.exit_code == 2, result.output
     assert message in result.output
 
 
+@pytest.mark.parametrize("transport", ["gzip", "direct", "windows-direct"])
 def test_push_pack_rejects_link_swapped_during_packaging(
-    exported: Path, monkeypatch: pytest.MonkeyPatch
+    exported: Path, monkeypatch: pytest.MonkeyPatch, transport: str
 ) -> None:
     """Recheck the file at open even if its replacement has the same digest."""
+    if transport != "gzip":
+        monkeypatch.setattr(_eval, "_PACK_EXPANDED", 1)
+    if transport == "windows-direct":
+        monkeypatch.setattr(_eval._task_archive, "_is_windows", lambda: True)
     parse = _eval._pack_manifest
 
     def swap(raw: bytes, pack_id: str) -> dict[str, dict]:
@@ -762,3 +776,406 @@ def test_push_pack_refuses_conflict_or_wrong_receipt(
     assert result.exit_code == 2, result.output
     assert message in result.output
     assert "se eval pull" not in result.output
+
+
+_RECEIPT = {"id": "demo.v1", "section": "state-packs", "revision": "b" * 64}
+_UPLOADS = "/refinement/eval-artifacts/state-packs/demo.v1/uploads"
+
+
+@pytest.fixture
+def snapshot_cache(
+    exported: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    """Isolate the CLI cache from the export and the default temp folder."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(tempfile, "tempdir", str(exported.parent))
+    return home / ".cache" / "general-environments" / "tmp"
+
+
+def test_large_pack_skips_gzip_and_replays_open(
+    exported: Path, snapshot_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An inventory over 32 MiB opens directly and can recover a saved receipt."""
+    top = exported / "state-pack.json"
+    doc = json.loads(top.read_bytes())
+    name = "initial_state/history.pack"
+    history = bytes(32 * 1024**2)
+    (exported / name).write_bytes(history)
+    doc["files"][name] = _entry(history)
+    raw = json.dumps(doc, indent=2).encode()
+    top.write_bytes(raw)
+    first: list[httpx.URL] = []
+
+    def replay(request: httpx.Request) -> httpx.Response:
+        """Lose the first response and check the original request on replay."""
+        assert request.method == "POST" and request.url.path == _UPLOADS
+        assert request.headers["content-type"] == "application/json"
+        assert request.headers["authorization"] == f"Bearer {LOGIN_KEY}"
+        assert request.content == raw
+        assert UUID(request.url.params["request_id"]).version == 4
+        if not first:
+            first.append(request.url)
+            raise httpx.ReadError("lost open")
+        assert request.url == first[0]
+        return httpx.Response(200, json={"receipt": _RECEIPT})
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(replay))
+    )
+    monkeypatch.setattr(gzip, "GzipFile", lambda **kw: pytest.fail("allocated gzip"))
+    result = CliRunner().invoke(app, [*PUSH, str(exported), "--json"])
+    assert result.exit_code == 0, result.output
+    assert list(snapshot_cache.iterdir()) == []
+    assert json.loads(result.stdout) == {
+        **_RECEIPT,
+        "pull": "se eval pull state-packs demo.v1 --revision " + "b" * 64,
+    }
+
+
+_UID = "6209570b-3d38-4100-83ee-56eb4754f1af"
+_SESSION = f"{_UPLOADS}/{_UID}"
+_STAGE = f"/test-bucket/state-pack-uploads/t2s_{'a' * 32}/{_UID}/"
+_FUTURE = "2099-01-01T00:00:00.000000Z"
+
+
+def _opened(needed: list[dict]) -> dict:
+    """Return a session that reuses any digest missing from needed."""
+    return {
+        "upload_id": _UID,
+        "expires_at": _FUTURE,
+        "revision": _RECEIPT["revision"],
+        "needed": needed,
+    }
+
+
+def _target(blob: dict) -> dict:
+    """A signed create-only target for a single digest."""
+    size = blob["bytes"]
+    path = _STAGE + blob["sha256"]
+    return {
+        **blob,
+        "url": f"https://storage.googleapis.com{path}?X-Goog-Signature=private",
+        "method": "PUT",
+        "headers": {
+            "Content-Type": "application/octet-stream",
+            "x-goog-content-length-range": f"{size},{size}",
+            "x-goog-if-generation-match": "0",
+        },
+        "expires_at": _FUTURE,
+    }
+
+
+@pytest.mark.parametrize(
+    ("variable", "bypass", "host"),
+    [
+        ("HTTPS_PROXY", "", "proxy.test"),
+        ("ALL_PROXY", "", "proxy.test"),
+        ("HTTPS_PROXY", "storage.googleapis.com", "storage.googleapis.com"),
+    ],
+)
+def test_storage_proxy(
+    exported: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    bypass: str,
+    host: str,
+) -> None:
+    """Direct PUTs use the configured proxy unless storage is excluded."""
+    for name in ("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(variable, "http://proxy.test:8080")
+    monkeypatch.setenv("NO_PROXY", bypass)
+    endpoints = []
+
+    def connect(address, *args, **kwargs):
+        """Capture the TCP destination without opening a socket."""
+        endpoints.append(address)
+        raise OSError("offline")
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    blob = _entry(b"{}")
+    path = exported / "initial_state/board.json"
+    assert _state_pack_upload._put(_target(blob), _UID, blob["sha256"], 2, path)
+    assert endpoints == [(host, 443 if bypass else 8080)]
+
+
+@pytest.mark.parametrize(
+    ("error", "refresh"),
+    [
+        ("<Code>ExpiredToken</Code>", True),
+        ("<Code>AccessDenied</Code><Details>Request has expired.</Details>", True),
+        ("<Code>AccessDenied</Code><Message>Access denied.</Message>", False),
+    ],
+)
+def test_storage_clock_skew(
+    exported: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: str,
+    refresh: bool,
+) -> None:
+    """Storage can report expiry before the local clock reaches the deadline."""
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.setenv("https_proxy", "http://proxy.test:8080")
+    monkeypatch.setenv("no_proxy", "local.test")
+    body = f"<Error>{error}<RequestId>private-id</RequestId></Error>".encode()
+    reply = b"HTTP/1.1 403 Forbidden\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+    sock = MagicMock()
+    sock.fileno.return_value = -1
+    sock.recv.side_effect = [b"HTTP/1.1 200 Connection established\r\n\r\n", reply, b""]
+    sock.send.side_effect = len
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **kw: sock)
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", lambda *a, **kw: sock)
+    caplog.set_level("INFO", logger="httpx")
+    blob = _entry(b"{}")
+    path = exported / "initial_state/board.json"
+    try:
+        result = _state_pack_upload._put(_target(blob), _UID, blob["sha256"], 2, path)
+    except _push.PushRefused as exc:
+        assert str(exc) == "Storage refused State Pack upload (403)"
+        assert not refresh
+    else:
+        assert refresh and result is False
+    wire = b"".join(call.args[0] for call in sock.send.call_args_list)
+    tunnel, put = wire.split(b"\r\n\r\n", 1)
+    assert tunnel.startswith(b"CONNECT storage.googleapis.com:443 HTTP/1.1")
+    assert b"private" not in tunnel
+    assert put.startswith(
+        f"PUT {_STAGE}{blob['sha256']}?X-Goog-Signature=private HTTP/1.1".encode()
+    )
+    assert "private" not in caplog.text
+
+
+@pytest.mark.parametrize("budget", ["_PACK_COMPRESSED", "_PACK_EXPANDED"])
+def test_direct_pack_recovers_missing_files(
+    exported: Path, snapshot_cache: Path, monkeypatch: pytest.MonkeyPatch, budget: str
+) -> None:
+    """Recover a lost PUT, a vanished reused blob and a lost finalize receipt."""
+    monkeypatch.setattr(_eval, budget, 1 if budget == "_PACK_COMPRESSED" else 4096)
+    source = exported / "initial_state/history.pack"
+    history, empty = _entry(b"\x00\xff"), _entry(b"")
+    targets = iter([history, history, history, empty])
+    caches: set[Path] = set()
+    bodies: list[bytes] = []
+    finalizes: list[bytes] = []
+    request_id = ""
+    expired = False
+
+    def control(request: httpx.Request) -> httpx.Response:
+        """Expire one target, then report only missing files to the retry."""
+        nonlocal request_id, expired
+        path = request.url.path
+        assert request.method == "POST"
+        if path == _UPLOADS:
+            request_id = request.url.params["request_id"]
+            source.write_bytes(b"changed")
+            return httpx.Response(200, json=_opened([history]))
+        if path == f"{_SESSION}/target":
+            assert request.url.params["request_id"] == request_id
+            blob = next(targets)
+            assert json.loads(request.content) == {"sha256": blob["sha256"]}
+            target = _target(blob)
+            if not expired:
+                target["expires_at"] = "2001-01-01T00:00:00Z"
+                target["url"] += "-expired"
+                expired = True
+            return httpx.Response(200, json=target)
+        assert path == f"{_SESSION}/finalize"
+        assert json.loads(request.content) == {"request_id": request_id}
+        finalizes.append(request.content)
+        if len(finalizes) == 1:
+            assert bodies == [b"\x00\xff"]
+            detail = {"error": "upload_incomplete", "needed": [history, empty]}
+            return httpx.Response(409, json={"detail": detail})
+        if len(finalizes) == 2:
+            raise httpx.ReadError("lost receipt")
+        return httpx.Response(200, json=_RECEIPT)
+
+    original = Path.open
+
+    def opened(path: Path, mode: str = "r", **kwargs):
+        """Track which cache supplies the uploaded snapshots."""
+        if mode == "rb" and path.parent.name.startswith("se-state-pack-"):
+            caches.add(path.parent.parent)
+        return original(path, mode, **kwargs)
+
+    def put(transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        """Inspect the streamed snapshot without sending it over the network."""
+        assert request.url.host == "storage.googleapis.com" and request.method == "PUT"
+        data = request.read()
+        assert (
+            request.url.raw_path
+            == (_STAGE + _sha(data) + "?X-Goog-Signature=private").encode()
+        )
+        defaults = {"accept", "connection", "user-agent"}
+        assert {k: v for k, v in request.headers.items() if k not in defaults} == {
+            "host": "storage.googleapis.com",
+            "accept-encoding": "identity",
+            "content-type": "application/octet-stream",
+            "x-goog-content-length-range": f"{len(data)},{len(data)}",
+            "x-goog-if-generation-match": "0",
+            "content-length": str(len(data)),
+        }
+        bodies.append(data)
+        if len(bodies) == 1:
+            raise httpx.ReadError(str(request.url))
+        return httpx.Response(412 if len(bodies) == 2 else 200)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(control))
+    )
+    monkeypatch.setattr(Path, "open", opened)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", put)
+    result = CliRunner().invoke(app, [*PUSH, str(exported)])
+    assert result.exit_code == 0, result.output
+    assert "se eval pull state-packs demo.v1 --revision " + "b" * 64 in result.output
+    assert bodies == [b"\x00\xff", b"\x00\xff", b""]
+    assert caches == {snapshot_cache}
+    assert len(finalizes) == 3 and len(set(finalizes)) == 1
+    assert "private" not in result.output
+    assert list(exported.parent.iterdir()) == [exported]
+    assert list(snapshot_cache.iterdir()) == []
+
+
+@pytest.mark.parametrize("outcome", ["committed", "cancelled", "wrong-revision"])
+def test_direct_pack_lost_finalize(
+    exported: Path, snapshot_cache: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """After both finalize replies are lost, only a matching receipt proves success."""
+    monkeypatch.setattr(_eval, "_PACK_EXPANDED", 1)
+    request_id = ""
+    attempts = 0
+
+    def control(request: httpx.Request) -> httpx.Response:
+        """Return the final state of the same upload on cancellation."""
+        nonlocal request_id, attempts
+        if request.url.path == _UPLOADS:
+            request_id = request.url.params["request_id"]
+            return httpx.Response(200, json=_opened([]))
+        assert json.loads(request.content) == {"request_id": request_id}
+        if request.url.path == f"{_SESSION}/finalize":
+            attempts += 1
+            raise httpx.ReadError("lost reply")
+        assert request.url.path == f"{_SESSION}/cancel" and attempts == 2
+        if outcome == "cancelled":
+            return httpx.Response(200, json={"cancelled": True})
+        if outcome == "wrong-revision":
+            return httpx.Response(200, json={**_RECEIPT, "revision": "c" * 64})
+        return httpx.Response(200, json=_RECEIPT)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(control))
+    )
+    result = CliRunner().invoke(app, [*PUSH, str(exported)])
+    assert list(snapshot_cache.iterdir()) == []
+    if outcome == "committed":
+        assert result.exit_code == 0, result.output
+        assert (
+            "se eval pull state-packs demo.v1 --revision " + "b" * 64 in result.output
+        )
+    else:
+        assert result.exit_code == 2, result.output
+        assert (
+            "lost connection" in result.output and "se eval pull" not in result.output
+        )
+
+
+@pytest.mark.parametrize(
+    ("problem", "message"),
+    [
+        ("old", "unavailable"),
+        ("revision", "receipt"),
+        ("redirect", "307"),
+        ("target", "target"),
+        ("header", "target"),
+        ("origin", "target"),
+        ("unknown", "digest"),
+    ],
+)
+def test_direct_pack_refusal(
+    exported: Path,
+    snapshot_cache: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: str,
+    message: str,
+) -> None:
+    """Reject unsafe transfers and mismatched receipts without exposing URLs."""
+    monkeypatch.setattr(_eval, "_PACK_EXPANDED", 1)
+    blob = _entry(b"{}")
+    cancelled = False
+
+    def control(request: httpx.Request) -> httpx.Response:
+        """Supply an obsolete endpoint, bad session data or a different revision."""
+        nonlocal cancelled
+        path = request.url.path
+        if path == _UPLOADS:
+            if problem == "old":
+                return httpx.Response(404, text="private")
+            needed = [] if problem == "revision" else [blob]
+            if problem == "unknown":
+                needed = [_entry(b"undeclared")]
+            return httpx.Response(200, json=_opened(needed))
+        if path == f"{_SESSION}/target":
+            target = _target(blob)
+            if problem == "target":
+                target["url"] = target["url"].replace(_UID, "other")
+            if problem == "origin":
+                target["url"] = target["url"].replace("googleapis.com", "example.com")
+            if problem == "header":
+                target["headers"]["Authorization"] = "private"
+            return httpx.Response(200, json=target)
+        if path == f"{_SESSION}/cancel":
+            cancelled = True
+            return httpx.Response(200, json={"cancelled": True})
+        assert path == f"{_SESSION}/finalize"
+        return httpx.Response(200, json={**_RECEIPT, "revision": "c" * 64})
+
+    def redirect(
+        transport: httpx.HTTPTransport, request: httpx.Request
+    ) -> httpx.Response:
+        """No target other than the redirect case may receive the file."""
+        assert problem == "redirect" and request.url.host == "storage.googleapis.com"
+        return httpx.Response(
+            307, headers={"Location": "https://example.com/private"}, text="private"
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(control))
+    )
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", redirect)
+    result = CliRunner().invoke(app, [*PUSH, str(exported)])
+    assert result.exit_code == 2, result.output
+    assert message in result.output
+    assert "private" not in result.output and "se eval pull" not in result.output
+    assert cancelled == (problem != "old")
+    assert list(exported.parent.iterdir()) == [exported]
+    assert list(snapshot_cache.iterdir()) == []
+
+
+@pytest.mark.parametrize("problem", ["reused", "disk"])
+def test_direct_snapshot_refuses_before_open(
+    exported: Path, snapshot_cache: Path, monkeypatch: pytest.MonkeyPatch, problem: str
+) -> None:
+    """Every path must match and fit on disk before contacting the server."""
+    monkeypatch.setattr(_eval, "_PACK_EXPANDED", 1)
+    monkeypatch.setattr(_push, "client", lambda: pytest.fail("started upload"))
+    if problem == "reused":
+        (exported / "scenario/data.json").write_bytes(b"[]")
+    else:
+        original = Path.open
+
+        def full(path: Path, mode: str = "r", **kwargs):
+            """Simulate a full temp volume during snapshot creation."""
+            if "w" in mode:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return original(path, mode, **kwargs)
+
+        monkeypatch.setattr(Path, "open", full)
+    result = CliRunner().invoke(app, [*PUSH, str(exported)])
+    assert result.exit_code == 2, result.output
+    assert ("hash mismatch" if problem == "reused" else "disk") in result.output
+    assert list(exported.parent.iterdir()) == [exported]
+    assert list(snapshot_cache.iterdir()) == []
