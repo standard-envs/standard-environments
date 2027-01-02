@@ -269,9 +269,15 @@ async def test_pinned_github_location_without_revision_resolves_head(
     monkeypatch.setattr(harness_sources.harness_upstream, "tree_sizes", tree_sizes)
 
     def advertise(request: httpx.Request) -> httpx.Response:
-        """Advertise the current HEAD of the catalog repository."""
-        assert request.url.path == f"/{repo}.git/info/refs"
-        return httpx.Response(200, content=f"003f{head} HEAD\0".encode())
+        """Return the current HEAD of the catalog repository via protocol v2 ls-refs."""
+        assert request.method == "POST"
+        assert request.url.path == f"/{repo}.git/git-upload-pack"
+        assert request.headers["Git-Protocol"] == "version=2"
+        assert (
+            request.headers["Content-Type"] == "application/x-git-upload-pack-request"
+        )
+        assert request.content == b"0014command=ls-refs\n00010014ref-prefix HEAD\n0000"
+        return httpx.Response(200, content=f"0032{head} HEAD\n0000".encode())
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(advertise)) as client:
         tree = await harness_sources.source_tree(

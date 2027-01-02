@@ -26,12 +26,23 @@ from ge_cli_core.harness_package import (
 
 # Browsing retains metadata, so its entry budget exceeds private upload limits.
 MAX_TREE_ENTRIES = 100_000
+MAX_HEAD_BYTES = 16 * 1024 * 1024
+LS_REFS_HEAD_REQUEST = b"0014command=ls-refs\n00010014ref-prefix HEAD\n0000"
+_PKT_LEN_RE = re.compile(rb"[0-9a-f]{4}")
 
 
-async def read_bounded(client: httpx.AsyncClient, url: str, limit: int) -> bytes:
+async def read_bounded(
+    client: httpx.AsyncClient,
+    url: str,
+    limit: int,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    content: bytes | None = None,
+) -> bytes:
     """Stop a response before accepting more than its source budget."""
     chunks = bytearray()
-    async with client.stream("GET", url) as response:
+    async with client.stream(method, url, headers=headers, content=content) as response:
         response.raise_for_status()
         async for chunk in response.aiter_bytes():
             if len(chunks) + len(chunk) > limit:
@@ -42,17 +53,58 @@ async def read_bounded(client: httpx.AsyncClient, url: str, limit: int) -> bytes
     return bytes(chunks)
 
 
+def parse_ls_refs_head(data: bytes) -> str:
+    """Extract and validate HEAD from a Git protocol v2 ls-refs pkt-line stream."""
+    pos = 0
+    head: str | None = None
+    while pos < len(data):
+        if len(data) - pos < 4:
+            raise ValueError("Upstream returned a malformed Git pkt-line response")
+        prefix = data[pos : pos + 4]
+        if _PKT_LEN_RE.fullmatch(prefix) is None:
+            raise ValueError("Upstream returned a malformed Git pkt-line response")
+        length = int(prefix, 16)
+        if length == 0:
+            if pos + 4 != len(data):
+                raise ValueError("Upstream returned trailing bytes after Git flush")
+            if head is None:
+                raise ValueError("Upstream did not advertise HEAD; open its repository")
+            return head
+        if length < 4 or pos + length > len(data):
+            raise ValueError("Upstream returned a malformed Git pkt-line response")
+        payload = data[pos + 4 : pos + length]
+        pos += length
+        line = payload[:-1] if payload.endswith(b"\n") else payload
+        parts = line.split(b" ")
+        if len(parts) >= 2 and parts[1] == b"HEAD":
+            try:
+                sha = parts[0].decode("ascii")
+            except UnicodeDecodeError as exc:
+                raise ValueError(
+                    "Upstream returned an invalid HEAD commit; open its repository"
+                ) from exc
+            if head is not None or not is_exact_commit(sha):
+                raise ValueError(
+                    "Upstream returned an invalid HEAD commit; open its repository"
+                )
+            head = sha
+    raise ValueError("Upstream returned an incomplete Git pkt-line response")
+
+
 async def head_commit(client: httpx.AsyncClient, repo: str) -> str:
-    """Resolve HEAD from Git's v0 ref advertisement, without a REST API call."""
+    """Resolve HEAD via direct Git protocol v2 ls-refs, without a REST API call."""
     data = await read_bounded(
         client,
-        f"https://github.com/{repo}.git/info/refs?service=git-upload-pack",
-        16 * 1024 * 1024,
+        f"https://github.com/{repo}.git/git-upload-pack",
+        MAX_HEAD_BYTES,
+        method="POST",
+        headers={
+            "Git-Protocol": "version=2",
+            "Content-Type": "application/x-git-upload-pack-request",
+        },
+        content=LS_REFS_HEAD_REQUEST,
     )
-    match = re.search(rb"[0-9a-f]{4}([0-9a-f]{40}) HEAD(?:\x00|\n)", data)
-    if match is None:
-        raise ValueError("Upstream did not advertise HEAD; open its repository")
-    return match[1].decode("ascii")
+    return parse_ls_refs_head(data)
 
 
 def archive_tree(data: bytes | IO[bytes]) -> dict[str, int]:

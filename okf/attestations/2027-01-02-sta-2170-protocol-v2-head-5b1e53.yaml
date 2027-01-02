@@ -1,0 +1,7 @@
+- note: "okf/architectures/harness-library.md"
+  by: "antigravity/sta-2170-protocol-v2-head"
+  at: "2027-01-02T09:12:19.779002Z"
+  kind: reread
+  status: pass
+  method: "Read the two updated GitHub HEAD resolution sentences on line 46 of harness-library.md against head_commit, parse_ls_refs_head, read_bounded, and MAX_HEAD_BYTES in services/api/src/ge_api/services/harness_upstream.py, source_tree in harness_sources.py, and is_exact_commit in ge_cli_core.harness_package. The rest of the architecture note was not re-read."
+  details: "Public GitHub HEAD resolution now uses direct Git protocol v2 ls-refs (POST /git-upload-pack with Git-Protocol: version=2 and ref-prefix HEAD) bounded at 16 MiB with full lowercase 40-hex SHA validation."
