@@ -1114,6 +1114,94 @@ describe("EddWorkspace", () => {
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Board nodes" })).getByDisplayValue("Checkout Agent")).toBeEnabled());
   });
 
+  it("keeps later id-less edge identities stable after deleting an earlier id-less edge and prunes dangling edges when Seed First discards added nodes", async () => {
+    const user = userEvent.setup();
+    const twoIdlessEdgesBoard = () => sampleBoard({
+      graph: {
+        nodes: [
+          { id: "agent-1", label: "Checkout Agent", kind: "agent", runtime_mode: "planned" },
+          { id: "stripe-db", label: "Billing DB", kind: "data_store", runtime_mode: "seeded_sandbox" },
+        ],
+        edges: [
+          { source: "agent-1", target: "stripe-db", kind: "reads_writes", label: "first legacy edge" },
+          { source: "stripe-db", target: "agent-1", kind: "calls_tool", label: "second legacy edge" },
+        ],
+      },
+    });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(twoIdlessEdgesBoard());
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
+      ...twoIdlessEdgesBoard(), ...next,
+    }));
+
+    renderWorkspace({ view: "board" });
+    const edgesRegion = await screen.findByRole("region", { name: "Board edges" });
+    await user.click(within(edgesRegion).getByRole("button", { name: "Delete edge first legacy edge" }));
+    const secondLabel = within(edgesRegion).getByDisplayValue("second legacy edge");
+    await user.clear(secondLabel);
+    await user.type(secondLabel, "kept second edge");
+    await user.click(screen.getByRole("button", { name: "Save board" }));
+
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const savedEdges = (updateSpy.mock.calls[0]![1].graph as { edges: Array<Record<string, unknown>> }).edges;
+    expect(savedEdges).toEqual([
+      expect.objectContaining({ id: "edge-1", source: "stripe-db", target: "agent-1", label: "kept second edge" }),
+    ]);
+
+    // Add a new node and a new edge pointing to it, then discard nodes in Seed First.
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(twoIdlessEdgesBoard());
+    await user.click(screen.getByRole("button", { name: "Add node" }));
+    await user.click(screen.getByRole("button", { name: "Add edge" }));
+    const addedEdgeTargets = within(screen.getByRole("region", { name: "Board edges" })).getAllByLabelText(/^Target for edge /);
+    const addedEdgeTarget = addedEdgeTargets[addedEdgeTargets.length - 1]!;
+    const newNodeOption = Array.from(addedEdgeTarget.querySelectorAll("option")).find((opt) => opt.textContent === "New component");
+    expect(newNodeOption).toBeDefined();
+    await user.selectOptions(addedEdgeTarget, newNodeOption!.value);
+
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    expect(within(await screen.findByRole("region", { name: "Board edges" })).getAllByLabelText(/^Label for edge /)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
+  });
+
+  it("preserves a retargeted edge when saving a node deletion from Seed First", async () => {
+    const user = userEvent.setup();
+    const threeNodeBoard = () => sampleBoard({
+      graph: {
+        nodes: [
+          { id: "agent-1", label: "Checkout Agent", kind: "agent", runtime_mode: "planned" },
+          { id: "stripe-db", label: "Billing DB", kind: "data_store", runtime_mode: "seeded_sandbox" },
+          { id: "worker-1", label: "Retry Worker", kind: "distributed_system", runtime_mode: "planned" },
+        ],
+        edges: [
+          { id: "edge-retarget", source: "agent-1", target: "stripe-db", kind: "reads_writes", label: "retargeted link" },
+        ],
+      },
+    });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(threeNodeBoard());
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
+      ...threeNodeBoard(), ...next,
+    }));
+
+    renderWorkspace({ view: "board" });
+    const edgesRegion = await screen.findByRole("region", { name: "Board edges" });
+    await user.selectOptions(within(edgesRegion).getByLabelText("Target for edge edge-retarget"), "worker-1");
+    const nodesRegion = screen.getByRole("region", { name: "Board nodes" });
+    await user.click(within(nodesRegion).getByRole("button", { name: "Delete node Billing DB" }));
+
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
+    await user.click(screen.getByRole("button", { name: "Save seeding" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const savedGraph = updateSpy.mock.calls[0]![1].graph as {
+      nodes: Array<{ id: string }>;
+      edges: Array<{ id: string; source: string; target: string }>;
+    };
+    expect(savedGraph.nodes.map((node) => node.id)).toEqual(["agent-1", "worker-1"]);
+    expect(savedGraph.edges).toEqual([
+      expect.objectContaining({ id: "edge-retarget", source: "agent-1", target: "worker-1" }),
+    ]);
+  });
+
   it("creates an Eval Plan from an EDD board deduping same-folder branches, keeping distinct folders, excluding disconnected repos, or as a blank draft", async () => {
     const user = userEvent.setup();
     const sameFolderOtherBranchRepo = {
@@ -1151,17 +1239,20 @@ describe("EddWorkspace", () => {
     const dialog = await screen.findByRole("dialog", { name: "Create Eval Plan" });
     expect(within(dialog).getByLabelText("Plan name")).toHaveValue("Payments Eval");
     expect(within(dialog).getByLabelText(/Scan attached GitHub repositories \(2\)/)).toBeChecked();
+    const branchSelect = within(dialog).getByLabelText(/Branch for example\/payments/);
     expect(within(dialog).getByText(/Excluded disconnected repository: example\/stale/)).toBeVisible();
+    await user.selectOptions(branchSelect, `${REPO_SOURCE_ID}::main`);
 
     await user.click(within(dialog).getByRole("button", { name: "Create & open plan" }));
     expect(await within(dialog).findByText("Request timed out")).toBeVisible();
     const firstRequestId = createSpy.mock.calls[0]![0].request_id;
 
-    // Closing and reopening after an uncertain 408/5xx must replay the same request_id.
+    // Closing and reopening after an uncertain 408/5xx must replay the same request_id for the same selection.
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Create Eval Plan" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Create Eval Plan" }));
     const retriedDialog = await screen.findByRole("dialog", { name: "Create Eval Plan" });
+    await user.selectOptions(within(retriedDialog).getByLabelText(/Branch for example\/payments/), `${REPO_SOURCE_ID}::main`);
     await user.click(within(retriedDialog).getByRole("button", { name: "Create & open plan" }));
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));
     expect(createSpy.mock.calls[1]![0]).toMatchObject({
@@ -1170,25 +1261,37 @@ describe("EddWorkspace", () => {
       description: "Test checkout recovery flows",
       goal: "Test checkout recovery flows",
       sources: [
-        { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" },
+        { repo_source_id: REPO_SOURCE_ID, ref: "main" },
         { repo_source_id: REPO_SOURCE_ID, ref: "main", folder: "apps/web" },
       ],
     });
     expect(routerPush).toHaveBeenCalledWith("/tasks?section=eval-planner&plan=payments-eval-plan&view=plan");
 
-    // Reopen and uncheck attached repo scan to create a blank draft without sources.
-    createSpy.mockResolvedValueOnce({
-      format: 1,
-      version: 1,
-      plan: { id: "blank-eval-plan", name: "Blank Eval" },
-    });
+    // Reopen, pick alternate branch, then uncheck attached repo scan and verify blank retry reuses request_id even after reopen.
+    createSpy
+      .mockRejectedValueOnce(new DatasetRequestError("Request timed out", 408))
+      .mockResolvedValueOnce({
+        format: 1,
+        version: 1,
+        plan: { id: "blank-eval-plan", name: "Blank Eval" },
+      });
     await user.click(screen.getByRole("button", { name: "Create Eval Plan" }));
     const blankDialog = await screen.findByRole("dialog", { name: "Create Eval Plan" });
+    await user.selectOptions(within(blankDialog).getByLabelText(/Branch for example\/payments/), `${REPO_SOURCE_ID}::main`);
     await user.click(within(blankDialog).getByLabelText(/Scan attached GitHub repositories/));
     await user.click(within(blankDialog).getByRole("button", { name: "Create & open plan" }));
-    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(3));
-    expect(createSpy.mock.calls[2]![0]).not.toHaveProperty("sources");
-    expect(createSpy.mock.calls[2]![0]).not.toHaveProperty("goal");
+    expect(await within(blankDialog).findByText("Request timed out")).toBeVisible();
+    const blankRequestId = createSpy.mock.calls[2]![0].request_id;
+    await user.click(within(blankDialog).getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "Create Eval Plan" }));
+    const retriedBlank = await screen.findByRole("dialog", { name: "Create Eval Plan" });
+    await user.click(within(retriedBlank).getByLabelText(/Scan attached GitHub repositories/));
+    await user.click(within(retriedBlank).getByRole("button", { name: "Create & open plan" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(4));
+    expect(createSpy.mock.calls[3]![0].request_id).toBe(blankRequestId);
+    expect(createSpy.mock.calls[3]![0]).not.toHaveProperty("sources");
+    expect(createSpy.mock.calls[3]![0]).not.toHaveProperty("goal");
     expect(routerPush).toHaveBeenLastCalledWith("/tasks?section=eval-planner&plan=blank-eval-plan&view=plan");
   });
 

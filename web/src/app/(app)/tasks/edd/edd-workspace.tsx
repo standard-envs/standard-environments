@@ -57,7 +57,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const [deleting, setDeleting] = useState<{ id: string; busy?: boolean; error?: string } | null>(null);
   const [scaffoldOpen, setScaffoldOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
-  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffBoardId, setHandoffBoardId] = useState<string | null>(null);
   const [briefStage, setBriefStage] = useState<EddBriefStage | null>(null);
   const pendingCreatePlans = useRef(new Map<string, string>());
 
@@ -83,7 +83,10 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   useMarkContent([boardsQuery, ...(activeBoardId ? [boardQuery] : [])].every((query) => queryView(query, { keepsData: true }) === "content"));
 
   /** Show a board and view by naming them in the URL, without adding a history entry. */
-  const show = (boardId: string | null, nextView: EddView) => replaceUrl(eddUrl(window.location.search, boardId, nextView));
+  const show = (boardId: string | null, nextView: EddView) => {
+    if (boardId !== activeBoardId) setHandoffBoardId(null);
+    replaceUrl(eddUrl(window.location.search, boardId, nextView));
+  };
 
   /** Cache a board the service just answered with and re-read the list. */
   function storeBoard(saved: EddBoard) {
@@ -95,23 +98,45 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   function saveEdits(boardId: string, part: "nodes" | "board" | "paths") {
     const currentDraft = drafts.draftOf(boardId);
     if (currentDraft.status[part].busy) return;
-    const refusal = part === "paths" ? "Could not save paths." : part === "board" ? "Could not save board." : "Could not save seeding settings.";
+    let refusal: string;
+    switch (part) {
+      case "paths":
+        refusal = "Could not save paths.";
+        break;
+      case "board":
+        refusal = "Could not save board.";
+        break;
+      case "nodes":
+        refusal = "Could not save seeding settings.";
+        break;
+    }
     const deletesNodes = hasDeletedNodes(currentDraft.nodes);
+    const savesEdges = part === "board" || (part === "nodes" && deletesNodes && Object.keys(currentDraft.edges).length > 0);
     void drafts.save(
       boardId, part,
       async () => {
         const fresh = await fetchEddBoard(boardId);
-        const body = part === "paths"
-          ? pathsUpdate(fresh, currentDraft.paths)
-          : part === "board"
-            ? graphUpdate(fresh, currentDraft.nodes, currentDraft.edges)
-            : nodesUpdate(fresh, currentDraft.nodes);
+        let body;
+        switch (part) {
+          case "paths":
+            body = pathsUpdate(fresh, currentDraft.paths);
+            break;
+          case "board":
+            body = graphUpdate(fresh, currentDraft.nodes, currentDraft.edges);
+            break;
+          case "nodes":
+            body = savesEdges
+              ? graphUpdate(fresh, currentDraft.nodes, currentDraft.edges)
+              : nodesUpdate(fresh, currentDraft.nodes);
+            break;
+        }
         storeBoard(await updateEddBoard(boardId, body));
       },
       refusal,
       {
         locksPaths: (part === "board" || part === "nodes") && deletesNodes,
         locksGraph: part === "paths",
+        clearsEdges: savesEdges,
       },
     );
   }
@@ -172,7 +197,6 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   if (missing && scaffoldOpen) setScaffoldOpen(false);
   if (missing && briefStage) setBriefStage(null);
   if (missing && saveOpen) setSaveOpen(false);
-  if (missing && handoffOpen) setHandoffOpen(false);
   const openId = missing ? null : activeBoardId;
   const board = openId ? boardQuery.data : undefined;
   const unlisted = activeBoardId && !boards.some((item) => item.id === activeBoardId) ? activeBoardId : null;
@@ -214,7 +238,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <button type="button" className="button-secondary" onClick={() => setScaffoldOpen(true)}>Validate &amp; Compose</button>
               <button type="button" className="button-secondary" onClick={() => setBriefStage("design_and_build")}>Brief</button>
-              {canWrite && board ? <button type="button" className="button-secondary" disabled={repoWrites.busy} onClick={() => setHandoffOpen(true)}>Create Eval Plan</button> : null}
+              {canWrite && board ? <button type="button" className="button-secondary" disabled={repoWrites.busy} onClick={() => setHandoffBoardId(board.id)}>Create Eval Plan</button> : null}
               {board ? <button type="button" className="button-secondary" disabled={repoWrites.busy} onClick={() => setSaveOpen(true)}>Save to library</button> : null}
               {board ? <EddSavedLink board={board} /> : null}
               {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" disabled={repoWrites.busy} onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
@@ -267,7 +291,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           ) : null}
           {view === "board" ? (
             <EddBoardView
-              board={{ ...board, ...graphUpdate(board, draft.nodes, draft.edges) }} canWrite={boardCanWrite} dirty={graphDirty} status={draft.status.board}
+              board={{ ...board, ...graphUpdate(board, draft.nodes, draft.edges, { preserveFallbackIds: true }) }} canWrite={boardCanWrite} dirty={graphDirty} status={draft.status.board}
               onEditNode={(id, patch) => drafts.edit(board.id, "nodes", id, patch)}
               onEditEdge={(id, patch) => drafts.edit(board.id, "edges", id, patch)}
               onSave={() => saveEdits(board.id, "board")} onDiscard={() => drafts.discard(board.id, "board")}
@@ -305,11 +329,11 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           onClose={() => setSaveOpen(false)}
         />
       ) : null}
-      {handoffOpen && board ? (
+      {handoffBoardId !== null && handoffBoardId === openId && board ? (
         <EddCreatePlanModal
           userId={userId} board={board} hasUnsavedEdits={hasUnsavedEdits}
           pendingCreateIds={pendingCreatePlans}
-          onClose={() => setHandoffOpen(false)}
+          onClose={() => setHandoffBoardId(null)}
         />
       ) : null}
       {briefStage && openId ? <EddBriefModal userId={userId} boardId={openId} stage={briefStage} onChangeStage={setBriefStage} onClose={() => setBriefStage(null)} /> : null}

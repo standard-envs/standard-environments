@@ -65,7 +65,11 @@ function applyEdits(raw: unknown, edits: EddEdits): unknown[] {
 }
 
 /** Lay *edits* over raw graph edges using the same fallback `edge-${i}` identity as `boardEdges`. */
-function applyEdgeEdits(raw: unknown, edits: EddEdits): unknown[] {
+function applyEdgeEdits(
+  raw: unknown,
+  edits: EddEdits,
+  options: { preserveFallbackIds?: boolean } = {},
+): unknown[] {
   const present = new Set<string>();
   let validIndex = 0;
   const kept = (Array.isArray(raw) ? raw : []).flatMap((entry: unknown) => {
@@ -76,7 +80,9 @@ function applyEdgeEdits(raw: unknown, edits: EddEdits): unknown[] {
     const id = asString(record.id, `edge-${validIndex}`);
     validIndex += 1;
     present.add(id);
-    if (!Object.hasOwn(edits, id)) return [entry];
+    if (!Object.hasOwn(edits, id)) {
+      return [options.preserveFallbackIds && id !== record.id ? { ...record, id } : entry];
+    }
     const edit = edits[id];
     return edit ? [{ ...record, id, ...edit }] : [];
   });
@@ -84,6 +90,37 @@ function applyEdgeEdits(raw: unknown, edits: EddEdits): unknown[] {
     ...kept,
     ...Object.values(edits).filter((edit) => edit && typeof edit.id === "string" && !present.has(edit.id)),
   ];
+}
+
+/** Drop or clean edge drafts that reference unsaved nodes being discarded from *nodeEdits*. */
+function pruneEdgeDraftsForDiscardedAddedNodes(edgeEdits: EddEdits, nodeEdits: EddEdits): EddEdits {
+  const addedNodeIds = new Set(
+    Object.values(nodeEdits).flatMap((edit) => (edit && typeof edit.id === "string" ? [edit.id] : [])),
+  );
+  if (addedNodeIds.size === 0) return edgeEdits;
+  const nextEdges: EddEdits = {};
+  let changed = false;
+  for (const [edgeId, edgeEdit] of Object.entries(edgeEdits)) {
+    if (!edgeEdit) {
+      nextEdges[edgeId] = edgeEdit;
+      continue;
+    }
+    const badSource = typeof edgeEdit.source === "string" && addedNodeIds.has(edgeEdit.source);
+    const badTarget = typeof edgeEdit.target === "string" && addedNodeIds.has(edgeEdit.target);
+    if (!badSource && !badTarget) {
+      nextEdges[edgeId] = edgeEdit;
+      continue;
+    }
+    changed = true;
+    if (typeof edgeEdit.id === "string") continue;
+    const cleaned = { ...edgeEdit };
+    if (badSource) delete cleaned.source;
+    if (badTarget) delete cleaned.target;
+    if (Object.keys(cleaned).some((key) => key !== "user_edited")) {
+      nextEdges[edgeId] = cleaned;
+    }
+  }
+  return changed ? nextEdges : edgeEdits;
 }
 
 /** Node IDs marked deleted (`null`) in *nodeEdits*. */
@@ -175,10 +212,15 @@ export function nodesUpdate(board: EddBoard, edits: EddEdits): EddBoardUpdateInp
 }
 
 /** The board fields an Architecture Board save sends, dropping edges and path refs for deleted nodes. */
-export function graphUpdate(board: EddBoard, nodeEdits: EddEdits, edgeEdits: EddEdits): EddBoardUpdateInput {
+export function graphUpdate(
+  board: EddBoard,
+  nodeEdits: EddEdits,
+  edgeEdits: EddEdits,
+  options: { preserveFallbackIds?: boolean } = {},
+): EddBoardUpdateInput {
   const graph = asRecord(board.graph);
   const deleted = deletedNodeIds(nodeEdits);
-  const nextEdges = pruneEdgesForDeletedNodes(applyEdgeEdits(graph?.edges, edgeEdits), deleted);
+  const nextEdges = pruneEdgesForDeletedNodes(applyEdgeEdits(graph?.edges, edgeEdits, options), deleted);
   const prunedPaths = prunePathsForDeletedNodes(board.paths, deleted);
   const nextGraph = { ...graph, nodes: applyEdits(graph?.nodes, nodeEdits), edges: nextEdges };
   return prunedPaths ? { graph: nextGraph, paths: prunedPaths } : { graph: nextGraph };
@@ -240,6 +282,10 @@ export function useEddDrafts() {
         if (part === "board") {
           return { nodes: {}, edges: {}, status: { ...draft.status, nodes: {}, board: {} } };
         }
+        if (part === "nodes") {
+          const edges = pruneEdgeDraftsForDiscardedAddedNodes(draft.edges, draft.nodes);
+          return { nodes: {}, edges, status: { ...draft.status, nodes: {}, board: {} } };
+        }
         return {
           [part]: part === "log" ? (draft.savedLog ?? EMPTY_DRAFT.log) : {},
           status: { ...draft.status, [part]: {} },
@@ -259,7 +305,7 @@ export function useEddDrafts() {
       part: EddPart,
       send: () => Promise<unknown>,
       refusal: string,
-      options: { locksPaths?: boolean; locksGraph?: boolean } = {},
+      options: { locksPaths?: boolean; locksGraph?: boolean; clearsEdges?: boolean } = {},
     ) {
       const locked = lockedParts(part, options);
       const boardLocks = (locksRef.current[boardId] ??= {});
@@ -313,7 +359,7 @@ export function useEddDrafts() {
           }
           if (part === "nodes") {
             const paths = prunePathDraftsForDeletedNodes(draft.paths, deletedNodeIds(draft.nodes));
-            return { nodes: {}, paths, status };
+            return { nodes: {}, ...(options.clearsEdges ? { edges: {} } : {}), paths, status };
           }
           if (part !== "log") return { [part]: {}, status };
           const log = { ...draft.log, summary: "", what_broke: "", fix_plan: "", path_results: {} };

@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 
 import { useRepoSources } from "@/components/repo-imports";
 import { Failure } from "@/components/workflow-refinement";
@@ -19,18 +19,31 @@ import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 import { attachedRepos } from "./edd-repos-panel";
 import { EDD_DIALOG, EDD_LABEL, eddErrorMessage, evalPlannerUrl } from "./edd-types";
 
-/** Split board repo attachments into connected scan sources, disconnected labels, and unusable entries. */
+interface RepoSourceOption {
+  optionKey: string;
+  label: string;
+  source: EvalPlanSourceInput;
+}
+
+interface RepoSourceGroup {
+  key: string;
+  options: RepoSourceOption[];
+}
+
+/** Split board repo attachments into per-folder branch groups, disconnected labels, and unusable entries. */
 function plannerSourcesFromBoard(
   board: EddBoard,
   connectedIds: ReadonlySet<string> | null,
 ): {
-  connected: { label: string; source: EvalPlanSourceInput }[];
+  connected: RepoSourceGroup[];
   disconnected: string[];
   unusable: string[];
 } {
-  const seen = new Set<string>();
+  const groupsByKey = new Map<string, RepoSourceGroup>();
+  const seenOptions = new Set<string>();
+  const seenDisconnected = new Set<string>();
   const seenUnusable = new Set<string>();
-  const connected: { label: string; source: EvalPlanSourceInput }[] = [];
+  const connected: RepoSourceGroup[] = [];
   const disconnected: string[] = [];
   const unusable: string[] = [];
   for (const repo of attachedRepos(board)) {
@@ -44,20 +57,33 @@ function plannerSourcesFromBoard(
     }
     const folder = selection.folder?.trim() || "";
     const selectionKey = `${selection.repo_source_id}:${folder}`;
-    if (seen.has(selectionKey)) continue;
-    seen.add(selectionKey);
     if (connectedIds && !connectedIds.has(selection.repo_source_id)) {
-      disconnected.push(repo.label);
+      if (!seenDisconnected.has(selectionKey)) {
+        seenDisconnected.add(selectionKey);
+        disconnected.push(repo.label);
+      }
       continue;
     }
-    connected.push({
+    const optionKey = `${selectionKey}:${selection.ref ?? ""}`;
+    if (seenOptions.has(optionKey)) continue;
+    seenOptions.add(optionKey);
+    const option: RepoSourceOption = {
+      optionKey,
       label: repo.label,
       source: {
         repo_source_id: selection.repo_source_id,
         ...(selection.ref ? { ref: selection.ref } : {}),
         ...(folder ? { folder } : {}),
       },
-    });
+    };
+    const existing = groupsByKey.get(selectionKey);
+    if (existing) {
+      existing.options.push(option);
+    } else {
+      const group: RepoSourceGroup = { key: selectionKey, options: [option] };
+      groupsByKey.set(selectionKey, group);
+      connected.push(group);
+    }
   }
   return { connected, disconnected, unusable };
 }
@@ -93,19 +119,24 @@ export function EddCreatePlanModal({
     ? new Set(sources.data?.map((source) => source.source_id) ?? [])
     : null;
   const {
-    connected: repoSources,
+    connected: repoSourceGroups,
     disconnected: disconnectedRepos,
     unusable: unusableRepos,
   } = plannerSourcesFromBoard(board, connectedIds);
   const [name, setName] = useState(board.name || board.id);
   const [description, setDescription] = useState(typeof board.goal === "string" ? board.goal : "");
   const [scanRepos, setScanRepos] = useState(true);
+  const [branchChoices, setBranchChoices] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const hasSelectableAttachments = repoSources.length > 0 || disconnectedRepos.length > 0;
+  const selectedRepoSources = repoSourceGroups.map((group) => {
+    const chosenKey = branchChoices[group.key];
+    return group.options.find((opt) => opt.optionKey === chosenKey) ?? group.options[0]!;
+  });
+  const hasSelectableAttachments = repoSourceGroups.length > 0 || disconnectedRepos.length > 0;
   const waitingForConnections = hasSelectableAttachments && sources.lookupState === "waiting";
   const connectionsFailed = hasSelectableAttachments && sources.lookupState === "failed";
-  const canScanConnected = sources.lookupState === "ready" && repoSources.length > 0;
+  const canScanConnected = sources.lookupState === "ready" && repoSourceGroups.length > 0;
   const noUsableAttachments =
     !waitingForConnections && !connectionsFailed && !canScanConnected && (disconnectedRepos.length > 0 || unusableRepos.length > 0);
   const effectiveScan = scanRepos && canScanConnected;
@@ -131,7 +162,13 @@ export function EddCreatePlanModal({
     if (busy || !trimmedName || blockedByConnections) return;
     const trimmedDesc = description.trim();
     const useSources = effectiveScan;
-    const fingerprint = JSON.stringify([board.id, trimmedName, trimmedDesc, useSources, repoSources.map((r) => r.source)]);
+    const fingerprint = JSON.stringify([
+      board.id,
+      trimmedName,
+      trimmedDesc,
+      useSources,
+      useSources ? selectedRepoSources.map((r) => r.source) : null,
+    ]);
     const pending = pendingCreateIds.current;
     const requestId = pending.get(fingerprint) ?? crypto.randomUUID();
     pending.set(fingerprint, requestId);
@@ -140,7 +177,7 @@ export function EddCreatePlanModal({
           request_id: requestId,
           name: trimmedName,
           ...(trimmedDesc ? { description: trimmedDesc, goal: trimmedDesc } : {}),
-          sources: repoSources.map((item) => item.source),
+          sources: selectedRepoSources.map((item) => item.source),
         }
       : {
           request_id: requestId,
@@ -167,6 +204,100 @@ export function EddCreatePlanModal({
     } finally {
       if (mountedRef.current) setBusy(false);
     }
+  }
+
+  /** Render the repository scan section for the current GitHub connection state. */
+  function renderRepoAttachmentsSection(): ReactNode {
+    if (waitingForConnections) {
+      return <p role="status" className="text-[12px] text-muted">Checking connected GitHub repositories…</p>;
+    }
+    if (connectionsFailed) {
+      return (
+        <div className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
+          <Failure
+            text={eddErrorMessage(sources.error, "Could not verify connected GitHub repositories.")}
+            onRetry={() => void sources.refetch()}
+          />
+          <label className="flex items-center gap-2 text-[12px] text-muted">
+            <input
+              type="checkbox"
+              checked={scanRepos}
+              disabled={busy}
+              onChange={(e) => setScanRepos(e.target.checked)}
+            />
+            Scan attached GitHub repositories (uncheck to create a blank draft now)
+          </label>
+        </div>
+      );
+    }
+    if (canScanConnected) {
+      return (
+        <div className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
+          <label className="flex items-center gap-2 text-[12.5px] font-medium text-text">
+            <input
+              type="checkbox"
+              checked={scanRepos}
+              disabled={busy}
+              onChange={(e) => setScanRepos(e.target.checked)}
+            />
+            Scan attached GitHub repositories ({repoSourceGroups.length})
+          </label>
+          <ul className="grid gap-1.5 text-[11.5px] text-muted">
+            {repoSourceGroups.map((group, idx) => {
+              const selected = selectedRepoSources[idx]!;
+              if (group.options.length === 1) {
+                return (
+                  <li key={group.key} className="break-all font-mono">
+                    {selected.label}
+                  </li>
+                );
+              }
+              return (
+                <li key={group.key} className="grid gap-1">
+                  <label className="grid gap-1 text-[11.5px] text-muted">
+                    <span>Multiple branches attached for this folder — choose one to scan:</span>
+                    <select
+                      aria-label={`Branch for ${group.options[0]!.label}`}
+                      className="input w-full min-w-0 font-mono text-[11.5px]"
+                      value={selected.optionKey}
+                      disabled={busy || !scanRepos}
+                      onChange={(e) => setBranchChoices((prev) => ({ ...prev, [group.key]: e.target.value }))}
+                    >
+                      {group.options.map((opt) => (
+                        <option key={opt.optionKey} value={opt.optionKey}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      );
+    }
+    if (noUsableAttachments) {
+      return (
+        <div className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
+          <p className="text-[12px] text-muted">
+            None of this board’s attached repositories have a usable connected GitHub selection. Remove or rescan them on the board, or uncheck scanning to create a blank Eval Plan draft.
+          </p>
+          <label className="flex items-center gap-2 text-[12px] text-muted">
+            <input
+              type="checkbox"
+              checked={scanRepos}
+              disabled={busy}
+              onChange={(e) => setScanRepos(e.target.checked)}
+            />
+            Scan attached GitHub repositories (uncheck to create a blank draft now)
+          </label>
+        </div>
+      );
+    }
+    return (
+      <p className="text-[12px] text-muted">
+        No connected GitHub repositories are attached to this board. This will create a blank Eval Plan draft you can configure in Eval Planner.
+      </p>
+    );
   }
 
   return (
@@ -225,63 +356,7 @@ export function EddCreatePlanModal({
               onChange={(e) => setDescription(e.target.value)}
             />
           </label>
-          {waitingForConnections ? (
-            <p role="status" className="text-[12px] text-muted">Checking connected GitHub repositories…</p>
-          ) : connectionsFailed ? (
-            <div className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
-              <Failure
-                text={eddErrorMessage(sources.error, "Could not verify connected GitHub repositories.")}
-                onRetry={() => void sources.refetch()}
-              />
-              <label className="flex items-center gap-2 text-[12px] text-muted">
-                <input
-                  type="checkbox"
-                  checked={scanRepos}
-                  disabled={busy}
-                  onChange={(e) => setScanRepos(e.target.checked)}
-                />
-                Scan attached GitHub repositories (uncheck to create a blank draft now)
-              </label>
-            </div>
-          ) : canScanConnected ? (
-            <div className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
-              <label className="flex items-center gap-2 text-[12.5px] font-medium text-text">
-                <input
-                  type="checkbox"
-                  checked={scanRepos}
-                  disabled={busy}
-                  onChange={(e) => setScanRepos(e.target.checked)}
-                />
-                Scan attached GitHub repositories ({repoSources.length})
-              </label>
-              <ul className="grid gap-1 text-[11.5px] text-muted">
-                {repoSources.map((item) => (
-                  <li key={`${item.source.repo_source_id}:${item.source.ref ?? ""}:${item.source.folder ?? ""}`} className="break-all font-mono">
-                    {item.label}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : noUsableAttachments ? (
-            <div className="grid min-w-0 gap-2 rounded-[10px] border border-border-soft bg-elev p-3">
-              <p className="text-[12px] text-muted">
-                None of this board’s attached repositories have a usable connected GitHub selection. Remove or rescan them on the board, or uncheck scanning to create a blank Eval Plan draft.
-              </p>
-              <label className="flex items-center gap-2 text-[12px] text-muted">
-                <input
-                  type="checkbox"
-                  checked={scanRepos}
-                  disabled={busy}
-                  onChange={(e) => setScanRepos(e.target.checked)}
-                />
-                Scan attached GitHub repositories (uncheck to create a blank draft now)
-              </label>
-            </div>
-          ) : (
-            <p className="text-[12px] text-muted">
-              No connected GitHub repositories are attached to this board. This will create a blank Eval Plan draft you can configure in Eval Planner.
-            </p>
-          )}
+          {renderRepoAttachmentsSection()}
           {disconnectedRepos.length > 0 ? (
             <p role="alert" className="text-[12px] text-warn">
               Excluded disconnected {disconnectedRepos.length === 1 ? "repository" : "repositories"}: {disconnectedRepos.join(", ")}.
