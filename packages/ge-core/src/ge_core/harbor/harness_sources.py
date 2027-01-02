@@ -58,8 +58,9 @@ SOURCE_NOTES = {
         "and use kimi-code for new runs."
     ),
     "nemo-agent": (
-        "Upstream NVIDIA/NeMo-Agent-Toolkit is archived; keep this ID for history, "
-        "and see fabric as an execution alternative or NeMo-Relay for instrumentation."
+        "Upstream NVIDIA/NeMo-Agent-Toolkit is archived; keep this ID for history. "
+        "Upstream points to NVIDIA/NeMo-Fabric for execution (check fabric "
+        "Integration details for status) and NeMo-Relay for instrumentation."
     ),
     "acp": "ACP connects to your chosen harness. Its protocol adapter is available.",
     "mcode": "MiniMax Code source is not cataloged. Its Harbor adapter is available.",

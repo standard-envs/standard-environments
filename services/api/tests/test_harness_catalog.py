@@ -495,7 +495,7 @@ async def test_rest_and_zero_catalog_parity_for_reconciled_native_harnesses() ->
 
     for name, terms in {
         "fabric": ("Browse and download the original project",),
-        "nemo-agent": ("archived", "fabric", "NeMo-Relay"),
+        "nemo-agent": ("archived", "fabric", "Integration details", "NeMo-Relay"),
         "kimi-cli": ("archived", "kimi-code"),
     }.items():
         rest_item = rest_by_id[name]

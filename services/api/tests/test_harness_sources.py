@@ -123,7 +123,7 @@ def test_archived_native_harnesses_note_successors_and_keep_ids():
         ),
         "nemo-agent": (
             "https://github.com/NVIDIA/NeMo-Agent-Toolkit",
-            ("archived", "fabric", "NeMo-Relay"),
+            ("archived", "fabric", "Integration details", "NeMo-Relay"),
         ),
     }
     for name, (repository, terms) in expected.items():
