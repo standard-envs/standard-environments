@@ -155,6 +155,7 @@ def test_github_pull_checks_out_displayed_commit(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert commands == [
         ["git", "clone", "--", "https://github.com/example/source", str(destination)],
+        ["git", "-C", str(destination), "fetch", "origin", revision],
         ["git", "-C", str(destination), "checkout", "--detach", revision],
     ]
 
