@@ -71,6 +71,8 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--writer", action="append", required=True)
     parser.add_argument("--reader", action="append", default=[])
     args = parser.parse_args(arguments)
+    if len(set(args.writer)) < 2:
+        parser.error("Provide at least two distinct --writer logins for PR approval")
     try:
         with os.fdopen(
             os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w"

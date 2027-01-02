@@ -80,8 +80,8 @@ TOOLS = (
     Tool(
         name="create_or_update_file",
         route="PUT /contents/{path}",
-        required="message content",
-        optional="sha branch",
+        required="message content branch",
+        optional="sha",
     ),
     Tool(name="list_issues", route="GET /issues", optional="state " + PAGE),
     Tool(name="get_issue", route="GET /issues/{issue_number}"),
@@ -211,6 +211,7 @@ def setting(name: str) -> str:
 
 def service_url() -> str:
     """The isolated service's base URL, refusing production GitHub."""
+    # setting rejects non-ASCII hosts before IDNA can map Unicode separators.
     url = setting("GITHUB_API_URL").rstrip("/")
     try:
         parts = urlsplit(url)
@@ -293,8 +294,8 @@ def check_reviews(repo: str, pull: str, pr: Schema) -> None:
         raise AdapterError("Insufficient approvals for the current head SHA")
 
 
-def require_write(repo: str) -> None:
-    """Check the current seat's repository permission before any tool writes."""
+def authorize_write(tool: Tool, repo: str, path: str, params: Schema) -> None:
+    """Check repository access and branch policy before forwarding a write."""
     user = request("GET", "/user")
     login = segment(user["login"])
     access = request("GET", f"{repo}/collaborators/{login}/permission")
@@ -304,18 +305,19 @@ def require_write(repo: str) -> None:
     }:
         raise AdapterError("This tool requires write permission")
 
-
-def merge(repo: str, path: str, params: Schema) -> Any:
-    """Check revision and current approvals before merging."""
-    pull = path.removesuffix("/merge")
-    pr = request("GET", pull)
-    expected = params.pop("expected_head_sha")
-    if not expected or expected != pr["head"]["sha"]:
-        raise AdapterError("expected_head_sha does not match the current head SHA")
-    check_reviews(repo, pull, pr)
-    # Fullsend 344fa298 does not compare sha atomically. A local lock would
-    # miss native Git writers, so the trial must serialize writes during merge.
-    return request("PUT", path, params | {"sha": expected})
+    if tool.name == "create_or_update_file":
+        # Fullsend's contents endpoint does not enforce branch protection.
+        branch = params["branch"]
+        target = request("GET", f"{repo}/branches/{segment(branch)}")
+        if target["name"] != branch or target["protected"] is not False:
+            raise AdapterError("File writes require an unprotected branch")
+    elif tool.name == "merge_pull_request":
+        pull = path.removesuffix("/merge")
+        pr = request("GET", pull)
+        expected = params["expected_head_sha"]
+        if not expected or expected != pr["head"]["sha"]:
+            raise AdapterError("expected_head_sha does not match the current head SHA")
+        check_reviews(repo, pull, pr)
 
 
 def forward(tool: Tool, params: Schema) -> Any:
@@ -332,9 +334,11 @@ def forward(tool: Tool, params: Schema) -> Any:
         **{k: segment(params.pop(k)) for k in re.findall(r"{(\w+)}", route)}
     )
     if method != "GET":
-        require_write(repo)
+        authorize_write(tool, repo, path, params)
     if tool.name == "merge_pull_request":
-        return merge(repo, path, params)
+        # Fullsend 344fa298 does not compare sha atomically. A local lock would
+        # miss native Git writers, so the trial must serialize writes during merge.
+        params["sha"] = params.pop("expected_head_sha")
     query = "?" + urlencode(params) if method == "GET" and params else ""
     if tool.name == "get_pull_request_checks":
         sha = segment(request("GET", path)["head"]["sha"])

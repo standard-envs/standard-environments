@@ -170,6 +170,7 @@ def server(monkeypatch):
         "https://GitHub.COM.:443",
         "http://org.github.com",
         "https://api%2egithub.com",
+        "https://api。github.com",
     ],
 )
 def test_settings(server, monkeypatch, url):
@@ -240,6 +241,8 @@ class Fullsend:
 
     def route(self, method, path, body):
         """Apply writes and serve paginated reviews."""
+        if method == "PUT" and path == "/contents/a":
+            return {"branch": body.get("branch", "main")}
         if method == "PUT" and path == "/pulls/7/merge":
             self.merged = body
             return {"merged": True}
@@ -257,7 +260,9 @@ class Fullsend:
         if path == "/branches/main/protection":
             return {"required_pull_request_reviews": self.rule} if self.rule else 404
         if path == "/branches/main":
-            return {"protected": self.protected}
+            return {"name": "main", "protected": self.protected}
+        if path == "/branches/topic":
+            return {"name": "topic", "protected": False}
         if path.startswith("/pulls/7/reviews?"):
             page = int(path.split("page=")[1].split("&")[0])
             return self.reviews[100 * (page - 1) : 100 * page]
@@ -373,14 +378,25 @@ def test_seed(server, monkeypatch, tmp_path, capsys):
 
     monkeypatch.setattr(script.ADAPTER, "request", request)
     output = tmp_path / "tokens"
-    args = ["demo", "sample", str(output), "--writer", "editor", "--reader", "viewer"]
+    args = [
+        "demo",
+        "sample",
+        str(output),
+        "--writer",
+        "editor",
+        "--writer",
+        "reviewer",
+        "--reader",
+        "viewer",
+    ]
     assert script.main(args) == 0
     assert output.stat().st_mode & 0o077 == 0
     assert json.loads(output.read_text()) == {
         "editor": "local-editor",
+        "reviewer": "local-reviewer",
         "viewer": "local-viewer",
     }
-    assert roles == {"editor": "push", "viewer": "pull"}
+    assert roles == {"editor": "push", "reviewer": "push", "viewer": "pull"}
     assert protected == {
         "enforce_admins": True,
         "required_pull_request_reviews": {
@@ -441,7 +457,8 @@ def test_non_object_fields(server, field, invalid):
         ("create_branch", REPO | {"branch": "topic", "sha": HEAD}),
         (
             "create_or_update_file",
-            REPO | {"path": "a", "message": "add", "content": "YQ=="},
+            REPO
+            | {"path": "a", "message": "add", "content": "YQ==", "branch": "topic"},
         ),
         ("create_issue", REPO | {"title": "Task"}),
         ("update_issue", REPO | {"issue_number": 3, "state": "closed"}),
@@ -481,3 +498,27 @@ def test_repository_write_access(server, service, monkeypatch, tool, arguments):
     service.permission = "write"
     assert not server.call_tool(tool, arguments)["isError"]
     assert len(changes) == 1
+
+
+@pytest.mark.parametrize("extra", [[], ["--writer", "editor"]])
+def test_seed_requires_reviewer(tmp_path, extra, monkeypatch, capsys):
+    """A reader or a repeated author cannot supply the required approval."""
+    script = load(BOOT)
+    monkeypatch.setattr(script, "seed", lambda *args: {})
+    output = tmp_path / "tokens"
+    args = ["demo", "sample", str(output), "--writer", "editor", "--reader", "viewer"]
+    with pytest.raises(SystemExit) as error:
+        script.main(args + extra)
+    assert error.value.code == 2
+    assert "two distinct" in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("target", [{}, {"branch": "main"}])
+def test_direct_file_write(server, service, target):
+    """A writer must edit a work branch before requesting a protected merge."""
+    args = REPO | {"path": "a", "message": "add", "content": "YQ=="}
+    denied = server.call_tool("create_or_update_file", args | target)
+    assert denied["isError"] and "branch" in str(denied)
+    allowed = server.call_tool("create_or_update_file", args | {"branch": "topic"})
+    assert json.loads(allowed["content"][0]["text"]) == {"branch": "topic"}

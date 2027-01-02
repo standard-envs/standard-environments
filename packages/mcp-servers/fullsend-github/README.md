@@ -40,7 +40,8 @@ python3 backing-service/bootstrap.py "$ORG" "$REPO" "$TOKEN_FILE" \
   --writer "$AUTHOR" --writer "$REVIEWER" --reader "$OBSERVER"
 ```
 
-Repeat `--writer` or optionally `--reader` for each seat. This creates a public
+Provide at least two distinct `--writer` logins so another writer can approve
+the author's PR. Add optional `--reader` seats. Bootstrap creates a public
 repository inside the isolated service with an initial commit on `main`,
 one required current approval and admin enforcement. Supply any authorized
 starting tree separately. The operator gets a private JSON login-to-token map.
@@ -89,6 +90,11 @@ Trust its internal root CA in the client, set `GH_HOST=ghemu.local` and provide 
 | GraphQL | Missing add, submit and dismiss review mutations. Status rollup returns null. Merge lacks expectedHeadOid and updates database state without Git. |
 | REST reviews | Self-approval returns 422. Use the current `commit_id` on approval. Code-owner reviews, actor restrictions, conversation resolution, signatures, merge queues and branch locking are unsupported. |
 | CI | The checks tool reads one page of check runs (`page`, `per_page`) and combined commit status at the PR head. Publishing results does not run a CI worker. Supply isolated workers and dependencies separately. |
+
+For `create_or_update_file`, specify an existing unprotected `branch`.
+Use `create_branch` first for a new work branch. The adapter checks the
+branch name and protection before writing. Keep branch policy stable during
+writes and restrict direct service access separately.
 
 Use `merge_pull_request` with `expected_head_sha`. After the permission
 check, the adapter compares the supplied SHA with the PR's reported head.
