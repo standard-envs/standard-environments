@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "grok/sta-2145"
+  at: "2027-01-02T03:02:45.365306Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grep for code-block, code block, terminal, shell-fence, shell fence and fenced. adr-0030 and adr-0113 have no match. main-vm.md matches at 1304 and 1366, a build step and job submissions. Read main-vm.md 422-435, adr-0030 301-306 and adr-0113 sources. The rest of each note was not read."
+  details: "STA-2145 styles shell and CLI blocks; the notes claim nothing about code-block styling."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "grok/sta-2145"
+  at: "2027-01-02T03:02:45.365306Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grep for code-block, code block, terminal, shell-fence, shell fence and fenced. adr-0030 and adr-0113 have no match. main-vm.md matches at 1304 and 1366, a build step and job submissions. Read main-vm.md 422-435, adr-0030 301-306 and adr-0113 sources. The rest of each note was not read."
+  details: "STA-2145 styles shell and CLI blocks; the notes claim nothing about code-block styling."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "grok/sta-2145"
+  at: "2027-01-02T03:02:45.365306Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grep for code-block, code block, terminal, shell-fence, shell fence and fenced. adr-0030 and adr-0113 have no match. main-vm.md matches at 1304 and 1366, a build step and job submissions. Read main-vm.md 422-435, adr-0030 301-306 and adr-0113 sources. The rest of each note was not read."
+  details: "STA-2145 styles shell and CLI blocks; the notes claim nothing about code-block styling."
