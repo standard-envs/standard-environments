@@ -277,7 +277,7 @@ function Workspace({ userId }: { userId: string }) {
           <div role="group" aria-label="Eval planner views" className="flex flex-wrap gap-1">
             {views.map(([value, label]) => (
               <Button key={value} aria-pressed={value === view} variant="ghost"
-                className={value === view ? "bg-accent-dim text-accent hover:bg-accent-dim hover:text-accent" : undefined}
+                className={value === view ? "bg-accent-dim font-bold text-accent hover:bg-accent-dim hover:text-accent" : "font-bold"}
                 onClick={() => {
                   if (view !== "previews") setSeedBrief(null);
                   show(id, value);
