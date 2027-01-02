@@ -199,7 +199,7 @@ export function HarnessSource({
         null, "", `?${new URLSearchParams({ view, revision: tree.data.revision, path })}`,
       );
     }
-  }, [privateVersion, tree.data, view, setSelected, setCopied, setCopyError]);
+  }, [privateVersion, tree.data, view, setSelected, setCopied, setCopyError, setRevision, setRevisionView, setRefresh]);
   /** Copy the exact displayed code or repository command. */
   async function copy(value: string) {
     setCopied(false);
