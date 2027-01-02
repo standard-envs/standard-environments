@@ -42,7 +42,7 @@ test("the CLI reference is built and indexed as a public page", () => {
     "pip install --upgrade standardenvs",
   ]);
   assert.match(html, /<code>se --help<\/code>/);
-  assert.match(document.querySelector(".prose").textContent, /se task init.*pip.*Harbor 0\.28\.0/);
+  assert.match(document.querySelector(".prose").textContent, /se task init.*pip.*Harbor 0\.32\.0/);
   assert.doesNotMatch(html, /first PyPI release is pending/);
   assert.match(html, /reference solution for a score of 1 only if the no-op earns a clean 0/);
   const appOrigin = workerVars().APP_ORIGIN;
