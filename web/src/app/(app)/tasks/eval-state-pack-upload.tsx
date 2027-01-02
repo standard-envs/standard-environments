@@ -288,9 +288,15 @@ export function EvalStatePackUpload({
     if (busy) return;
     let captured: CapturedDropItem[];
     try { captured = captureDroppedItems(event.dataTransfer); }
-    catch (cause) { setStageError(cause instanceof Error ? cause.message : "Could not read dropped folder."); return; }
+    catch (cause) {
+      resetLifecycle({ sendCancel: true });
+      setStaged(null);
+      setStageError(cause instanceof Error ? cause.message : "Could not read dropped folder.");
+      return;
+    }
     const { gen: runGen } = resetLifecycle({ sendCancel: true });
     setStaging(true);
+    setStaged(null);
     setStageError(null);
     setFailure(null);
     setCompleted(null);

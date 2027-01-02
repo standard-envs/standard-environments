@@ -325,6 +325,19 @@ describe("EvalStatePackUpload", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/privacy\.sanitized set to true/i);
     expect(screen.queryByRole("button", { name: "Upload state pack" })).not.toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Staging a valid pack then dropping an unreadable folder must clear the previous staged pack.
+    const valid = makeValidPackFixture("staged-first");
+    fireEvent.drop(region, { dataTransfer: makeDroppedFolder("staged-first", valid.files) });
+    expect(await screen.findByRole("button", { name: "Upload state pack" })).toBeInTheDocument();
+    fireEvent.drop(region, {
+      dataTransfer: {
+        items: [{ kind: "file", webkitGetAsEntry: () => null, getAsFile: () => null }],
+        files: [],
+      },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read one of the dropped items/i);
+    expect(screen.queryByRole("button", { name: "Upload state pack" })).not.toBeInTheDocument();
   });
 
   it("handles cancellation during upload, session expiry reset, 409 conflict, and lost-commit retry", async () => {
