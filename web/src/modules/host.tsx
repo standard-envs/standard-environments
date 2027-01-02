@@ -22,6 +22,7 @@
 
 import { Component, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { pillTabClass, tabListKeyDown } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 
 import { MODULE_COMPONENTS, MODULE_REGISTRY } from "./registry";
@@ -346,7 +347,7 @@ export function ModuleHost({
           "flex shrink-0 items-center gap-1 border-b border-border bg-panel px-3",
           toolbar ? "min-h-[37px] flex-wrap py-1" : "h-[37px]",
         )}>
-          <div className="flex gap-0.5" role="tablist" aria-label={layout.name}>
+          <div className="flex gap-0.5" role="tablist" aria-label={layout.name} onKeyDown={tabListKeyDown}>
             {tabs.map((tab) => (
               <button
                 key={tab.id}
@@ -355,13 +356,9 @@ export function ModuleHost({
                 id={`${tab.id}-tab`}
                 aria-selected={tab.id === active.id}
                 aria-controls={`${tab.id}-panel`}
+                tabIndex={tab.id === active.id ? 0 : -1}
                 onClick={() => setSelectedTab(tab.id)}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors duration-100",
-                  tab.id === active.id
-                    ? "bg-elev2 text-text"
-                    : "text-muted hover:bg-elev hover:text-text",
-                )}
+                className={cn("rounded-md px-2.5 py-1 text-[12.5px]", pillTabClass(tab.id === active.id))}
               >
                 {tab.title}
               </button>

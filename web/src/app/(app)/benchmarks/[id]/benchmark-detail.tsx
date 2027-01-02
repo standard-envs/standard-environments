@@ -41,8 +41,8 @@ import { useDocumentTitle } from "@/lib/page-title";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { type BenchmarkView as View, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
+import { tabListKeyDown } from "@/lib/tabs";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
-import { cn } from "@/lib/utils";
 
 import { BenchmarkAnalyze, useTabCode } from "@/components/lazy-tabs";
 import { BenchmarkLeaderboard } from "@/components/benchmark-leaderboard";
@@ -481,7 +481,8 @@ function BenchmarkDetailForDataset({
         aria-label="Benchmark views"
         data-docs-target="benchmark-tabs"
         tabIndex={-1}
-        className="flex items-center gap-1 border-b border-border-soft bg-panel px-4 py-2"
+        onKeyDown={tabListKeyDown}
+        className="flex flex-wrap items-center gap-1 border-b border-border-soft bg-panel px-4 py-2"
       >
         {(
           [
@@ -496,12 +497,6 @@ function BenchmarkDetailForDataset({
             view={id}
             selected={view === id}
             onSelect={selectView}
-            className={cn(
-              "rounded px-2 py-1 font-mono text-[11.5px]",
-              view === id
-                ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_25%,transparent)]"
-                : "text-faint hover:bg-elev hover:text-muted",
-            )}
           >
             {label}
           </ViewTab>

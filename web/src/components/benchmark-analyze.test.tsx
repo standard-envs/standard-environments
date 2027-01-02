@@ -2186,3 +2186,16 @@ it("names no model for a team group that recorded none", async () => {
 
   expect(await screen.findByText("unknown provider · team-harness@1 · default effort")).toBeInTheDocument();
 });
+
+it("draws the Analyze workspace strip as bold tabs that arrows walk without switching", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  const [metrics, analysis] = within(await screen.findByRole("tablist", { name: "Analyze workspace" })).getAllByRole("tab");
+  expect([metrics!.tabIndex, analysis!.tabIndex]).toEqual([0, -1]);
+  expect(metrics).toHaveClass("font-bold", "border-accent");
+  expect(analysis).toHaveClass("font-bold", "border-transparent");
+  metrics!.focus();
+  fireEvent.keyDown(metrics!, { key: "ArrowRight" });
+  expect(analysis).toHaveFocus();
+  expect(analysis).toHaveAttribute("aria-selected", "false");
+});

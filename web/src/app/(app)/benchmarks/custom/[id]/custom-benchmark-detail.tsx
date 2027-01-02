@@ -72,6 +72,7 @@ import { useMarkContent, ViewShown } from "@/lib/page-reads";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
+import { tabListKeyDown } from "@/lib/tabs";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { moveTo } from "@/lib/reorder";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
@@ -337,6 +338,17 @@ function CustomBenchmarkDetailView({
   // Review note: Refine reads `qaMine`, which already requires `qaAccess.shown`, so it is
   // never offered to a caller the Task QA tab is hidden from.
   const qaMine = qaAccess.shown && !!data && (capabilities.isAdmin || data.ownerId === identity.userId);
+  // The strip's views. Tab lands on the open one, or on Tasks when that view has no tab.
+  const viewTabs: readonly (readonly [View, string])[] = [
+    ["tasks", "Tasks"],
+    ["leaderboard", "Leaderboard"],
+    ["runs", "Runs"],
+    ["analyze", "Analyze"],
+    ["scores", "Run scores"],
+    ...(hasPrompts ? ([["prompts", "Prompts"]] as const) : []),
+    ...(qaMine ? ([["qa", "Task QA"]] as const) : []),
+  ];
+  const stopView = viewTabs.some(/** Find the open view's tab. */ ([id]) => id === view) ? view : "tasks";
   const mayShare = !!data && canShareBenchmark(data, identity.userId, capabilities.isAdmin);
   const mayPublish = data?.canPublish === true;
   // Leaderboard, Analyze and Prompts settings follow Edit access; publishing does not freeze them.
@@ -567,33 +579,20 @@ function CustomBenchmarkDetailView({
             aria-label="Benchmark views"
             data-docs-target="custom-benchmark-tabs"
             tabIndex={-1}
+            onKeyDown={tabListKeyDown}
             className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border-soft bg-panel px-4 py-2"
           >
-            {(
-              [
-                ["tasks", `Tasks · ${data.taskCount}`],
-                ["leaderboard", "Leaderboard"],
-                ["runs", "Runs"],
-            ["analyze", "Analyze"],
-                ["scores", "Run scores"],
-                ...(hasPrompts ? ([["prompts", "Prompts"]] as const) : []),
-                ...(qaMine ? ([["qa", "Task QA"]] as const) : []),
-              ] as const
-            ).map(([id, text]) => (
+            {viewTabs.map(([id, text]) => (
               <ViewTab
                 key={id}
                 view={id}
                 docsFollowTarget={id === "qa" ? "task-qa" : undefined}
                 selected={view === id}
+                tabStop={id === stopView}
                 onSelect={selectView}
-                className={cn(
-                  "rounded px-2 py-1 font-mono text-[11.5px]",
-                  view === id
-                    ? "bg-accent-dim text-accent"
-                    : "text-faint hover:bg-elev hover:text-muted",
-                )}
               >
                 {text}
+                {id === "tasks" ? <>{" · "}<span className="font-mono font-medium tabular-nums">{data.taskCount}</span></> : null}
               </ViewTab>
             ))}
           </div>

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +34,17 @@ afterEach(() => {
   vi.restoreAllMocks();
   routerPush.mockReset();
 });
+
+/** Bold tabs with medium counts, one Tab stop on the first (selected) tab, and arrows that wrap. */
+function expectWalkableStrip(tablist: HTMLElement) {
+  const tabs = within(tablist).getAllByRole("tab");
+  for (const tab of tabs) expect(tab).toHaveClass("font-bold");
+  expect(tabs[0]!.querySelector(".tabular-nums")).toHaveClass("font-medium");
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, ...tabs.slice(1).map(() => -1)]);
+  tabs[0]!.focus();
+  fireEvent.keyDown(tabs[0]!, { key: "ArrowLeft" });
+  expect(tabs.at(-1)).toHaveFocus();
+}
 
 describe("TasksSurface sidebar and category views", () => {
   it("defaults to My benchmarks with sidebar links, counts, and aria-current", async () => {
@@ -141,6 +152,7 @@ describe("TasksSurface sidebar and category views", () => {
     expect(window.location.search).toBe("?docs=tasks&docsBlock=&tab=organization");
 
     await user.click(within(tablist).getByRole("tab", { name: /My benchmarks 1/ }));
+    expectWalkableStrip(tablist);
     expect(window.location.search).toBe("?docs=tasks&docsBlock=");
     expect(screen.getByRole("link", { name: /Owned suite/ })).toBeVisible();
   });
@@ -288,6 +300,7 @@ describe("TasksSurface sidebar and category views", () => {
     expect(window.location.search).toBe("?docs=tasks&docsBlock=&section=tasks&tab=organization");
 
     await user.click(within(tablist).getByRole("tab", { name: /Tasks 1/ }));
+    expectWalkableStrip(tablist);
     expect(window.location.search).toBe("?docs=tasks&docsBlock=&section=tasks");
     expect(await screen.findByText("Owned task")).toBeVisible();
   });

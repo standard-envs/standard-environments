@@ -2126,6 +2126,21 @@ describe("BenchmarkDetail runs tab", () => {
     expect(screen.getByRole("textbox", { name: "Launcher intent" })).toHaveValue("kept");
   });
 
+  it("draws its strip as bold sans tabs that the arrow keys walk", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+    renderDetail(APEX_AGENTS_ID);
+    const strip = await screen.findByRole("tablist", { name: "Benchmark views" });
+    const tabs = within(strip).getAllByRole("tab");
+
+    expect(strip).toHaveClass("flex-wrap");
+    for (const tab of tabs) expect(tab).toHaveClass("font-sans", "font-bold", "text-[13px]");
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, ...tabs.slice(1).map(() => -1)]);
+    tabs[0]!.focus();
+    fireEvent.keyDown(tabs[0]!, { key: "ArrowLeft" });
+    expect(tabs.at(-1)).toHaveFocus();
+  });
+
   it("offers Runs where Results used to be", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(

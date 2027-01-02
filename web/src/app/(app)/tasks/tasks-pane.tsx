@@ -27,6 +27,7 @@ import {
 } from "@/data/hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { type QueryView, queryView, useMarkContent } from "@/lib/page-reads";
+import { pillTabClass, tabListKeyDown } from "@/lib/tabs";
 import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -423,6 +424,7 @@ export function TasksPane({
       <div
         role="tablist"
         aria-label="Tasks views"
+        onKeyDown={tabListKeyDown}
         className="mb-4 flex flex-wrap items-center gap-1 border-b border-border-soft pb-2"
       >
         {availableTabs.map((tab) => {
@@ -433,21 +435,17 @@ export function TasksPane({
               key={tab.id}
               role="tab"
               aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
               href={tasksSectionHref("tasks", tab.id)}
               onClick={/** Switch tasks sub-tab in place. */ (event) => handleTabClick(event, tab.id)}
               onKeyDown={/** Select tasks sub-tab on Space. */ (event) => handleTabKeyDown(event, tab.id)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[12px] font-medium transition-colors",
-                selected
-                  ? "border-border bg-panel text-text"
-                  : "border-transparent text-muted hover:bg-elev hover:text-text",
-              )}
+              className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[12px]", pillTabClass(selected))}
             >
               <span>{tab.label}</span>
               {count !== undefined ? (
                 <>
                   {" "}
-                  <span className="font-mono text-[10.5px] tabular-nums text-faint">{count}</span>
+                  <span className="font-mono text-[10.5px] font-medium tabular-nums text-faint">{count}</span>
                 </>
               ) : null}
             </a>

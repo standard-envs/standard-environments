@@ -18,6 +18,7 @@ import {
   type EvalPlannerOptions,
   type PreviewEvalPlanFilesInput,
 } from "@/data/eval-planner-client";
+import { cn } from "@/lib/utils";
 
 /** A preview rereads when its key changes or the viewer asks, never on a mode switch, focus or reconnect. */
 const ON_DEMAND = { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, staleTime: Infinity } as const;
@@ -113,11 +114,15 @@ function downloadText(filename: string, text: string, mimeType: string) {
 }
 
 /** One toggle in a group: pressed marks the current choice. */
-function Choice({ pressed, label, onPick }: { pressed: boolean; label: string; onPick: () => void }) {
+function Choice({ pressed, label, onPick, section = false }: {
+  pressed: boolean; label: string; onPick: () => void;
+  /** A choice that swaps the content below is a section name, drawn bold. */
+  section?: boolean;
+}) {
   // A pressed pill takes the accent fill; an open one keeps the panel fill, so the current choice reads on its own.
   const tone = pressed ? "border-accent bg-accent-dim text-accent" : "border-border bg-panel text-muted";
   return (
-    <button type="button" aria-pressed={pressed} onClick={onPick} className={`rounded-full border px-2 py-0.5 ${tone}`}>
+    <button type="button" aria-pressed={pressed} onClick={onPick} className={cn("rounded-full border px-2 py-0.5", section && "font-bold", tone)}>
       {label}
     </button>
   );
@@ -296,14 +301,14 @@ export function EvalPlannerPreviews({ userId, planId, planVersion, initialStage 
     <section>
       <div role="group" aria-label="Preview">
         {MODES.map((item) => (
-          <Choice key={item} pressed={item === mode} label={MODE_LABELS.get(item) ?? item} onPick={() => setMode(item)} />
+          <Choice key={item} section pressed={item === mode} label={MODE_LABELS.get(item) ?? item} onPick={() => setMode(item)} />
         ))}
       </div>
       {planError !== "" ? <p className="text-err">{planError}</p> : null}
       {mode === "brief" && planError === "" ? (
         <div role="group" aria-label="Brief stage">
           {evalPlanBriefStageSchema.options.map((item) => (
-            <Choice key={item} pressed={item === stage} label={stageLabel(item)} onPick={() => setStage(item)} />
+            <Choice key={item} section pressed={item === stage} label={stageLabel(item)} onPick={() => setStage(item)} />
           ))}
         </div>
       ) : null}

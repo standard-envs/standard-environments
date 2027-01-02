@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { BENCHMARK_TASK_SEARCH_PATH } from "@/lib/benchmark-views";
+import { pillTabClass } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 
 const SECTIONS = [
@@ -18,10 +19,7 @@ export const SECTION_FRAME = "inline-flex rounded-md border border-border bg-pan
 
 /** One section's look, picked or not; the page links and the in-place switch share it. */
 export function sectionClass(picked: boolean) {
-  return cn(
-    "rounded px-3 py-1 font-mono text-[11.5px]",
-    picked ? "bg-accent-dim text-accent" : "text-faint hover:bg-elev hover:text-muted",
-  );
+  return cn("rounded px-3 py-1 font-sans text-[13px]", pillTabClass(picked));
 }
 
 /** Keep shared filters when switching between Library and global Task Search. */

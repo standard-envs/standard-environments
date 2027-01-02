@@ -19,6 +19,8 @@ import {
   type HarnessView,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
+import { underlineTabClass } from "@/lib/tabs";
+import { cn } from "@/lib/utils";
 import { useZeroReadStarting } from "@/lib/zero-connection";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
@@ -289,7 +291,7 @@ export function HarnessSource({
                   setBaseline(null);
                   window.history.replaceState(null, "", `?view=${tab}`);
                 }}
-                className={displayedView === tab ? "text-accent" : "text-muted"}
+                className={cn("py-1", underlineTabClass(displayedView === tab))}
               >
                 {tab === "original" ? "Original source" : "Harbor adapter"}
               </button>

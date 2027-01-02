@@ -2,6 +2,8 @@ import type { KeyboardEvent } from "react";
 import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
 import type { AnalyzeTeam } from "@/data/analyze-team";
 import { displayModelName } from "@/lib/self-hosted";
+import { underlineTabClass } from "@/lib/tabs";
+import { cn } from "@/lib/utils";
 
 export type WorkflowView = "comparison" | "role" | "member";
 
@@ -54,7 +56,7 @@ export function WorkflowTabs({ active, choose, team, panel }: {
   return <div role="tablist" aria-label="Workflow analysis" className="flex flex-wrap gap-2 border-b border-border-soft">
     {tabs.map(({ key, label }, index) => <button key={key} type="button" role="tab" id={`${panel}-tab-${key}`}
       aria-controls={panel} aria-selected={active === key} tabIndex={active === key ? 0 : -1}
-      className={`border-b-2 px-4 py-2 text-sm ${active === key ? "border-accent font-medium text-accent" : "border-transparent text-muted"}`}
+      className={cn("px-4 py-2 text-sm", underlineTabClass(active === key))}
       onClick={() => choose(key)} onKeyDown={(event) => move(event, index)}>{label}</button>)}
   </div>;
 }

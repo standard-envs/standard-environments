@@ -719,6 +719,7 @@ describe("EddWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Seed First" }));
     expect(window.location.search).toContain("view=seed");
     const views = within(screen.getByRole("group", { name: "EDD views" }));
+    for (const view of views.getAllByRole("button")) expect(view).toHaveClass("font-bold");
     expect(views.getAllByRole("button", { pressed: true }).map((view) => view.textContent)).toEqual(["Seed First"]);
     expect(window.location.search).toContain("section=edd");
 

@@ -337,6 +337,33 @@ describe("code blocks", /** Cover terminal, file and tabbed code rendering. */ (
     fireEvent.keyDown(second, { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: "macOS" })).toHaveFocus();
   });
+  it("jumps to the first and last sample on Home and End", /** Finish the arrow-key pattern. */ () => {
+    render(<DocsBlocks blocks={[code("one", "toml", "# file: macOS\na = 1"), code("two", "toml", "# file: Linux\nb = 2"), code("three", "toml", "# file: Windows\nc = 3")]} />);
+    screen.getByRole("tab", { name: "macOS" }).focus();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "macOS" }), { key: "End" });
+    expect(screen.getByRole("tab", { name: "Windows" })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Windows" }), { key: "Home" });
+    expect(screen.getByRole("tab", { name: "macOS" })).toHaveFocus();
+  });
+  it.each([
+    ["Home", /** Land on the open sample by key. */ (tab: HTMLElement) => fireEvent.keyDown(tab, { key: "Home" })],
+    ["a click", /** Click the open sample. */ (tab: HTMLElement) => fireEvent.click(tab)],
+  ])("still reveals, and takes no focus, after %s on the open sample", /** A reveal must land and stay put. */ (_how, choose) => {
+    const blocks = [code("one", "toml", "# file: macOS\na = 1"), code("two", "toml", "# file: Linux\nb = 2")];
+    const view = render(<DocsBlocks blocks={blocks} />);
+    choose(screen.getByRole("tab", { name: "macOS" }));
+    view.rerender(<DocsBlocks blocks={blocks} revealBlockId="two" />);
+    expect(screen.getByRole("tab", { name: "Linux" })).toHaveAttribute("aria-selected", "true");
+    expect(document.body).toHaveFocus();
+  });
+  it("leaves a modified Home, End or arrow key to the browser", /** Ctrl+End still scrolls the page. */ () => {
+    render(<DocsBlocks blocks={[code("one", "toml", "# file: macOS\na = 1"), code("two", "toml", "# file: Linux\nb = 2")]} />);
+    const first = screen.getByRole("tab", { name: "macOS" });
+    first.focus();
+    expect(fireEvent.keyDown(first, { key: "End", ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(first, { key: "ArrowLeft", altKey: true })).toBe(true);
+    expect(first).toHaveFocus();
+  });
   it("treats a titled shell block as a file and copies it exactly", /** Keep a script's shebang and comments. */ async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });

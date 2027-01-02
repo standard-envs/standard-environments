@@ -119,6 +119,15 @@ it("opens the selected draft's seeds from a view link", async () => {
   expect(location.search).toBe("?section=eval-planner&docs=tasks&plan=shop&view=seeds");
 });
 
+it("names every planner view in bold, picked or not", async () => {
+  open("&plan=shop&view=seeds");
+  expect(await screen.findByRole("region", { name: "Seeds and grabbers" })).toBeVisible();
+  for (const view of within(screen.getByRole("group", { name: "Eval planner views" })).getAllByRole("button")) {
+    expect(view).toHaveClass("font-bold");
+    expect(view).not.toHaveClass("font-semibold");
+  }
+});
+
 it("switches between all views while preserving the draft and other URL parameters", async () => {
   open("&plan=shop");
   expect(await screen.findByText("Retry billing")).toBeVisible();

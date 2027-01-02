@@ -15,6 +15,8 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { fetchRepoSources } from "@/data/repo-sources-client";
+import { underlineTabClass } from "@/lib/tabs";
+import { cn } from "@/lib/utils";
 
 /** Searchable upstream library and the caller's immutable local modifications. */
 export function HarnessLibrary() {
@@ -92,7 +94,7 @@ export function HarnessLibrary() {
             data-docs-follow-target="harnesses-library"
             aria-pressed={!mine}
             onClick={/** Show the public harness catalog. */ () => setMine(false)}
-            className={!mine ? "text-accent" : "text-muted"}
+            className={cn("py-1", underlineTabClass(!mine))}
           >
             Library
           </button>
@@ -100,7 +102,7 @@ export function HarnessLibrary() {
             data-docs-follow-target="harnesses-mine"
             aria-pressed={mine}
             onClick={/** Show the user’s private harness versions. */ () => setMine(true)}
-            className={mine ? "text-accent" : "text-muted"}
+            className={cn("py-1", underlineTabClass(mine))}
           >
             My harnesses
           </button>
