@@ -3,6 +3,8 @@ import { z } from "zod";
 
 import type { EvalPlan } from "@/data/eval-planner-client";
 
+import { READY } from "../eval-planner-seeds";
+
 const text = z.string().nullish().catch(undefined).transform((value) => value ?? "");
 const flag = z.boolean().catch(false);
 
@@ -64,10 +66,12 @@ const isNote = (node?: PlanNode) => node?.kind === "human_note";
 const isExcluded = (node: PlanNode) => !isNote(node) && node.scope === "out_of_scope";
 
 /** Columns of the local planner's Auto-layout, left to right. */
-const COLUMNS: Readonly<Record<string, number>> = {
-  agent_harness: 0, workflow_ci: 0, service: 1, mcp_server: 2, database: 2, bot_channel: 3, external_saas: 3, state_collector: 4, human_note: 4,
-};
+const COLUMNS = new Map([
+  ["agent_harness", 0], ["workflow_ci", 0], ["service", 1], ["mcp_server", 2], ["database", 2], ["bot_channel", 3], ["external_saas", 3],
+  ["state_collector", 4], ["human_note", 4],
+]);
 const PER_COLUMN = 6;
+/** The local planner's spacing. A long note is taller, but the service gives every stored node a position (STA-2216). */
 const STEP = { x: 310, y: 180 };
 
 /** Place nodes in columns by kind from *top* down, and return where the next block can start. */
@@ -75,7 +79,7 @@ function layOut(nodes: PlanNode[], top: number, at: Map<string, XYPosition>): nu
   let x = 40;
   let rowsUsed = 0;
   for (const column of [0, 1, 2, 3, 4]) {
-    const found = nodes.filter((node) => (COLUMNS[node.kind] ?? 1) === column);
+    const found = nodes.filter((node) => (COLUMNS.get(node.kind) ?? 1) === column);
     if (!found.length) continue;
     found.forEach((node, index) => at.set(node.id, {
       x: x + Math.floor(index / PER_COLUMN) * STEP.x, y: top + (index % PER_COLUMN) * STEP.y,
@@ -99,7 +103,7 @@ function positions(nodes: PlanNode[]): Map<string, XYPosition> {
 /** Say whether a grabber can capture. The seed plan knows built-in ones, which its stored record does not (STA-2216). */
 function grabberStatus(node: PlanNode, status?: string): NonNullable<ComponentData["grabber"]>["status"] {
   if (node.fidelity === "simplified" || status === "synthetic_fixture") return "synthetic_fixture";
-  if (status) return status === "needs_script" ? "needs_script" : "ready";
+  if (status) return READY.has(status) ? "ready" : "needs_script";
   return node.collector_meta?.detected_scripts.length ? "ready" : "needs_script";
 }
 

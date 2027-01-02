@@ -89,6 +89,16 @@ it("shows a note's mode and text", async () => {
   expect(within(card("State note")).getByText("Start with 3 open tickets")).toBeVisible();
 });
 
+it("draws a component and a note whose stored words are names every object has", async () => {
+  await draw([
+    component("odd", { kind: "constructor", position: null }),
+    component("n", { kind: "human_note", label: "Odd note", note_kind: "valueOf", note_text: "Reply yes" }),
+  ], { conversion: { items: [{ node_id: "odd", resolution: "toString", match_name: "pome" }] } });
+  expect(within(card("odd")).getByText("Service")).toBeVisible();
+  expect(card("odd")).not.toHaveTextContent("pome");
+  expect(card("Odd note")).toHaveTextContent("Behavior note");
+});
+
 it("draws each visible card in the minimap", async () => {
   const { container } = await draw([component("api"), component("db"), component("off", { scope: "out_of_scope" })]);
   await waitFor(() => expect(container.querySelectorAll(".react-flow__minimap-node")).toHaveLength(2));

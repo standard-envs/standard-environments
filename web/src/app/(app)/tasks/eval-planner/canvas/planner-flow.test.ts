@@ -94,6 +94,7 @@ describe("component facts", () => {
 
   it.each([
     ["ready_builtin", "ready"], ["ready_detected", "ready"], ["needs_script", "needs_script"], ["synthetic_fixture", "synthetic_fixture"],
+    ["capture_failed", "needs_script"],
   ])("reads a grabber's %s from the seed plan over its own empty script list", (status, expected) => {
     const grabber = component("grab", { kind: "state_collector", collector_meta: { detected_scripts: [] } });
     expect(card(grabber, { seed_plan: { collectors: [{ node_id: "grab", status }] } }).grabber?.status).toBe(expected);

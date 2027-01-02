@@ -8,16 +8,17 @@ import { Chip, type ChipProps } from "@/components/ui/chip";
 
 import type { ComponentData, ComponentNode } from "./planner-flow";
 
-const KINDS: Readonly<Record<string, readonly [string, LucideIcon]>> = {
-  service: ["Service", Box], database: ["Database", Database], workflow_ci: ["Workflow / CI", GitBranch], bot_channel: ["Bot / Channel", Bot],
-  external_saas: ["External SaaS", Cloud], mcp_server: ["MCP Server", Plug], agent_harness: ["Agent Harness", Cpu],
-  state_collector: ["State Grabber", HardDriveDownload],
-};
+const SERVICE = ["Service", Box] as const;
+const KINDS = new Map<string, readonly [string, LucideIcon]>([
+  ["service", SERVICE], ["database", ["Database", Database]], ["workflow_ci", ["Workflow / CI", GitBranch]], ["bot_channel", ["Bot / Channel", Bot]],
+  ["external_saas", ["External SaaS", Cloud]], ["mcp_server", ["MCP Server", Plug]], ["agent_harness", ["Agent Harness", Cpu]],
+  ["state_collector", ["State Grabber", HardDriveDownload]],
+]);
 
-const MATCHES: Readonly<Record<string, readonly [ChipProps["tone"], string]>> = {
-  reuse_emulator: ["ok", "Reuse emulator"], reuse_gym_component: ["ok", "Reuse gym"], keep_real_container: ["accent", "Real container"],
-  extend_existing_fake: ["warn", "Extend fake"], build_new_fake: ["err", "Build fake"], runtime_boundary: ["neutral", "Boundary"],
-};
+const MATCHES = new Map<string, readonly [ChipProps["tone"], string]>([
+  ["reuse_emulator", ["ok", "Reuse emulator"]], ["reuse_gym_component", ["ok", "Reuse gym"]], ["keep_real_container", ["accent", "Real container"]],
+  ["extend_existing_fake", ["warn", "Extend fake"]], ["build_new_fake", ["err", "Build fake"]], ["runtime_boundary", ["neutral", "Boundary"]],
+]);
 
 /** A chip that wraps inside the card when a service sends a long name. */
 function Badge({ className = "", ...props }: ChipProps) {
@@ -43,7 +44,7 @@ function GrabberBadges({ grabber, scripts }: { grabber: NonNullable<ComponentDat
 
 /** What an included component needs in the eval; an excluded one shows none of it. */
 function Facts({ node, match, grabber, nonRewindable }: ComponentData) {
-  const [tone, label] = MATCHES[match?.resolution ?? ""] ?? [];
+  const [tone, label] = MATCHES.get(match?.resolution ?? "") ?? [];
   return (
     <>
       {grabber && <GrabberBadges grabber={grabber} scripts={node.collector_meta?.detected_scripts ?? []} />}
@@ -62,7 +63,7 @@ function Facts({ node, match, grabber, nonRewindable }: ComponentData) {
 /** One component of the plan, with what the scan found and how the eval will supply it. */
 export const PlannerNodeCard = memo(function PlannerNodeCard({ data, selected, isConnectable }: NodeProps<ComponentNode>) {
   const { node, excluded, simplified, grabber, notes } = data;
-  const [kind, Icon] = KINDS[node.kind] ?? KINDS.service;
+  const [kind, Icon] = KINDS.get(node.kind) ?? SERVICE;
   const border = selected ? "border-accent" : !excluded && grabber?.status === "needs_script" ? "border-dashed border-warn" : excluded ? "border-dashed border-field-border" : "border-border";
   return (
     <div className={`w-[268px] rounded-xl border-2 bg-panel text-xs text-text ${border} ${excluded ? "opacity-60" : ""}`}>
