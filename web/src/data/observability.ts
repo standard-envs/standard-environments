@@ -1,13 +1,16 @@
 import { z } from "zod";
 import { displayModelName } from "@/lib/self-hosted";
 
+const nonNegative = z.number().finite().nonnegative().nullable();
+const nonNegativeInt = z.number().int().nonnegative();
+
 const measurement = z.object({
   // Review finding (PR 1175, signed reward dimensions) does not apply: rewards run from 0 to 1
   // and grader counts from 0.
-  value: z.number().finite().nonnegative().nullable(),
+  value: nonNegative,
   source: z.string(),
-  covered: z.number().int().nonnegative(),
-  eligible: z.number().int().nonnegative(),
+  covered: nonNegativeInt,
+  eligible: nonNegativeInt,
 });
 
 /** One execution: a run-group slot's trial, a failed launch slot, or a grading of a trial. */
@@ -21,8 +24,18 @@ const executionSchema = z.object({
     trace_steps: z.array(z.object({
       turn: z.number(), input_tokens: z.number().nullable(), output_tokens: z.number().nullable(),
       cached_tokens: z.number().nullable(), cost_usd: z.number().nullable(),
+      cache_write_tokens: nonNegative.optional(), reasoning_tokens: nonNegative.optional(),
+      ttft_ms: nonNegative.optional(), duration_ms: nonNegative.optional(),
+      tool_duration_ms: nonNegative.optional(), tool_errors: nonNegativeInt.nullable().optional(),
+      compaction: z.boolean().nullable().optional(), cost_source: z.string().nullable().optional(),
+      model: z.string().nullable().optional(), at: z.string().nullable().optional(),
     })).optional(),
-    trace_metadata: z.object({ schema_version: z.string(), agent: z.string(), version: z.string().nullable(), model: z.string().nullable() }).optional(),
+    trace_metadata: z.object({
+      schema_version: z.string(), agent: z.string(), version: z.string().nullable(), model: z.string().nullable(),
+      document_type: z.string().nullable().optional(), repo: z.string().nullable().optional(),
+      branch: z.string().nullable().optional(), commit: z.string().nullable().optional(),
+      sandbox_mode: z.string().nullable().optional(),
+    }).optional(),
     criteria: z.array(z.object({ dimension: z.string().nullable().optional(), criterion_id: z.string().nullable().optional(), name: z.string(), score: z.number().nullable(), description: z.string().optional() })).default([]),
     /** The requested target (harness, version, model, provider, effort, judge, lane); it keys the configuration. */
     requested: z.record(z.string(), z.unknown()).optional(),
@@ -37,7 +50,8 @@ const executionSchema = z.object({
     /** Per-step records from Harbor's step results; turns and tool calls come from the step trajectory. */
     steps: z.array(z.object({
       step_name: z.string(), status: z.string(), exception_type: z.string().nullable(),
-      input_tokens: z.number().nullable(), cached_tokens: z.number().nullable(), output_tokens: z.number().nullable(), cost_usd: z.number().nullable(),
+      input_tokens: z.number().nullable(), cached_tokens: z.number().nullable(), output_tokens: z.number().nullable(),
+      cache_write_tokens: nonNegative.optional(), reasoning_tokens: nonNegative.optional(), cost_usd: z.number().nullable(),
       agent_seconds: z.number().nullable(), verifier_seconds: z.number().nullable(),
       rewards: z.record(z.string(), z.number()), turns: z.number().nullable().optional(), tool_calls: z.number().nullable().optional(),
     })).optional(),
@@ -67,6 +81,11 @@ const executionSchema = z.object({
       sample_place: z.number().optional(),
       /** The trial set it was read with, such as a board row: places compare only within one. */
       sample_list: z.string().optional(),
+      /** ATIF v2.0 environment and VCS metadata when recorded; absent on v1 trials. */
+      repo: z.string().nullable().optional(),
+      branch: z.string().nullable().optional(),
+      commit: z.string().nullable().optional(),
+      sandbox_mode: z.string().nullable().optional(),
     }).optional(),
     task_id: z.string(),
     draft_revision_id: z.string().nullable().optional(),
@@ -84,10 +103,15 @@ const executionSchema = z.object({
     trace_failed: z.boolean().optional(),
     trace_status: z.enum(["available", "unavailable"]),
     metrics: z.record(z.string(), measurement),
-    tools: z.record(z.string(), z.number().int().nonnegative()),
+    tools: z.record(z.string(), nonNegativeInt),
     /** Tool calls with code-mode wrappers unwrapped; `tools` keeps the recorded call objects (the version-1 unit). */
-    inner_tools: z.record(z.string(), z.number().int().nonnegative()).optional(),
-    commands: z.record(z.string(), z.number().int().nonnegative()).optional(),
+    inner_tools: z.record(z.string(), nonNegativeInt).optional(),
+    commands: z.record(z.string(), nonNegativeInt).optional(),
+    /** Canonical ATIF v2.0 action counts and distinct action types; absent on v1 traces. */
+    action_counts: z.record(z.string(), nonNegativeInt).optional(),
+    action_types: z.array(z.string()).optional(),
+    /** Recorded tool/shell exit code counts keyed by exit code string; absent on v1 traces. */
+    exit_codes: z.record(z.string(), nonNegativeInt).optional(),
     findings: z.object({
       weaknesses: z.array(z.string()).optional(),
       strengths: z.array(z.string()).optional(),

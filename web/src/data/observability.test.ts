@@ -10,6 +10,30 @@ describe("benchmark observability", () => {
   it("rejects incompatible metric versions rather than displaying misleading results", () => {
     expect(() => metricsReportSchema.parse({ schema: 2, extractor_version: 2, scope: "benchmark", executions: [] })).toThrow();
   });
+  it("accepts additive ATIF v2 fields under schema 1 while keeping v1 executions valid", () => {
+    const v1 = execution("v1", 1);
+    const v2 = {
+      ...execution("v2", 1),
+      trace_status: "available" as const,
+      trace_metadata: { schema_version: "ATIF-v2.0", agent: "codex", version: "0.180.0", model: "gpt-6",
+        document_type: "trajectories", repo: "org/repo", branch: "main", commit: "deadbeef", sandbox_mode: "docker" },
+      trace_steps: [{ turn: 1, input_tokens: 100, output_tokens: 20, cached_tokens: 50, cost_usd: 0.01,
+        cache_write_tokens: 30, reasoning_tokens: 10, ttft_ms: 120.5, duration_ms: 950, tool_duration_ms: 300,
+        tool_errors: 0, compaction: true, cost_source: "reported", model: "gpt-6", at: "2026-10-13T00:00:00Z" }],
+      action_counts: { shell: 2, file_edit: 1 },
+      action_types: ["file_edit", "shell"],
+      exit_codes: { "0": 2 },
+    };
+    const parsed = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "benchmark", executions: [v1, v2] });
+    expect(parsed.executions[0].action_counts).toBeUndefined();
+    expect(parsed.executions[1]).toMatchObject({ action_counts: { shell: 2, file_edit: 1 }, exit_codes: { "0": 2 },
+      trace_metadata: { document_type: "trajectories", repo: "org/repo", sandbox_mode: "docker" } });
+    expect(parsed.executions[1].trace_steps?.[0]).toMatchObject({ cache_write_tokens: 30, reasoning_tokens: 10, ttft_ms: 120.5, compaction: true });
+    expect(() => metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "benchmark",
+      executions: [{ ...v2, action_counts: { shell: -1 } }] })).toThrow();
+    expect(() => metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "benchmark",
+      executions: [{ ...v2, trace_steps: [{ ...v2.trace_steps[0], ttft_ms: -5 }] }] })).toThrow();
+  });
   it("summarises a distribution", () => {
     expect([quantile([4, 1, 3, 2], .5), quantile([10, 20], .95), quantile([], .5)]).toEqual([2.5, 19.5, null]);
   });

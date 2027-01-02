@@ -430,3 +430,135 @@ it("csv escaping keeps commas, quotes and newlines inside one cell", () => {
   expect(csvCell("one\ntwo")).toBe('"one\ntwo"');
   expect([csvCell(null), csvCell(undefined), csvCell(Number.NaN), csvCell(0), csvCell(false)]).toEqual(["", "", "", "0", "false"]);
 });
+
+it("appends additive ATIF v2 analytics columns while keeping v1 rows empty and preserving indexed values", async () => {
+  const V2_TRIAL = "77777777-7777-4777-8777-777777777777";
+  const V2_JOB = "88888888-8888-4888-8888-888888888888";
+  const snapshot = {
+    group: null, lineage: [], tasks: {},
+    jobs: {
+      [JOB]: { status: "succeeded", trial_ids: [TRIAL], environment: "gcpbatch" },
+      [V2_JOB]: { status: "succeeded", trial_ids: [V2_TRIAL], environment: "gcpbatch" },
+    },
+    trials: {
+      [TRIAL]: trial,
+      [V2_TRIAL]: {
+        ...trial, trial_id: V2_TRIAL, job_id: V2_JOB,
+        n_cache_write_tokens: 4200, n_reasoning_tokens: 950, ttft_p50_ms: 180.5, ttft_p90_ms: 610.25,
+        harbor_payload: {
+          ...trial.harbor_payload,
+          step_results: [
+            { ...trial.harbor_payload.step_results[0], agent_result: { ...trial.harbor_payload.step_results[0].agent_result, n_cache_write_tokens: 3000, n_reasoning_tokens: 700 } },
+            trial.harbor_payload.step_results[1],
+          ],
+        },
+      },
+    },
+    projections: {
+      [V2_TRIAL]: {
+        trace_status: "available",
+        trace_metadata: { schema_version: "ATIF-v2.0", agent: "codex", version: "0.180.0", model: "gpt-6", document_type: "trajectories",
+          repo: "standard-envs/demo", branch: "main", commit: "abc1234", sandbox_mode: "docker" },
+        trace_steps: [{ turn: 1, input_tokens: 1000, output_tokens: 200, cached_tokens: 500, cost_usd: 0.02,
+          cache_write_tokens: 400, reasoning_tokens: 150, ttft_ms: 180.5, duration_ms: 2100, tool_duration_ms: 450, tool_errors: 1, compaction: false, cost_source: "reported", model: "gpt-6", at: "2026-10-13T00:34:00Z" }],
+        metrics: {
+          steps: { value: 1, source: "primary ATIF trace", covered: 1, eligible: 1 },
+          tool_calls: { value: 5, source: "primary ATIF trace", covered: 1, eligible: 1 },
+          // Trace values must not overwrite covered indexed values.
+          cache_write_tokens: { value: 9999, source: "ATIF step metrics extra", covered: 1, eligible: 1 },
+          ttft_p50_ms: { value: 999, source: "the CLI's saved session", covered: 1, eligible: 1 },
+          tool_errors: { value: 1, source: "ATIF v2 actions", covered: 5, eligible: 5 },
+          tool_duration_ms: { value: 1250, source: "ATIF v2 actions", covered: 5, eligible: 5 },
+          compaction_count: { value: 2, source: "ATIF v2 steps", covered: 1, eligible: 1 },
+        },
+        tools: { exec: 5 },
+        action_counts: { shell: 3, file_edit: 2 },
+        exit_codes: { "0": 2, "1": 1 },
+      },
+    },
+  };
+  const report = await snapshotReport(snapshot, GROUP, "round", new AbortController().signal);
+  const files = buildExport([report], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [], filter: "", includeCriterionText: false, passLine: 1 });
+  /** The named CSV file's rows, keyed by its header. */
+  const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return { head, rows: rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))) }; };
+  const exec = table("executions.csv");
+  const stepTable = table("steps.csv");
+  const v1 = exec.rows.find((r) => r.trial_id === TRIAL)!;
+  const v2 = exec.rows.find((r) => r.trial_id === V2_TRIAL)!;
+  const additive = ["cache_write_tokens", "reasoning_tokens", "ttft_p50_ms", "ttft_p90_ms", "tool_errors", "tool_error_rate",
+    "tool_duration_ms", "compaction_count", "action_types", "action_counts", "exit_codes", "repo", "branch", "commit", "sandbox_mode"];
+  expect(exec.head.slice(exec.head.indexOf("step_count") + 1, exec.head.indexOf("step_count") + 1 + additive.length)).toEqual(additive);
+  for (const col of additive) expect(v1[col], `v1 ${col}`).toBe("");
+  expect(v2).toMatchObject({
+    cache_write_tokens: "4200", reasoning_tokens: "950", ttft_p50_ms: "180.5", ttft_p90_ms: "610.25",
+    tool_errors: "1", tool_error_rate: "0.2", tool_duration_ms: "1250", compaction_count: "2",
+    action_types: "file_edit,shell", action_counts: '{"file_edit":2,"shell":3}', exit_codes: '{"0":2,"1":1}',
+    repo: "standard-envs/demo", branch: "main", commit: "abc1234", sandbox_mode: "docker",
+  });
+  expect(stepTable.rows.find((s) => s.trial_id === TRIAL && s.step_name === "security")).toMatchObject({ cache_write_tokens: "", reasoning_tokens: "" });
+  expect(stepTable.rows.find((s) => s.trial_id === V2_TRIAL && s.step_name === "security")).toMatchObject({ cache_write_tokens: "3000", reasoning_tokens: "700" });
+});
+
+it("handles partial TTFT coverage, tool_error_rate parity, unavailable/empty maps, single-step tokens and CSV formula protection", async () => {
+  const { report } = await exported();
+  const base = report.executions.find((e) => e.trial_id === TRIAL)!;
+  const makeRow = (id: string, overrides: Partial<ExecutionMetrics>): ExecutionMetrics => ({
+    ...base, execution_id: id, trial_id: id, steps: undefined, detail: { ...base.detail! }, metrics: { ...base.metrics }, ...overrides,
+  });
+  const executions: ExecutionMetrics[] = [
+    // Partial session TTFT (3/5 timed calls) still exports (metric_registry._ttft), explicit tool_error_rate wins, action_types fallback deduplicates & sorts.
+    makeRow("partial-ttft", {
+      trace_status: "available",
+      metrics: {
+        ...base.metrics,
+        cache_write_tokens: { value: 100, source: "trace", covered: 1, eligible: 2 },
+        reasoning_tokens: { value: 250, source: "indexed trial", covered: 1, eligible: 1 },
+        ttft_p50_ms: { value: 240, source: "the CLI's saved session", covered: 3, eligible: 5 },
+        ttft_p90_ms: { value: 510, source: "the CLI's saved session", covered: 3, eligible: 5 },
+        tool_errors: { value: 2, source: "trace", covered: 4, eligible: 4 },
+        tool_error_rate: { value: 0.25, source: "trace", covered: 4, eligible: 4 },
+      },
+      action_counts: {},
+      action_types: ["web", "shell", "web", ""],
+      exit_codes: {},
+      detail: { ...base.detail!, branch: "-release", repo: "=SUM(A1)" },
+    }),
+    // Zero-covered tool_errors and partial tool_errors stay empty; zero errors over positive calls is "0"; unavailable trace hides maps.
+    makeRow("zero-and-unavailable", {
+      trace_status: "unavailable",
+      metrics: {
+        ...base.metrics,
+        cache_write_tokens: { value: 0, source: "indexed trial", covered: 1, eligible: 1 },
+        ttft_p50_ms: { value: 0, source: "the CLI's saved session", covered: 0, eligible: 2 },
+        tool_errors: { value: 0, source: "trace", covered: 0, eligible: 0 },
+      },
+      action_counts: { shell: 3 },
+      exit_codes: { "0": 3 },
+    }),
+    makeRow("zero-errors-nonzero-calls", {
+      trace_status: "available",
+      metrics: { ...base.metrics, tool_errors: { value: 0, source: "trace", covered: 4, eligible: 4 } },
+      action_counts: { shell: 0, file_edit: 2 },
+    }),
+  ];
+  const files = buildExport([{ ...report, executions }], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "", includeCriterionText: false, passLine: 1 });
+  const rawExec = files.find((f) => f.name === "executions.csv")!.content;
+  const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
+  const rows = table("executions.csv");
+  const steps = table("steps.csv");
+  expect(rows.find((r) => r.trial_id === "partial-ttft")).toMatchObject({
+    cache_write_tokens: "", reasoning_tokens: "250", ttft_p50_ms: "240", ttft_p90_ms: "510",
+    tool_errors: "2", tool_error_rate: "0.25", action_types: "shell,web", action_counts: "", exit_codes: "",
+    branch: "'-release", repo: "'=SUM(A1)",
+  });
+  expect(rawExec).toContain("'=SUM(A1)");
+  expect(rows.find((r) => r.trial_id === "zero-and-unavailable")).toMatchObject({
+    cache_write_tokens: "0", ttft_p50_ms: "", tool_errors: "0", tool_error_rate: "", action_types: "", action_counts: "", exit_codes: "",
+  });
+  expect(rows.find((r) => r.trial_id === "zero-errors-nonzero-calls")).toMatchObject({
+    tool_errors: "0", tool_error_rate: "0", action_types: "file_edit", action_counts: '{"file_edit":2,"shell":0}',
+  });
+  // Unnamed single-step fallback row carries complete cache_write_tokens and reasoning_tokens into steps.csv.
+  expect(steps.find((s) => s.trial_id === "partial-ttft")).toMatchObject({ step_name: "", cache_write_tokens: "", reasoning_tokens: "250" });
+  expect(steps.find((s) => s.trial_id === "zero-and-unavailable")).toMatchObject({ step_name: "", cache_write_tokens: "0", reasoning_tokens: "" });
+});

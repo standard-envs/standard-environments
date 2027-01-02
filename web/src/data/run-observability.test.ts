@@ -322,3 +322,29 @@ it("carries the job's failure class and a regrade's root trial onto each executi
   const passed = await read({ trial_ids: [TRIAL], status: "succeeded", graded_trial_of: ROOT }, null);
   expect(passed.executions[0].detail).toMatchObject({ failure_class: null, graded_trial_of: ROOT });
 });
+
+it("passes indexed cache-write, reasoning and TTFT fields through without inventing zeros for missing or invalid values", async () => {
+  const fetchWith = (fields: Record<string, unknown>) => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")
+      ? { trial_ids: [TRIAL], status: "succeeded" }
+      : { ...teamTrial, ...fields }), { status: 200 })));
+    return fetchRunObservability("group", new AbortController().signal);
+  };
+  const v1 = (await fetchWith({})).executions[0];
+  expect(v1.metrics.cache_write_tokens).toEqual({ value: null, source: "indexed trial", covered: 0, eligible: 1 });
+  expect(v1.metrics.reasoning_tokens).toEqual({ value: null, source: "indexed trial", covered: 0, eligible: 1 });
+  expect(v1.metrics.ttft_p50_ms).toEqual({ value: null, source: "indexed trial", covered: 0, eligible: 1 });
+  expect(v1.metrics.ttft_p90_ms).toEqual({ value: null, source: "indexed trial", covered: 0, eligible: 1 });
+
+  const v2 = (await fetchWith({ n_cache_write_tokens: 0, n_reasoning_tokens: 450, ttft_p50_ms: 140.5, ttft_p90_ms: 480 })).executions[0];
+  expect(v2.metrics.cache_write_tokens).toEqual({ value: 0, source: "indexed trial", covered: 1, eligible: 1 });
+  expect(v2.metrics.reasoning_tokens).toEqual({ value: 450, source: "indexed trial", covered: 1, eligible: 1 });
+  expect(v2.metrics.ttft_p50_ms).toEqual({ value: 140.5, source: "indexed trial", covered: 1, eligible: 1 });
+  expect(v2.metrics.ttft_p90_ms).toEqual({ value: 480, source: "indexed trial", covered: 1, eligible: 1 });
+
+  const invalid = (await fetchWith({ n_cache_write_tokens: Number.MAX_SAFE_INTEGER + 1, n_reasoning_tokens: -10, ttft_p50_ms: -1, ttft_p90_ms: Number.POSITIVE_INFINITY })).executions[0];
+  expect(invalid.metrics.cache_write_tokens).toMatchObject({ value: null, covered: 0 });
+  expect(invalid.metrics.reasoning_tokens).toMatchObject({ value: null, covered: 0 });
+  expect(invalid.metrics.ttft_p50_ms).toMatchObject({ value: null, covered: 0 });
+  expect(invalid.metrics.ttft_p90_ms).toMatchObject({ value: null, covered: 0 });
+});

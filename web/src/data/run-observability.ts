@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ApiRequestError, isActiveStatus, trialWireSchema } from "./client";
 import { fromWire, groupWireSchema, lineageWireSchema, type RunGroup, type RunGroupAttemptExecution } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
+import { tokenCount } from "@/lib/atif";
 import { refusedRun } from "@/lib/query-client";
 import { exportRead } from "./export-reads";
 import { metricsReportSchema, type ExecutionMetrics, type MetricsReport } from "./observability";
@@ -73,15 +74,30 @@ async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal
     if (task.digest && !e.trial_id && !e.configuration?.task_digest) e.configuration = { ...e.configuration, task_digest: task.digest };
   }
 }
-const trialSchema = trialWireSchema.extend({ harbor_payload: z.unknown().optional(), failure_class: z.enum(["system", "grader", "agent"]).nullish() });
+/** Accept finite non-negative numbers and map missing, negative or non-finite values to null. */
+function nonNegativeNumber(value: number | null): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+const trialSchema = trialWireSchema.extend({
+  harbor_payload: z.unknown().optional(),
+  failure_class: z.enum(["system", "grader", "agent"]).nullish(),
+  n_cache_write_tokens: z.number().nullable().optional().default(null).transform(tokenCount),
+  ttft_p50_ms: z.number().nullable().optional().default(null).transform(nonNegativeNumber),
+  ttft_p90_ms: z.number().nullable().optional().default(null).transform(nonNegativeNumber),
+});
 // Each phase parses on its own, so one step that never started stays uncovered instead of voiding the rest.
 const phaseSchema = z.object({ started_at: z.string(), finished_at: z.string() }).nullable().optional().catch(null);
 const num = z.number().finite().nullish().catch(null);
+const nonNegativeNum = z.number().finite().nonnegative().nullish().catch(null);
 const stepSchema = z.object({
   // Admission refuses blank or repeated declared step names (declared_step_names, is_step_name), so the
   // ingest's `step[1]` / `@step[1]` fallback namespaces never name a step of an admitted task.
   step_name: z.string().catch(""), agent_execution: phaseSchema, agent_skipped: z.boolean().nullish().catch(null), verifier: phaseSchema,
-  agent_result: z.object({ n_input_tokens: num, n_cache_tokens: num, n_output_tokens: num, cost_usd: num }).nullish().catch(null),
+  agent_result: z.object({
+    n_input_tokens: num, n_cache_tokens: num, n_output_tokens: num,
+    n_cache_write_tokens: nonNegativeNum, n_reasoning_tokens: nonNegativeNum, cost_usd: num,
+  }).nullish().catch(null),
   verifier_result: z.object({ rewards: z.record(z.string(), z.number()).nullish().catch(null) }).nullish().catch(null),
   exception_info: z.object({ exception_type: z.string().nullish().catch(null) }).nullish().catch(null),
 }).passthrough().catch({ step_name: "", agent_execution: null, verifier: null, agent_result: null, verifier_result: null, exception_info: null });
@@ -126,7 +142,10 @@ function payloadDetail(payload: unknown) {
     step_name: step.step_name, exception_type: step.exception_info?.exception_type ?? null,
     status: step.exception_info ? "errored" : Object.keys(step.verifier_result?.rewards ?? {}).length ? "scored" : "ungraded",
     input_tokens: step.agent_result?.n_input_tokens ?? null, cached_tokens: step.agent_result?.n_cache_tokens ?? null,
-    output_tokens: step.agent_result?.n_output_tokens ?? null, cost_usd: step.agent_result?.cost_usd ?? null,
+    output_tokens: step.agent_result?.n_output_tokens ?? null,
+    ...(step.agent_result?.n_cache_write_tokens != null ? { cache_write_tokens: step.agent_result.n_cache_write_tokens } : {}),
+    ...(step.agent_result?.n_reasoning_tokens != null ? { reasoning_tokens: step.agent_result.n_reasoning_tokens } : {}),
+    cost_usd: step.agent_result?.cost_usd ?? null,
     agent_seconds: phaseSeconds(step.agent_execution), verifier_seconds: phaseSeconds(step.verifier), rewards: step.verifier_result?.rewards ?? {},
   }));
   const verifier = phaseTotal(data?.verifier, results.map((step) => step.verifier));
@@ -232,18 +251,70 @@ function additionalGradingRows<R extends { jobId: string; isCurrent?: boolean | 
   });
 }
 
-const traceProjectionSchema = metricsReportSchema.shape.executions.element.pick({ trace_status: true, trace_steps: true, trace_metadata: true, metrics: true, tools: true, inner_tools: true, commands: true }).partial().extend({
+const traceDetailSchema = z.object({
+  repo: z.string().nullable().optional(),
+  branch: z.string().nullable().optional(),
+  commit: z.string().nullable().optional(),
+  sandbox_mode: z.string().nullable().optional(),
+});
+
+const traceProjectionSchema = metricsReportSchema.shape.executions.element.pick({
+  trace_status: true, trace_steps: true, trace_metadata: true, metrics: true,
+  tools: true, inner_tools: true, commands: true, action_counts: true, action_types: true, exit_codes: true,
+}).partial().extend({
   trace_metadata: metricsReportSchema.shape.executions.element.shape.trace_metadata.nullable().transform(/** The API also sends null for absent metadata. */ (value) => value ?? undefined),
+  detail: traceDetailSchema.nullable().optional().transform(/** Absent or null detail carries no environment metadata. */ (value) => value ?? undefined),
   step_metrics: z.record(z.string(), z.object({ turns: z.number(), tool_calls: z.number() })).optional(),
 });
+
+/** Merge trace measurements without overwriting covered indexed measurements. */
+function mergeMetrics(
+  indexed: ExecutionMetrics["metrics"],
+  trace: ExecutionMetrics["metrics"] | undefined,
+): ExecutionMetrics["metrics"] {
+  if (!trace) return indexed;
+  const merged = { ...indexed };
+  for (const [key, value] of Object.entries(trace)) {
+    const existing = merged[key];
+    if (existing && existing.value != null && existing.covered === existing.eligible) continue;
+    merged[key] = value;
+  }
+  return merged;
+}
+
+/** Backfill missing ATIF v2 environment fields on detail without overwriting indexed values. */
+function mergeTraceDetail(
+  detail: ExecutionMetrics["detail"],
+  traceDetail: z.infer<typeof traceDetailSchema> | undefined,
+  metadata: ExecutionMetrics["trace_metadata"],
+): ExecutionMetrics["detail"] {
+  if (!detail) return detail;
+  const repo = traceDetail?.repo ?? metadata?.repo;
+  const branch = traceDetail?.branch ?? metadata?.branch;
+  const commit = traceDetail?.commit ?? metadata?.commit;
+  const sandboxMode = traceDetail?.sandbox_mode ?? metadata?.sandbox_mode;
+  if (repo == null && branch == null && commit == null && sandboxMode == null) return detail;
+  return {
+    ...detail,
+    repo: detail.repo ?? repo ?? null,
+    branch: detail.branch ?? branch ?? null,
+    commit: detail.commit ?? commit ?? null,
+    sandbox_mode: detail.sandbox_mode ?? sandboxMode ?? null,
+  };
+}
 
 /** Merge only trace measurements into the indexed execution, retaining source provenance. */
 function enrichTrace(entry: ExecutionMetrics, raw: unknown): ExecutionMetrics {
   const parsed = traceProjectionSchema.safeParse(raw);
   if (!parsed.success) return { ...entry, trace_status: "unavailable", trace_error: "Trace metrics were invalid; retry metrics" };
-  const { step_metrics: stepMetrics, ...projection } = parsed.data;
+  const { step_metrics: stepMetrics, detail: traceDetail, ...projection } = parsed.data;
   const steps = entry.steps?.map((step) => ({ ...step, ...(stepMetrics?.[step.step_name] ?? (entry.steps?.length === 1 ? stepMetrics?.root : undefined)) }));
-  return { ...entry, ...projection, trace_error: undefined, ...(steps ? { steps } : {}), metrics: { ...entry.metrics, ...projection.metrics } };
+  const detail = mergeTraceDetail(entry.detail, traceDetail, projection.trace_metadata);
+  return {
+    ...entry, ...projection, trace_error: undefined,
+    ...(detail ? { detail } : {}), ...(steps ? { steps } : {}),
+    metrics: mergeMetrics(entry.metrics, projection.metrics),
+  };
 }
 
 /** Authorized snapshot inputs shared by the production loader and fixture adapter. */
@@ -341,7 +412,12 @@ export async function projectRunObservability({ groupId, group, rows, records, k
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "recorded reward dimension")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),
-          cached_tokens: measured(trial.n_cache_tokens, "indexed trial"), cost_usd: measured(trial.cost_usd, trial.cost_measurement_source ?? "indexed trial"),
+          cached_tokens: measured(trial.n_cache_tokens, "indexed trial"),
+          cache_write_tokens: measured(trial.n_cache_write_tokens, "indexed trial"),
+          reasoning_tokens: measured(trial.n_reasoning_tokens, "indexed trial"),
+          ttft_p50_ms: measured(trial.ttft_p50_ms, "indexed trial"),
+          ttft_p90_ms: measured(trial.ttft_p90_ms, "indexed trial"),
+          cost_usd: measured(trial.cost_usd, trial.cost_measurement_source ?? "indexed trial"),
           wall_seconds: measured(seconds != null && seconds >= 0 ? seconds : null, "trial timestamps"),
           agent_execution_seconds: agentSeconds(trial.harbor_payload),
         },

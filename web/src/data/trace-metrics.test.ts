@@ -376,3 +376,52 @@ it("loads linked round traces while leaving jobless members unavailable without 
     trace_readable: false, trace_status: "unavailable", metrics: { cost_usd: { value: .5 }, input_tokens: { value: 100 } } });
   expect(retained.trace_error).toBeUndefined();
 });
+
+/** Trace enrichment merges ATIF v2 fields without overwriting covered indexed measurements or detail. */
+it("preserves covered indexed metrics and detail while filling uncovered v2 trace-metrics fields", async () => {
+  const base = report();
+  base.executions[0].detail = {
+    credential_source: "platform", reported_agent: "codex", reported_agent_version: null, resolved_model: null,
+    estimated_cost_usd: null, estimate_coverage: null, pricing_basis: null, setup_seconds: 12, agent_setup_seconds: null,
+    verifier_seconds: null, gateway_requests: null, gateway_failed_requests: null, failure_reason: null,
+    repo: "indexed/repo",
+  };
+  base.executions[0].metrics = {
+    ...base.executions[0].metrics,
+    cache_write_tokens: { value: 500, source: "indexed trial", covered: 1, eligible: 1 },
+    reasoning_tokens: { value: null, source: "indexed trial", covered: 0, eligible: 1 },
+    ttft_p50_ms: { value: 110, source: "indexed trial", covered: 1, eligible: 1 },
+    ttft_p90_ms: { value: null, source: "indexed trial", covered: 0, eligible: 1 },
+  };
+  const v2Projection = {
+    ...projection,
+    trace_metadata: { schema_version: "ATIF-v2.0", agent: "codex", version: "0.180.0", model: "gpt-6",
+      document_type: "trajectories", repo: "trace/repo", branch: "feat/v2", commit: "1234567", sandbox_mode: "docker" },
+    trace_steps: [{ turn: 1, input_tokens: 100, output_tokens: 20, cached_tokens: 40, cost_usd: 0.01,
+      cache_write_tokens: 999, reasoning_tokens: 80, ttft_ms: 150, duration_ms: 900, tool_duration_ms: 250, tool_errors: 1, model: "gpt-6", at: "2026-10-13T00:00:00Z" }],
+    metrics: {
+      cache_write_tokens: { value: 999, source: "ATIF step metrics extra", covered: 1, eligible: 1 },
+      reasoning_tokens: { value: 80, source: "ATIF step metrics extra", covered: 1, eligible: 1 },
+      ttft_p50_ms: { value: 250, source: "the CLI's saved session", covered: 2, eligible: 3 },
+      ttft_p90_ms: { value: 420, source: "the CLI's saved session", covered: 2, eligible: 3 },
+      tool_errors: { value: 1, source: "ATIF v2 actions", covered: 4, eligible: 4 },
+      tool_duration_ms: { value: 750, source: "ATIF v2 actions", covered: 4, eligible: 4 },
+      compaction_count: { value: 1, source: "ATIF v2 steps", covered: 1, eligible: 1 },
+    },
+    action_counts: { shell: 3, file_edit: 1 },
+    exit_codes: { "0": 2, "1": 1 },
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state: "available", projection: v2Projection })));
+
+  const enriched = (await loadRunTraces(base)).executions[0];
+
+  expect(enriched.metrics.cache_write_tokens).toEqual({ value: 500, source: "indexed trial", covered: 1, eligible: 1 });
+  expect(enriched.metrics.ttft_p50_ms).toEqual({ value: 110, source: "indexed trial", covered: 1, eligible: 1 });
+  expect(enriched.metrics.reasoning_tokens).toEqual({ value: 80, source: "ATIF step metrics extra", covered: 1, eligible: 1 });
+  expect(enriched.metrics.ttft_p90_ms).toEqual({ value: 420, source: "the CLI's saved session", covered: 2, eligible: 3 });
+  expect(enriched.metrics.compaction_count).toEqual({ value: 1, source: "ATIF v2 steps", covered: 1, eligible: 1 });
+  expect(enriched.action_counts).toEqual({ shell: 3, file_edit: 1 });
+  expect(enriched.exit_codes).toEqual({ "0": 2, "1": 1 });
+  expect(enriched.trace_steps?.[0]).toMatchObject({ cache_write_tokens: 999, reasoning_tokens: 80, ttft_ms: 150, tool_duration_ms: 250 });
+  expect(enriched.detail).toMatchObject({ credential_source: "platform", setup_seconds: 12, repo: "indexed/repo", branch: "feat/v2", commit: "1234567", sandbox_mode: "docker" });
+});

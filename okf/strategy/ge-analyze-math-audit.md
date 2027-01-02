@@ -86,8 +86,14 @@ Chart transport now uses batched indexed records and server-side compact trace
 projections. The extraction retains the existing per-turn, copied-context, tool-call
 and coverage formulas. Shared tool-use fixtures cover code-mode and shell counts.
 Recorded step order controls concatenation; a missing declared step keeps aggregate
-turns unavailable while retaining readable step counts. This change does not re-audit
-the historical amounts above or establish provider billing.
+turns unavailable while retaining readable step counts. Under additive schema version 1
+(`web/src/data/observability.ts`, STA-2224), `trace_steps`, `trace_metadata`, `steps`,
+`detail` and top-level `action_counts`/`action_types`/`exit_codes` retain optional ATIF
+v2.0 fields while ATIF v1 rows remain unchanged; `run-observability.ts` passes indexed
+`n_cache_write_tokens`, `n_reasoning_tokens`, `ttft_p50_ms` and `ttft_p90_ms` into
+`metrics` and preserves covered indexed values during `enrichTrace` rather than letting
+trace projections overwrite them. This change does not re-audit the historical amounts
+above or establish provider billing.
 
 ## Evaluation statistics (2026-10-22)
 
