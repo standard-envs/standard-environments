@@ -1,0 +1,35 @@
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/sta-2143-fix-task-qa-focus"
+  at: "2027-01-02T07:06:46.201194Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/task-qa.md:222-252 against web/src/components/task-qa/workspace.tsx (handleFloatingKeyDown and the trigger's tabIndex), web/src/lib/modal-focus.ts:29-46 and timeline.tsx; rest of note was not re-read."
+  details: "Added that Tab wraps inside the open floating drawer, except in the portalled Width popover, and that the covered trigger leaves the tab order."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent1/sta-2143-fix-task-qa-focus"
+  at: "2027-01-02T07:06:49.499011Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmarks-task-qa-controls sentence in okf/architectures/docs-authoring.md:621 against that paragraph in docs_seed/benchmarks.json; test_docs_seed_content.py passed; rest of note was not re-read."
+  details: "Added the guide's sentence on Tab and Shift+Tab in the open drawer."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent1/sta-2143-fix-task-qa-focus"
+  at: "2027-01-02T07:06:52.810231Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 398-412, which name components/task-sections, and searched the note for gate evidence, canary, criteria, baseline, font sizes and typography; none describes the gate facts' type or alignment. Rest of note was not read."
+  details: "Gate explanations moved to 12.5px sans and criterion outcomes align to their heading's baseline."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent1/sta-2143-fix-task-qa-focus"
+  at: "2027-01-02T07:06:59.158338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for floating, drawer, Tab, trapTab, trigger, popover, Useful, Needs work, history list, keyboard and focus; the only hits are the word tab in unrelated sentences. Neither note was read in full."
+  details: "Dependency-only stamp after the floating-drawer focus sentence in okf/architectures/task-qa.md."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent1/sta-2143-fix-task-qa-focus"
+  at: "2027-01-02T07:06:59.158338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for floating, drawer, Tab, trapTab, trigger, popover, Useful, Needs work, history list, keyboard and focus; the only hits are the word tab in unrelated sentences. Neither note was read in full."
+  details: "Dependency-only stamp after the floating-drawer focus sentence in okf/architectures/task-qa.md."

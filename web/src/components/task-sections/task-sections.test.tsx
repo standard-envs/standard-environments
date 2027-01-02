@@ -402,6 +402,18 @@ describe("TaskGateEvidence", () => {
     expect(screen.getByText("NOP").parentElement).not.toHaveTextContent("Target 0.0");
   });
 
+  it("sets rewards in the measurement face and explanations in the reading face", () => {
+    show(<TaskGateEvidence task={task({
+      gate: withCheck("nop", { status: "void", detail: "Verifier reward is missing." }).map((check) =>
+        check.id === "canary" ? { ...check, detail: "Imported bundles legitimately carry no platform canary." } : check),
+      gateEvidence: { nopReward: null, oracleReward: 1, canaryPresent: true },
+    })} />);
+
+    expect(screen.getByText("Reward 1 · target 1.0")).toHaveAttribute("data-measured", "true");
+    expect(screen.getByText("Verifier reward is missing.")).not.toHaveAttribute("data-measured");
+    expect(screen.getByText("Imported bundles legitimately carry no platform canary.")).not.toHaveAttribute("data-measured");
+  });
+
   it("marks retained analysis outcomes with their failure semantics", () => {
     const check = CHECKS.find((item) => item.id === "check")!;
     show(<TaskGateEvidence task={task({

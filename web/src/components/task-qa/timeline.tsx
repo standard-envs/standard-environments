@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import Link from "next/link";
 import type { QaBenchmarkList, QaProposal, QaTurn } from "@/data/task-qa-client";
+import { Button } from "@/components/ui/button";
 import { MarkdownText, answerText } from "./transcript";
 import styles from "./conversation.module.css";
 
@@ -66,8 +67,8 @@ export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }
   const running = ["queued", "running"].includes(turn.status);
   const feedback = (
     <div className={styles.turnActions}>
-      <button type="button" className="button-secondary" aria-pressed={turn.feedback === "positive"} onClick={() => onFeedback("positive")}>Useful</button>
-      <button type="button" className="button-secondary" aria-pressed={turn.feedback === "negative"} onClick={() => onFeedback("negative")}>Needs work</button>
+      <Button type="button" variant="ghost" size="sm" aria-pressed={turn.feedback === "positive"} onClick={() => onFeedback("positive")}>Useful</Button>
+      <Button type="button" variant="ghost" size="sm" aria-pressed={turn.feedback === "negative"} onClick={() => onFeedback("negative")}>Needs work</Button>
     </div>
   );
   return (

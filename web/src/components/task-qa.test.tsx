@@ -1057,6 +1057,77 @@ it("keeps the floating drawer open on Escape from the composer and closes an ope
   expect(screen.getByRole("dialog", { name: "Task QA" })).toBeInTheDocument();
 });
 
+/** Shift+Tab from a fresh drawer stays inside it, off the covered trigger, so Escape still dismisses. */
+it("keeps Tab inside the floating drawer and off its covered trigger until Escape closes it", async () => {
+  const user = userEvent.setup();
+  mount();
+  const trigger = screen.getByRole("button", { name: "Task QA" });
+  await user.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "Task QA" });
+  await screen.findByRole("textbox", { name: "Message Task QA" });
+  expect(dialog).toHaveFocus();
+
+  await user.tab({ shift: true });
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  expect(dialog).not.toHaveFocus();
+  await user.tab();
+  expect(within(dialog).getByRole("button", { name: "Width" })).toHaveFocus();
+
+  // A click on the page beside the drawer can leave focus outside it, where the trigger is still covered.
+  expect(trigger).toHaveAttribute("tabindex", "-1");
+  await user.tab({ shift: true });
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Task QA" })).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  expect(trigger).not.toHaveAttribute("tabindex");
+});
+
+/** The portalled Width popover keeps its own Tab order; the drawer's wrap must not pull focus out of it. */
+it("leaves Shift+Tab to the open Width popover and lets Escape close only the popover", async () => {
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const dialog = await screen.findByRole("dialog", { name: "Task QA" });
+  await user.click(within(dialog).getByRole("button", { name: "Width" }));
+  const slider = await screen.findByLabelText("Panel width");
+  slider.focus();
+
+  await user.tab({ shift: true });
+  expect(screen.getByRole("dialog", { name: "Panel width settings" })).toContainElement(document.activeElement as HTMLElement);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByLabelText("Panel width")).not.toBeInTheDocument());
+  expect(screen.getByRole("dialog", { name: "Task QA" })).toBeInTheDocument();
+});
+
+/** Shift+Tab inside an open disclosure or from the composer moves normally, and Escape keeps its first step. */
+it("keeps disclosure and composer Escape rules after Shift+Tab in the floating drawer", async () => {
+  row = { ...row, turns: [] };
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const dialog = await screen.findByRole("dialog", { name: "Task QA" });
+  const input = await screen.findByRole("textbox", { name: "Message Task QA" });
+
+  const summary = screen.getByText("Export", { selector: "summary" });
+  await user.click(summary);
+  (await screen.findByRole("link", { name: /^Export conversation/ })).focus();
+  await user.tab({ shift: true });
+  expect(summary).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(summary.closest("details")?.open).toBe(false);
+  expect(dialog).toBeInTheDocument();
+
+  await user.type(input, "Unsent draft");
+  await user.tab({ shift: true });
+  expect(input).not.toHaveFocus();
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  await user.tab();
+  expect(input).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(dialog).toBeInTheDocument();
+  expect(input).toHaveValue("Unsent draft");
+});
+
 /** Retry buttons in workspace and conversation use the shared pill Button primitive. */
 it("uses shared Button styling on benchmark-task retry and prompt-selection retry actions", async () => {
   localStorage.setItem("ge.task-qa:admin:benchmark", "session");

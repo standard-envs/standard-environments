@@ -657,6 +657,7 @@ def test_benchmarks_guide_explains_task_qa_controls():
     ) in controls
     assert "Press Escape to close the Width popover or an open disclosure" in controls
     assert "returns focus to the trigger button" in controls
+    assert "Tab and Shift+Tab move through its own controls" in controls
 
 
 def test_benchmarks_guide_says_what_releases_a_held_round():

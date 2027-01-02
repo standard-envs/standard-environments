@@ -44,6 +44,14 @@ describe("TurnView", () => {
     expect(onFeedback).toHaveBeenNthCalledWith(2, "negative");
   });
 
+  it("gives feedback the shared small-button height and marks the chosen one pressed", () => {
+    render(<TurnView turn={{ ...turn, feedback: "negative" }} onFeedback={vi.fn()} />);
+
+    const useful = screen.getByRole("button", { name: "Useful", pressed: false });
+    const needsWork = screen.getByRole("button", { name: "Needs work", pressed: true });
+    for (const button of [useful, needsWork]) expect(button).toHaveClass("h-6");
+  });
+
   it("hides sources and feedback while an assistant turn is still running", () => {
     render(<TurnView turn={{ ...turn, status: "running", evidence: [{ path: "trials/t1.json" }] }} onFeedback={vi.fn()} />);
 
