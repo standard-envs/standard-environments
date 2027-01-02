@@ -230,6 +230,10 @@ def pull_catalog(
     repository_name(url)
     subprocess.run(["git", "clone", "--", url, str(destination)], check=True)
     subprocess.run(
+        ["git", "-C", str(destination), "fetch", "origin", tree["revision"]],
+        check=True,
+    )
+    subprocess.run(
         ["git", "-C", str(destination), "checkout", "--detach", tree["revision"]],
         check=True,
     )

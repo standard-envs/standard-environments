@@ -1,0 +1,21 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2169-cli-fetch-by-sha"
+  at: "2027-01-02T09:03:26.906871Z"
+  kind: reread
+  status: unknown
+  method: "Read the se harness pull paragraph against pull_catalog in cli/src/ge_cli/_harness.py, is_exact_commit, and source_tree HEAD selection. The rest of the note was outside this check."
+  details: "A GitHub pull clones, fetches the validated commit from origin, then checks it out detached. No --revision uses the commit the tree route returns.\nRetraction: The stamp named codex; the seat that read the note is grok agent8.\nSuperseded by the grok/agent8 stamp in this file."
+- note: "okf/architectures/harness-library.md"
+  by: "grok/agent8"
+  at: "2027-01-02T09:04:11.028601Z"
+  kind: reread
+  status: pass
+  method: "Read the se harness pull paragraph against pull_catalog in cli/src/ge_cli/_harness.py, is_exact_commit, and source_tree HEAD selection. The rest of the note was outside this check."
+  details: "A GitHub pull clones, fetches the validated commit from origin, then checks it out detached. No --revision uses the commit the tree route returns. This stamp replaces the earlier one that named codex; this seat is grok agent8."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/agent8"
+  at: "2027-01-02T09:07:26.596745Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for cli.json, the CLI reference and the harness pull command. Read its front matter covers list, which names docs_seed/*.json. Did not read the note body past the heading and two grep hits."
+  details: "The CLI guide seed cell for se harness pull changed. The note decides seed coverage, not what that command does."
