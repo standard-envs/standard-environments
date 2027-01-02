@@ -621,7 +621,7 @@ function RepoBenchmarkSource({
         <div className="max-w-3xl">
           <FourRowScroll label="Import history">
             <table aria-label="Imports" className="w-full text-left">
-              <thead className="sticky top-0 z-10 bg-panel text-[10.5px] text-faint">
+              <thead className="sticky top-0 z-10 bg-elev text-[10.5px] text-faint">
                 <tr>
                   <th className="py-1 pr-3 font-medium">Commit</th>
                   <th className="py-1 pr-3 font-medium">Imported</th>

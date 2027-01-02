@@ -133,12 +133,26 @@ describe.each<Theme>(["dark", "light"])("%s theme", (theme) => {
       expect(contrast(tokens, ink, "panel")).toBeGreaterThanOrEqual(4.5);
     });
 
+  it("steps a table's header off its rows and keeps the header text readable", () => {
+    const fills = { ...tokens, head: ruleValue(":where(thead)", "background-color"), rows: ruleValue(":where(table)", "background-color") };
+    expect(contrast(fills, "head", "rows"), "header against rows").toBeGreaterThan(1.05);
+    for (const ink of ["text", "muted", "faint"]) expect(contrast(fills, ink, "head"), ink).toBeGreaterThanOrEqual(4.5);
+  });
+
   // Not elev2: only header rows use it, and the hover rule matches body rows.
   it.each(["bg", "panel", "elev"])("shows a hovered table row on %s and keeps its links readable", (surface) => {
     const row = { ...tokens, hover: ruleValue("main table tbody tr:hover", "background") };
     expect(contrast(row, surface, surface, "hover"), "hovered against resting").toBeGreaterThan(1.05);
     expect(contrast(row, "link", surface, "hover")).toBeGreaterThanOrEqual(4.5);
   });
+});
+
+it("insets a row's first cell, except one that spans the table to size its own content", () => {
+  const selector = css.match(/:where\(tr > [^{]+/)?.[0].trim() ?? "none";
+  const table = document.createElement("table");
+  table.innerHTML = "<thead><tr><th></th><th></th></tr></thead><tbody><tr><td></td><td></td></tr><tr><td colspan='2'></td></tr></tbody>";
+  expect([...table.querySelectorAll("th, td")].map((cell) => cell.matches(selector))).toEqual([true, false, true, false, false]);
+  expect(ruleValue(selector, "padding-inline-start")).toBe("8px");
 });
 
 it("writes accent and danger text in the readable ink, and gives accent and secondary buttons their fills", async () => {

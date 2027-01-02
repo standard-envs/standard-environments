@@ -271,6 +271,20 @@
     outline-offset: 1px;
   }
 
+  /* Gray frames, white holds (DESIGN.md). `:where` adds no specificity, so any utility or component rule wins. */
+  :where(table) {
+    background-color: var(--panel);
+  }
+
+  :where(thead) {
+    background-color: var(--elev);
+  }
+
+  /* Keeps text off the header band's edge; a spanning cell sizes its own content. */
+  :where(tr > :first-child:not([colspan])) {
+    padding-inline-start: 8px;
+  }
+
   ::selection {
     background: color-mix(in oklab, var(--accent) 32%, transparent);
     color: var(--text);

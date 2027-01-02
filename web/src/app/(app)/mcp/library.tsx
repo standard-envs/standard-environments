@@ -80,7 +80,7 @@ function McpCatalogueBody({
           {items.map(/** Render one MCP catalogue row linking to its source browser. */ (server) => {
             const creds = formatCredentials(server.needs_credentials);
             return (
-              <tr key={server.slug} className="align-top hover:bg-panel/50">
+              <tr key={server.slug} className="align-top hover:bg-elev">
                 <td className="px-4 py-3 font-medium">
                   <Link
                     href={`/mcp/${encodeURIComponent(server.slug)}`}

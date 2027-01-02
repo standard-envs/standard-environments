@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0131-heroui-v3-neutral-tokens.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:01.726950Z"
+  kind: reread
+  status: pass
+  method: "Reread Decision 5 against the base-layer table, thead and first-cell rules in web/src/app/globals.css. The rest of the note was not reread."
+  details: "STA-2150 puts table rows on the card fill and table headers on gray by default."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/adrs/adr-0026-leaderboard-column-visibility.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-2150-white-table-rows-graded-runs"
+  at: "2027-01-02T03:37:05.329889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for sticky, bg-, gray, grey, white, background-color, header row, table header, stripe, hover, padding, inset and bold. No match describes the fill of a table, its rows or its header that this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2150 changes table fills and heading weight only, with no change to data or behavior."

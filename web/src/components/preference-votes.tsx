@@ -55,9 +55,9 @@ export function PreferenceVotesRow({ trialId, colSpan }: { trialId: string; colS
         {votes.isError ? <span role="alert" className="text-warn">Votes could not be loaded.</span>
           : !votes.data ? <span className="text-faint">Loading votes…</span>
           : <table className="w-full text-left" aria-label="Votes">
-            <thead><tr className="text-faint">
-              <th className="py-1 font-normal">Reviewer</th><th className="font-normal">Round</th>
-              <th className="font-normal">Decision</th><th className="font-normal">Preferred</th><th className="font-normal">Saved</th>
+            <thead><tr>
+              <th className="py-1 font-sans font-bold text-text">Reviewer</th><th className="font-sans font-bold text-text">Round</th>
+              <th className="font-sans font-bold text-text">Decision</th><th className="font-sans font-bold text-text">Preferred</th><th className="font-sans font-bold text-text">Saved</th>
             </tr></thead>
             <tbody>
               {votes.data.decisions.map((decision) => <tr key={`${decision.round_number}/${decision.reviewer_id}`}>

@@ -151,8 +151,8 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   const header = selection?.header;
   const span = leadingColumns.length + columns.length + 2;
   return (
-    <table aria-label={ariaLabel} className="w-full border-collapse text-[12.5px]">
-      <thead className={scrollContained ? "sticky top-0 z-10 bg-panel" : undefined}>
+    <table aria-label={ariaLabel} className="w-full border-collapse bg-panel text-[12.5px]">
+      <thead className={cn("bg-elev", scrollContained && "sticky top-0 z-10")}>
         <tr className="border-b border-border-soft text-left">
           {leadingColumns.map((column) => (
             <th key={column.heading} className="section-label px-3.5 py-2 font-semibold">
@@ -250,7 +250,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                 <td className="px-3.5 py-2.5">{actions(row)}</td>
               </tr>
               {extra ? (
-                <tr {...under} className={cn("border-b border-border-soft bg-elev/50", under?.className)}>
+                <tr {...under} className={cn("border-b border-border-soft bg-elev", under?.className)}>
                   <td colSpan={span} className="px-3.5 py-2">
                     {extra}
                   </td>

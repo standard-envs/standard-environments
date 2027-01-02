@@ -312,7 +312,7 @@ function Grades({ outcomes }: { outcomes: RefinementOutcomes }) {
       </summary>
       <div className="mt-2 overflow-x-auto rounded-[var(--radius)] border border-border-soft bg-elev/30">
         <table className="w-full whitespace-nowrap text-left text-[11px]">
-          <thead className="border-b border-border-soft bg-elev/70 text-[11px] text-muted">
+          <thead className="border-b border-border-soft bg-elev text-[11px] text-muted">
             <tr>
               <th className="px-2.5 py-1.5 font-medium">Seat</th>
               <th className="px-2.5 py-1.5 font-medium">Model</th>
