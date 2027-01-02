@@ -36,6 +36,7 @@ function followFocus(event: FocusEvent) {
 function restTabStop(event: FocusEvent) {
   const strip = event.currentTarget as HTMLElement;
   // A window switch blurs the tab without moving focus off it.
+  // No instanceof guard (PR 5337 review): a focus event's relatedTarget is an element or null.
   if (strip.contains(event.relatedTarget as Node | null) || event.target === document.activeElement) return;
   const tabs = tabsIn(strip);
   giveTabStop(tabs, tabs.find(/** Pick the selected tab. */ (tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0]);

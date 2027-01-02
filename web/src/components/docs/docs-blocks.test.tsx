@@ -345,6 +345,17 @@ describe("code blocks", /** Cover terminal, file and tabbed code rendering. */ (
     fireEvent.keyDown(screen.getByRole("tab", { name: "Windows" }), { key: "Home" });
     expect(screen.getByRole("tab", { name: "macOS" })).toHaveFocus();
   });
+  it.each([
+    ["Home", /** Land on the open sample by key. */ (tab: HTMLElement) => fireEvent.keyDown(tab, { key: "Home" })],
+    ["a click", /** Click the open sample. */ (tab: HTMLElement) => fireEvent.click(tab)],
+  ])("still reveals, and takes no focus, after %s on the open sample", /** A reveal must land and stay put. */ (_how, choose) => {
+    const blocks = [code("one", "toml", "# file: macOS\na = 1"), code("two", "toml", "# file: Linux\nb = 2")];
+    const view = render(<DocsBlocks blocks={blocks} />);
+    choose(screen.getByRole("tab", { name: "macOS" }));
+    view.rerender(<DocsBlocks blocks={blocks} revealBlockId="two" />);
+    expect(screen.getByRole("tab", { name: "Linux" })).toHaveAttribute("aria-selected", "true");
+    expect(document.body).toHaveFocus();
+  });
   it("leaves a modified Home, End or arrow key to the browser", /** Ctrl+End still scrolls the page. */ () => {
     render(<DocsBlocks blocks={[code("one", "toml", "# file: macOS\na = 1"), code("two", "toml", "# file: Linux\nb = 2")]} />);
     const first = screen.getByRole("tab", { name: "macOS" });
