@@ -1185,6 +1185,19 @@ describe("normalizeAtif on a v2 event stream", () => {
     expect(steps[1].record.event_ids).toEqual(["e5"]);
   });
 
+  it("reads protojson decimal string fields in compaction as numbers on events and trajectories", () => {
+    const { steps: eventSteps } = read(
+      { step: { source: "user", content: [{ text: "go" }] } },
+      { step: { source: "system", compaction: { event_id_start: "e1", step_id_start: "bad", step_id_end: "5", tokens_before: "900", tokens_after: "0" } } },
+    );
+    expect(eventSteps[1].compaction).toMatchObject({ step_id_start: 1, step_id_end: 5, tokens_before: 900, tokens_after: 0 });
+    const { trajectories: [traj] } = normalizeAtif(ndjson(V2_META,
+      { type: "trajectory", trajectory_id: "t", trajectory: { agent: { name: "a" } } },
+      { type: "step", trajectory_id: "t", step: { step_id: 1, source: "system", compaction: { step_id_start: "2", step_id_end: "4", tokens_before: "1000", tokens_after: "0" } } },
+    ));
+    expect(traj.steps[0].compaction).toEqual({ step_id_start: 2, step_id_end: 4, tokens_before: 1000, tokens_after: 0 });
+  });
+
   it("rewinds to a header event when branch.after_event_id names it", () => {
     const { steps, displacedEventIds } = read(
       { trajectory: { agent: { name: "a" } } },

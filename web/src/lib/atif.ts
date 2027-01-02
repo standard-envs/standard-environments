@@ -1093,6 +1093,17 @@ function foldEvents(events: readonly AtifV2Event[]): AtifV2Step[] {
   });
 }
 
+/** A compaction record with its int64 fields read as numbers, keeping absent fields absent. */
+function readCompaction(comp: AtifV2Compaction): AtifV2Compaction {
+  return {
+    ...comp,
+    ...(comp.step_id_start !== undefined ? { step_id_start: measured(comp.step_id_start) } : {}),
+    ...(comp.step_id_end !== undefined ? { step_id_end: measured(comp.step_id_end) } : {}),
+    ...(comp.tokens_before !== undefined ? { tokens_before: measured(comp.tokens_before) } : {}),
+    ...(comp.tokens_after !== undefined ? { tokens_after: measured(comp.tokens_after) } : {}),
+  };
+}
+
 /** Resolve compaction `step_id_start` and `step_id_end` from `event_id_*`, mapping pre-step headers to step 1. */
 function resolveCompactionRanges(steps: readonly AtifV2Step[], headers: ReadonlySet<string>, aliases: ReadonlyMap<string, string | null>): AtifV2Step[] {
   const byEvent = new Map<string, number>();
@@ -1115,16 +1126,16 @@ function resolveCompactionRanges(steps: readonly AtifV2Step[], headers: Readonly
   };
   return steps.map((step) => {
     const comp = step.compaction;
-    if (!comp || (comp.event_id_start == null && comp.event_id_end == null)) return step;
-    const start = comp.step_id_start ?? stepOf(comp.event_id_start);
-    const end = comp.step_id_end ?? stepOf(comp.event_id_end);
+    if (!comp) return step;
+    const start = measured(comp.step_id_start) ?? stepOf(comp.event_id_start);
+    const end = measured(comp.step_id_end) ?? stepOf(comp.event_id_end);
     return {
       ...step,
-      compaction: {
+      compaction: readCompaction({
         ...comp,
         ...(start != null ? { step_id_start: start } : {}),
         ...(end != null ? { step_id_end: end } : {}),
-      },
+      }),
     };
   });
 }
@@ -1211,7 +1222,7 @@ function readStep(step: AtifV2Step, looseResults: readonly string[] = []) {
     startTime: step.start_time ?? null,
     endTime: step.end_time ?? null,
     stopReason: step.stop_reason ?? null,
-    compaction: step.compaction ?? null,
+    compaction: step.compaction ? readCompaction(step.compaction) : null,
     metrics: readMetrics(step.metrics),
     actions,
     /** v1 results that name no call. */
