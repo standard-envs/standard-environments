@@ -97,7 +97,7 @@ function Info({ m, infoKey, detail }: { m: Model; infoKey: string; detail?: stri
     <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip}
       onFocus={() => setFocused(true)} onClick={() => setFocused(true)} onBlur={() => setFocused(false)}
       className="h-6 w-6 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
-    <span id={tip} role="tooltip" hidden={!open} className="absolute left-0 top-full z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg max-sm:inset-x-0 max-sm:top-full max-sm:w-auto">
+    <span id={tip} hidden={!open} role="tooltip" className="absolute left-0 top-full z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg max-sm:inset-x-0 max-sm:top-full max-sm:w-auto">
       {w.what ? <><b className="block">What it is</b><span className="mb-2 block text-muted">{w.what}</span></> : null}
       {w.why ? <><b className="block">Why it matters</b><span className={note ? "mb-2 block text-muted" : "block text-muted"}>{w.why}</span></> : null}
       {note ? <span className="block text-muted">{note}</span> : null}
