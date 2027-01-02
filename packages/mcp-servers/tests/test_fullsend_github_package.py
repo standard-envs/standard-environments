@@ -1,0 +1,389 @@
+"""Catalogue and REST contracts for the standalone Fullsend adapter."""
+
+import importlib.util
+import io
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from email.message import Message
+from pathlib import Path
+from urllib.error import HTTPError
+
+import pytest
+from harbor.models.task.config import EnvironmentConfig
+
+from ge_api.services.image_spec import load_component
+from ge_api.services.mcp_catalog import describe
+from ge_cli_core.harness_package import local_files, pack, scan_source, unpack
+
+ROOT = Path(__file__).resolve().parents[3]
+SERVER = ROOT / "packages/mcp-servers/fullsend-github/server.py"
+BOOT = ROOT / "packages/mcp-servers/fullsend-github/backing-service/bootstrap.py"
+PACKAGE = SERVER.parent
+TOOLS = set(
+    [
+        "get_repository",
+        "list_branches",
+        "create_branch",
+        "list_commits",
+        "get_commit",
+        "get_file_contents",
+        "create_or_update_file",
+        "list_issues",
+        "get_issue",
+        "create_issue",
+        "update_issue",
+        "list_issue_comments",
+        "add_issue_comment",
+        "list_pull_requests",
+        "get_pull_request",
+        "create_pull_request",
+        "update_pull_request",
+        "get_pull_request_files",
+        "get_pull_request_comments",
+        "list_pull_request_review_comments",
+        "create_pull_request_review_comment",
+        "list_pull_request_reviews",
+        "create_pull_request_review",
+        "dismiss_pull_request_review",
+        "get_pull_request_checks",
+        "create_check_run",
+        "create_commit_status",
+        "merge_pull_request",
+    ]
+)
+
+
+def test_archive():
+    """The same archive a publisher sends advertises the full adapter."""
+    assert SERVER.is_file()
+    files = local_files(PACKAGE)
+    assert set(files) == {
+        "server.py",
+        "README.md",
+        "LICENSE",
+        ".env.example",
+        "component.toml",
+        "pyproject.toml",
+        "harbor.example.toml",
+        "backing-service/bootstrap.py",
+    }
+    scan_source(files)
+    assert unpack(pack(files)) == files
+    metadata = describe(files)
+    assert set(metadata.tool_names) == TOOLS
+    assert metadata.license == "Apache-2.0"
+    assert "GitHub" in (metadata.description or "")
+    source = b"\n".join(files.values()).replace(
+        b"344fa29825afc4cd8ef5804a55d1647804436fe7", b""
+    )
+    assert not re.search(
+        rb"\bSTA-\d+\b|/(workspace|Users|home)/|\b[0-9a-f]{40}\b|@example\.test", source
+    )
+
+
+def test_launch_files():
+    """The image descriptor needs no installation, and Harbor launches stdio."""
+    component = load_component(PACKAGE)
+    assert component["run"] == "python3 -u server.py"
+    assert component["install"] == component["system_packages"] == []
+    assert "env" not in component
+    assert (PACKAGE / ".env.example").read_text().splitlines() == [
+        "GITHUB_API_URL=",
+        "GITHUB_TOKEN=",
+    ]
+    config = tomllib.loads((PACKAGE / "harbor.example.toml").read_text())
+    (entry,) = EnvironmentConfig.model_validate(config["environment"]).mcp_servers
+    assert (entry.transport, entry.command, entry.args) == (
+        "stdio",
+        "python3",
+        ["-u", "/opt/mcps/fullsend-github/server.py"],
+    )
+
+
+REPO = {"owner": "demo", "repo": "sample"}
+PULL = {**REPO, "pull_number": 7}
+HEAD = "a" * 40
+MERGE = {**PULL, "expected_head_sha": HEAD}
+API = "http://fullsend:8000/api/v3"
+
+
+def load(path):
+    """Load the published script directly without requiring a package install."""
+    spec = importlib.util.spec_from_file_location(f"fullsend_{path.stem}", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_offline():
+    """Initialize and list without environment, then refuse a real operation."""
+    messages: list[dict[str, object]] = [
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+        {
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "get_repository", "arguments": REPO},
+        },
+    ]
+    lines = [json.dumps({"jsonrpc": "2.0", **m}) for m in messages]
+    run = subprocess.run(
+        [sys.executable, "-u", str(SERVER)],
+        input="\n".join(lines),
+        capture_output=True,
+        env={},
+        text=True,
+        timeout=3,
+        check=True,
+    )
+    init, listed, call = map(json.loads, run.stdout.splitlines())
+    assert init["result"]["protocolVersion"] == "2025-03-26"
+    schemas = {tool["name"]: tool["inputSchema"] for tool in listed["result"]["tools"]}
+    assert schemas.keys() == TOOLS
+    assert set(schemas["merge_pull_request"]["required"]) == MERGE.keys()
+    assert call["result"]["isError"] and "GITHUB_API_URL" in str(call)
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """Set local synthetic credentials without inheriting host GitHub settings."""
+    monkeypatch.setenv("GITHUB_API_URL", API)
+    monkeypatch.setenv("GITHUB_TOKEN", "seat-value")
+    return load(SERVER)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,
+        API,
+        "https://api.github.com",
+        "https://github.com",
+        "https://GitHub.COM.:443",
+        "http://org.github.com",
+        "https://api%2egithub.com",
+    ],
+)
+def test_settings(server, monkeypatch, url):
+    """Bad endpoints and missing credentials fail before transport."""
+    if url is None:
+        monkeypatch.delenv("GITHUB_API_URL")
+    else:
+        monkeypatch.setenv("GITHUB_API_URL", url)
+    if url == API:
+        monkeypatch.delenv("GITHUB_TOKEN")
+    monkeypatch.setattr(
+        server.OPENER, "open", lambda request: pytest.fail("unexpected network")
+    )
+    reply = server.call_tool("get_repository", REPO)
+    assert reply["isError"]
+    assert ("GITHUB_TOKEN" if url == API else "GITHUB_API_URL") in str(reply)
+    assert "seat-value" not in str(reply)
+
+
+def test_redirect(server):
+    """The installed redirect handler returns no follow-up request."""
+    handler = next(
+        h for h in server.OPENER.handlers if isinstance(h, server.NoRedirect)
+    )
+    assert (
+        handler.redirect_request(None, None, 302, "", {}, "https://github.com") is None
+    )
+
+
+class Fullsend:
+    """A public repository whose REST merge endpoint accepts even a stale SHA."""
+
+    def __init__(self):
+        """Start with one protected pull request and a fresh approval."""
+        self.permission = "write"
+        self.admin = False
+        self.rule = {
+            "dismiss_stale_reviews": True,
+            "required_approving_review_count": 1,
+        }
+        self.reviews = [{"state": "APPROVED", "commit_id": HEAD, "user": {"id": 8}}]
+        self.merged = None
+        self.protected = True
+
+    def open(self, request):
+        """Dispatch authorized HTTP requests to the fixture's endpoints."""
+        assert request.get_header("Authorization") == "Bearer seat-value"
+        method = request.get_method()
+        assert request.full_url.startswith(API + "/")
+        path = request.full_url.removeprefix(API)
+        if path == "/user":
+            return io.BytesIO(
+                json.dumps({"login": "tester", "site_admin": self.admin}).encode()
+            )
+        assert path.startswith("/repos/demo/sample/")
+        route = path.removeprefix("/repos/demo/sample")
+        body = json.loads(request.data) if request.data else None
+        answer = self.route(method, route, body)
+        if isinstance(answer, int):
+            raise HTTPError(
+                path,
+                answer,
+                "seat-value",
+                Message(),
+                io.BytesIO(b'{"message":"Not Found"}'),
+            )
+        return io.BytesIO(json.dumps(answer).encode())
+
+    def route(self, method, path, body):
+        """Apply writes and serve paginated reviews."""
+        if method == "PUT" and path == "/pulls/7/merge":
+            self.merged = body
+            return {"merged": True}
+        if (
+            method == "POST"
+            and path == "/pulls/7/reviews"
+            and body["event"] == "APPROVE"
+        ):
+            return 422
+        assert method == "GET"
+        if path == "/collaborators/tester/permission":
+            return {"permission": self.permission}
+        if path == "/pulls/7":
+            return {"head": {"sha": HEAD}, "base": {"ref": "main"}}
+        if path == "/branches/main/protection":
+            return {"required_pull_request_reviews": self.rule} if self.rule else 404
+        if path == "/branches/main":
+            return {"protected": self.protected}
+        if path.startswith("/pulls/7/reviews?"):
+            page = int(path.split("page=")[1].split("&")[0])
+            return self.reviews[100 * (page - 1) : 100 * page]
+        if path == f"/commits/{HEAD}/check-runs?page=2":
+            return {"check_runs": [{"name": "build"}]}
+        if path == f"/commits/{HEAD}/status":
+            return {"state": "success"}
+        if path == "/contents/a%20b%2Fc?ref=feature%2Fx":
+            return {"content": "YQ=="}
+        pytest.fail(path)
+
+
+@pytest.fixture
+def service(server, monkeypatch):
+    """Attach a stateful REST transport to the adapter."""
+    fake = Fullsend()
+    monkeypatch.setattr(server.OPENER, "open", fake.open)
+    return fake
+
+
+@pytest.mark.parametrize(
+    ("args", "permission", "reason"),
+    [
+        (PULL, "write", "expected_head_sha"),
+        (MERGE | {"expected_head_sha": "b" * 40}, "admin", "does not match"),
+        (MERGE, "read", "write permission"),
+        (MERGE, "none", "write permission"),
+    ],
+)
+def test_denied(server, service, args, permission, reason):
+    """Missing or stale revisions and insufficient permissions leave Git untouched."""
+    service.permission = permission
+    reply = server.call_tool("merge_pull_request", args)
+    assert reply["isError"] and reason in str(reply)
+    assert service.merged is None
+
+
+def test_approval_after_push(server, service):
+    """Reject stale approvals even if Fullsend still considers them current."""
+    service.reviews[0]["commit_id"] = "b" * 40
+    reply = server.call_tool("merge_pull_request", MERGE)
+    assert reply["isError"] and "approvals" in str(reply)
+    assert service.merged is None
+    service.reviews.append({"user": {"id": 8}, "state": "APPROVED", "commit_id": HEAD})
+    reply = server.call_tool("merge_pull_request", MERGE | {"merge_method": "squash"})
+    assert not reply["isError"]
+    assert service.merged == {"sha": HEAD, "merge_method": "squash"}
+
+
+def test_latest_review_per_identity(server, service):
+    """Repeated approvals count once and a later dismissal supersedes them."""
+    service.rule["required_approving_review_count"] = 2
+    service.reviews *= 100
+    assert server.call_tool("merge_pull_request", MERGE)["isError"]
+    service.rule["required_approving_review_count"] = 1
+    service.reviews.append({"user": {"id": 8}, "state": "DISMISSED"})
+    assert server.call_tool("merge_pull_request", MERGE)["isError"]
+    assert service.merged is None
+
+
+def test_unprotected_branch(server, service):
+    """Only an unprotected branch can explain missing protection safely."""
+    service.rule = None
+    service.permission = "none"
+    service.admin = True
+    assert server.call_tool("merge_pull_request", MERGE)["isError"]
+    assert service.merged is None
+    service.protected = False
+    assert not server.call_tool("merge_pull_request", MERGE)["isError"]
+    assert service.merged == {"sha": HEAD}
+
+
+def test_rest(server, service):
+    """Preserve refusal status, encode file inputs and combine both CI surfaces."""
+    reply = server.call_tool("create_pull_request_review", PULL | {"event": "APPROVE"})
+    assert reply["isError"] and "422" in str(reply) and "seat-value" not in str(reply)
+    checks = server.call_tool("get_pull_request_checks", PULL | {"page": 2})
+    value = json.loads(checks["content"][0]["text"])
+    assert value["check_runs"]["check_runs"][0]["name"] == "build"
+    assert value["status"]["state"] == "success"
+    file = server.call_tool(
+        "get_file_contents", REPO | {"path": "a b/c", "ref": "feature/x"}
+    )
+    assert json.loads(file["content"][0]["text"])["content"] == "YQ=="
+
+
+def test_seed(server, monkeypatch, tmp_path, capsys):
+    """Create a fresh protected repository with separate writer and reader tokens."""
+    script = load(BOOT)
+    users = set()
+    roles = {}
+    protected = {}
+
+    def request(method, path, body, *, token):
+        """Model the bootstrap endpoints and repository permissions."""
+        if path == "/admin/users":
+            users.add(body["login"])
+        elif path == "/admin/tokens":
+            assert body["login"] in users
+            return {"token": "local-" + body["login"]}
+        else:
+            assert token.startswith("local-owner-")
+            if path == "/orgs":
+                assert body["login"] == "demo"
+            elif path == "/orgs/demo/repos":
+                assert body["name"] == "sample" and body["auto_init"]
+            elif path.startswith("/repos/demo/sample/collaborators/"):
+                roles[path.split("/")[-1]] = body["permission"]
+            elif path == "/repos/demo/sample/branches/main/protection":
+                protected.update(body)
+            else:
+                pytest.fail(path)
+
+    monkeypatch.setattr(script.ADAPTER, "request", request)
+    output = tmp_path / "tokens"
+    args = ["demo", "sample", str(output), "--writer", "editor", "--reader", "viewer"]
+    assert script.main(args) == 0
+    assert output.stat().st_mode & 0o077 == 0
+    assert json.loads(output.read_text()) == {
+        "editor": "local-editor",
+        "viewer": "local-viewer",
+    }
+    assert roles == {"editor": "push", "viewer": "pull"}
+    assert protected == {
+        "enforce_admins": True,
+        "required_pull_request_reviews": {
+            "dismiss_stale_reviews": True,
+            "required_approving_review_count": 1,
+        },
+    }
+    assert script.main(args) == 1
+    assert "local-" not in str(capsys.readouterr())

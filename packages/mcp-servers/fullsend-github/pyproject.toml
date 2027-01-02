@@ -1,0 +1,11 @@
+[project]
+name = "fullsend-github-mcp"
+version = "0.1.0"
+description = "GitHub issues, pull requests, reviews, checks and merges on isolated Fullsend."
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+exclude-newer = "1 week"

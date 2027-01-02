@@ -1,0 +1,10 @@
+[environment.env]
+GITHUB_API_URL = "http://fullsend:8000/api/v3"
+GITHUB_TOKEN = "${GITHUB_TOKEN}"
+
+# This package, copied into the image at /opt/mcps/fullsend-github.
+[[environment.mcp_servers]]
+name = "github"
+transport = "stdio"
+command = "python3"
+args = ["-u", "/opt/mcps/fullsend-github/server.py"]
