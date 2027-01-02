@@ -715,3 +715,22 @@ def test_a_request_queued_when_the_attempt_closes_never_reaches_the_api(
     second.join(5)
     assert len(upstream.hits) == 1 and sorted(statuses) == [503, 503]
     proxy.httpd.shutdown()
+
+
+@pytest.mark.parametrize("length", ["-1", "x", "1.5"])
+def test_a_request_with_a_bad_content_length_gets_400_at_once(
+    tmp_path, upstream, length
+):
+    """A length that is not a non-negative integer is refused at once, instead of
+    the proxy reading the body until the connection closes."""
+    import socket
+
+    proxy, port = start(tmp_path / "model.jsonl", upstream)
+    conn = socket.create_connection(("127.0.0.1", port), timeout=2)
+    conn.sendall(
+        f"POST /v1/messages HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n"
+        "{}".encode()
+    )
+    assert conn.recv(12).startswith(b"HTTP/1.1 400") and upstream.hits == []
+    conn.close()
+    proxy.httpd.shutdown()

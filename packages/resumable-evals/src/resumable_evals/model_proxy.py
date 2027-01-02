@@ -637,7 +637,14 @@ class ModelProxy:
                 # Review, shown invalid: a read deadline or request bound would be a cap
                 # with no recorded incident (Code rule 12); the container is the proxy's
                 # one client, and the attempt's end stops the server.
-                n = int(self.headers.get("Content-Length") or 0)
+                length = self.headers.get("Content-Length") or "0"
+                if not (length.isascii() and length.isdigit()):  # -1 reads to EOF
+                    self.send_error(
+                        400, "Content-Length must be a non-negative integer"
+                    )
+                    self.close_connection = True
+                    return
+                n = int(length)
                 raw = self.rfile.read(n) if n else None
                 if (
                     self.command == "POST"
