@@ -1061,7 +1061,7 @@ function ConnectorPanel({
         <li>
           <b className="font-medium text-text">4. Run it</b> while the server is
           up:
-          <ul className="mt-1 grid gap-0.5">
+          <ul className="mt-1 grid gap-1.5">
             {Object.entries(connector.runCommands).map(([platform, command]) => (
               <li key={platform} className="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)_auto] items-center gap-2 font-mono text-[10.5px]">
                 <span className="text-faint">{platform}</span>

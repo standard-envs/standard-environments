@@ -287,7 +287,7 @@ function MemberRow({ member, row, problems, command, onEdit, onRemove }: {
           {command.kind === "harness" ? (
             <p>The harness supplies this command.</p>
           ) : (
-            <TerminalBlock>{command.command}</TerminalBlock>
+            <TerminalBlock wrap>{command.command}</TerminalBlock>
           )}
         </div>
       ) : null}

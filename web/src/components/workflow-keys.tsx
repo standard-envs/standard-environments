@@ -300,7 +300,7 @@ export function WorkflowSetupPanel({
           </span>
           <CopyButton text={terminalCommands} label="Copy commands" />
         </div>
-        <TerminalBlock label="Your terminal commands">{terminalCommands}</TerminalBlock>
+        <TerminalBlock label="Your terminal commands" wrap>{terminalCommands}</TerminalBlock>
       </div>
 
       <div className="space-y-2 border-t border-border-soft pt-2.5">

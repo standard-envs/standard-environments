@@ -1,6 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Markdown } from "./markdown";
+import { EDITOR_CODE_LANGUAGES, codeLanguage } from "@/lib/code-languages";
+import { isTerminalFence } from "./terminal-block";
 
 describe("Markdown code fences", () => {
   it("uses terminal styling for shell aliases and leaves other fences alone", () => {
@@ -11,4 +13,14 @@ describe("Markdown code fences", () => {
     expect(screen.getByText("print('hello')").closest("pre")).not.toHaveAttribute("data-theme");
     expect(screen.getByText("plain").closest("pre")).not.toHaveAttribute("data-theme");
   });
+});
+
+/** Keep the lightweight fence classifier aligned with the shared language registry. */
+it("recognizes the same terminal languages and aliases as the editor registry", () => {
+  for (const [id, item] of Object.entries(EDITOR_CODE_LANGUAGES)) {
+    for (const language of [id, ...(item.aliases ?? [])]) {
+      const node: Parameters<typeof isTerminalFence>[0] = { type: "element", tagName: "pre", properties: {}, children: [{ type: "element", tagName: "code", properties: { className: [`language-${language}`] }, children: [] }] };
+      expect(isTerminalFence(node)).toBe(codeLanguage(language)?.chrome === "terminal");
+    }
+  }
 });

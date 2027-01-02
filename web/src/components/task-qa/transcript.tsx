@@ -1,10 +1,15 @@
 "use client";
 
 import type { ThreadMessageLike } from "@assistant-ui/react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { isTerminalFence, TerminalFence } from "@/components/ui/terminal-block";
 import type { QaTurn } from "@/data/task-qa-client";
+
+const MARKDOWN_COMPONENTS: Components = {
+  img: () => <span>[image]</span>,
+  pre: ({ children, node }) => isTerminalFence(node) ? <TerminalFence>{children}</TerminalFence> : <pre>{children}</pre>,
+};
 
 /** Render model text as Markdown, including evidence links, without raw HTML. */
 export function MarkdownText({ text }: { text: string }) {
@@ -12,7 +17,7 @@ export function MarkdownText({ text }: { text: string }) {
     <div className="prose prose-sm max-w-none break-words text-text">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        components={{ img: () => <span>[image]</span>, pre: ({ children, node }) => isTerminalFence(node) ? <TerminalFence>{children}</TerminalFence> : <pre>{children}</pre> }}
+        components={MARKDOWN_COMPONENTS}
       >
         {text}
       </ReactMarkdown>

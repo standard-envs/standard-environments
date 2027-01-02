@@ -48,3 +48,12 @@ describe("transcript code fences", () => {
     expect(screen.getByText("{}").closest("pre")).not.toHaveAttribute("data-theme");
   });
 });
+
+describe("streaming transcript", () => {
+  it("preserves the code block when text updates", () => {
+    const { container, rerender } = render(<MarkdownText text={"```sh\necho hello\n```"} />);
+    const pre = container.querySelector("pre");
+    rerender(<MarkdownText text={"```sh\necho hello\n```\n\nMore text."} />);
+    expect(container.querySelector("pre")).toBe(pre);
+  });
+});
