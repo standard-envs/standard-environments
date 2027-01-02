@@ -1455,3 +1455,24 @@ it("holds Apply scope after an unexpected component version until the draft is r
   await waitFor(() => expect(screen.getByRole("button", { name: "Reload latest" })).toBeEnabled());
   expect(screen.getByRole("button", { name: "Apply scope" })).toBeDisabled();
 });
+
+it.each([
+  ["save", SAVE, "plan", "Save to library", "Reload draft"],
+  ["recompute", CONVERT, "convert", "Recompute conversion", "Reload latest"],
+])("keeps a refused %s when its reload cannot read the draft", async (_case, path, view, action, reload) => {
+  const { routes, reads } = openScoped(view, {
+    ["POST " + path]: () => Response.json({ detail: { error: "newer_version", summary: "", version: 4 } }, { status: 409 }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: action }));
+  await waitFor(() => expect(screen.getByRole("button", { name: reload })).toBeEnabled());
+  routes.set("GET " + PLANS + "/shop", () => Response.json({}, { status: 503 }));
+  const before = reads.length;
+  await act(async () => press(reload));
+  await waitFor(() => expect(reads.length).toBeGreaterThan(before));
+  await screen.findByText("Refinement is unavailable. Try again later.");
+  expect(screen.getByRole("button", { name: reload })).toBeEnabled();
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(4)));
+  press(reload);
+  await waitFor(() => expect(screen.queryByRole("button", { name: reload })).toBeNull());
+  expect(screen.getByRole("button", { name: action })).toBeEnabled();
+});
