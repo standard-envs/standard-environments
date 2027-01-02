@@ -103,6 +103,7 @@ describe("component facts", () => {
     const grabber = component("grab", { kind: "state_collector", collector_meta: { detected_scripts: ["ops/pull.py"] } });
     expect(card(grabber).grabber?.status).toBe("ready");
     expect(card({ ...grabber, collector_meta: null }).grabber?.status).toBe("needs_script");
+    expect(card({ ...grabber, collector_meta: { detected_scripts: [] } }).grabber?.status).toBe("needs_script");
     expect(card({ ...grabber, fidelity: "simplified" }).grabber?.status).toBe("synthetic_fixture");
   });
 
@@ -115,6 +116,7 @@ describe("component facts", () => {
   });
 
   it("counts notes linked either way", () => {
+    /** One human note. */
     const note = (id: string) => component(id, { kind: "human_note" });
     const flow = planToFlow(plan([component("api"), note("a"), note("b"), component("db")], [link("a", "api"), link("api", "b"), link("api", "db")]), false);
     expect(flow.nodes.filter((node) => node.type === "component").map((node) => node.data.notes)).toEqual([2, 0]);

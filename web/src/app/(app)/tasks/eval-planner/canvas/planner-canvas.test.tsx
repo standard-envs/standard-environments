@@ -46,7 +46,7 @@ it("shows every fact of an included component", async () => {
   await draw([component("mail", {
     label: "Gmail API", description: "Outbound Gmail calls", repo: "shop", user_locked: true, human_in_loop: true,
     intercept_mode: "dns_tls_cert", hardcoded_host: "gmail.googleapis.com", methods: ["send", "list"], ports: ["5433", "80"],
-  })], {
+  }), component("db", { ports: ["5432"] })], {
     conversion: { items: [{ node_id: "mail", resolution: "reuse_emulator", match_name: "email" }] },
     seed_plan: { items: [{ node_id: "mail", capture_policy: "non_rewindable_live_capture" }] },
   });
@@ -56,6 +56,7 @@ it("shows every fact of an included component", async () => {
   ]) expect(within(mail).getByText(fact)).toBeVisible();
   expect(within(mail).getByRole("img", { name: "Kept on rescan" })).toBeVisible();
   expect(mail).not.toHaveTextContent("80");
+  expect(within(card("db")).getByText("5432")).toBeVisible();
 });
 
 it("says where to look for a grabber with no script, and names the script of a ready one", async () => {

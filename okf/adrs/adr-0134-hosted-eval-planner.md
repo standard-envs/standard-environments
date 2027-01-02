@@ -6,6 +6,8 @@ status: stable
 timestamp: "2027-01-01"
 tags: [adr, refinement, evaluations]
 sources:
+  - "web/src/app/(app)/tasks/eval-planner/canvas/planner-canvas.tsx"
+  - "web/src/app/(app)/tasks/eval-planner/canvas/planner-flow.ts"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-catalog.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-header.tsx"
   - "web/src/app/(app)/tasks/eval-planner/eval-planner-previews.tsx"
@@ -90,7 +92,16 @@ The page has the local planner's six tabs, in its order (STA-2183):
 | App library | `catalog` | the catalog's indexed total |
 
 Notes are not counted as components. A plan without a conversion gap count shows
-none. Canvas says it is not ready yet.
+none.
+
+Canvas draws the plan's components, notes and connections with React Flow
+(STA-2216). It changes nothing: cards cannot be moved, linked or deleted, and
+the lock button turns selection on and off. Excluded components and their
+connections are hidden until Show excluded, which stays on across tabs and plans
+until the page is left; notes are always drawn. A card without a stored position
+goes below the placed ones, in columns by kind, with excluded ones last. A State
+Grabber's status comes from the seed plan when it lists the grabber, because the
+plan's own record omits whether a built-in one is ready.
 
 `/tasks?section=eval-planner` without a `plan` puts the first plan of the
 service's list, its newest, in the URL, so a later reorder does not change the

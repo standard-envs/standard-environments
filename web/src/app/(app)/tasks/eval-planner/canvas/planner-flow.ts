@@ -56,7 +56,9 @@ export type ComponentNode = Node<ComponentData, "component">;
 export type NoteNode = Node<{ kind: string; text: string }, "note">;
 export type PlannerNode = ComponentNode | NoteNode;
 
+/** Notes are drawn whatever the scope, and are not components. */
 const isNote = (node?: PlanNode) => node?.kind === "human_note";
+/** A component left out of this eval. */
 const isExcluded = (node: PlanNode) => !isNote(node) && node.scope === "out_of_scope";
 
 /** Columns of the local planner's Auto-layout, left to right. */

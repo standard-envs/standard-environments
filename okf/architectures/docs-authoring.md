@@ -94,7 +94,8 @@ It also describes recorded sessions, conversion, seeds and previews (STA-2112),
 including preview copy/download actions and optional catalog gym template and
 world mode overrides (STA-2127), and how to add to a draft's scope, apply it,
 and recover from a failed or outdated change (STA-2118).
-It covers GitHub selection, scan confirmation and rescan recovery (STA-2120).
+It covers GitHub selection, scan confirmation and rescan recovery (STA-2120),
+and what the canvas's cards, badges, links and controls mean (STA-2216).
 
 The checked-in guides, listed parents first in `services/api/src/ge_api/docs_seed.json`,
 distill the cited OKF notes in application navigation order and are maintained manually.
