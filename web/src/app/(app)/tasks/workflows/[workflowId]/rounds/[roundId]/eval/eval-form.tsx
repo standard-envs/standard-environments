@@ -128,6 +128,7 @@ interface Kept {
   readonly rubric: boolean | null;
   readonly sameSolver: boolean;
   readonly statePack?: string;
+  readonly evalPlanId?: string;
   readonly teamDraft?: { commit: string; overrides: EvalTeamOverrides };
 }
 
@@ -944,6 +945,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const team = hasTeam && valueOf("type") === "mac" ? form.team : undefined;
   const packs = team ? form.state_packs : undefined;
   const pack = packs?.find((item) => item.id === kept.statePack);
+  const evalPlans = form.eval_plans;
+  const evalPlan = evalPlans?.find((item) => item.id === kept.evalPlanId);
   /** The action the service offers under *id*. */
   const offer = (id: string) => form.actions.find((action) => action.id === id);
   /** The build a team can have instead of a map, when the service offers both. */
@@ -1048,6 +1051,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       ...(team ? { map_only: maps } : {}),
       ...(seed ? { variation_of: seed.variation_of } : {}),
       ...(pack ? { state_pack: pack.id, base: pack.base } : {}),
+      ...(evalPlan ? { eval_plan_id: evalPlan.id, eval_plan_revision: evalPlan.revision } : {}),
       ...(overrides ? { team_overrides: overrides } : {}),
       values: submitted,
     };
@@ -1264,6 +1268,37 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
                   <p><span className="text-muted">Work repository</span> {pack.work_repo} · <code>{pack.initial_checkout.slice(0, 7)}</code></p>
                   <p><span className="text-muted">Captured</span> <time dateTime={pack.captured_at}>{pack.captured_at}</time></p>
                   <p><span className="text-muted">Lane / run</span> {pack.lane} / {pack.run}</p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {evalPlans?.length ? (
+            <div className="space-y-1.5">
+              <label className="grid min-w-0 gap-1 text-[12px] text-muted">
+                Saved eval plan
+                <select
+                  className="input w-full min-w-0 text-[12px]"
+                  value={evalPlan?.id ?? ""}
+                  onChange={(event) => edit({ evalPlanId: event.target.value })}
+                >
+                  <option value="">No saved eval plan</option>
+                  {evalPlans.map((offer) => (
+                    <option key={offer.id} value={offer.id}>
+                      {offer.name}{offer.name === offer.id ? "" : ` (${offer.id})`}{offer.base_gym ? ` · ${offer.base_gym}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {evalPlan ? (
+                <div className="grid gap-1 text-[12px] [overflow-wrap:anywhere] sm:grid-cols-2">
+                  <p><span className="text-muted">Saved eval plan</span> {evalPlan.name}</p>
+                  <p><span className="text-muted">Revision</span> <code>{evalPlan.revision.slice(0, 12)}</code></p>
+                  {evalPlan.base_gym ? <p><span className="text-muted">Base gym</span> {evalPlan.base_gym}</p> : null}
+                  {evalPlan.state_pack_id ? <p><span className="text-muted">Linked state pack</span> {evalPlan.state_pack_id}</p> : null}
+                  <p>
+                    <span className="text-muted">Scope</span>{" "}
+                    {countLabel(evalPlan.in_scope_count, "in-scope component")} · {countLabel(evalPlan.gap_count, "gap")}
+                  </p>
                 </div>
               ) : null}
             </div>

@@ -350,6 +350,8 @@ class TraceRun(Base):
     )
     source_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     outcomes: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    #: Verified historical eval inputs explicitly bound to this ended run (ADR-0092).
+    eval_inputs: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     started_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     last_event_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(Timestamp)

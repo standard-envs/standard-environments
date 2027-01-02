@@ -9,7 +9,7 @@ tags:
   - authorization
   - repo-sources
 status: stable
-timestamp: "2026-12-24"
+timestamp: "2027-01-02"
 sources:
   - "services/api/src/ge_api/services/refinement_jobs.py"
   - "services/api/src/ge_api/services/refinement_linear.py"
@@ -606,11 +606,29 @@ another: every job's machine runs as the same Google account.
     NULL`) by exact UUID, lane and folder (`409 run_missing` or `409
     run_not_ended`, with no partial results). The response returns `owner_id`,
     `workflow_id`, each run's exact UUID, lane, folder, UTC `started_at` and
-    `ended_at`, and six nullable historical fields (`work_repository_id`,
+    `ended_at`, and seven nullable historical fields (`work_repository_id`,
     `work_repo`, `initial_checkout`, `captured_at`, `board_snapshot_ref`,
-    `sanitized_state_pack_id`), returning `null` for any field not
-    independently recorded on the run rather than inferring it from URLs,
+    `sanitized_state_pack_id`, `sanitized_state_pack_revision`), read from the
+    nullable `trace_runs.eval_inputs` JSONB column and returning `null` for any
+    field not explicitly recorded on the run rather than inferring it from URLs,
     traces, job rows, linked repository HEAD, or live databases.
+
+    The workflow owner may bind or clear a verified sanitized State Pack on an
+    ended, non-collected run via
+    `PUT /refinement/workflows/{workflow_id}/runs/{run_id}/eval-inputs`
+    (browser session or personal API key with push access, returning
+    `Cache-Control: no-store`, [STA-2130](https://linear.app/standard-environments/issue/STA-2130)).
+    Before writing `trace_runs.eval_inputs`, the app verifies ownership, ended
+    run state, and absence of open lane removals; releases its DB connection
+    before fetching the owner's State Pack manifest from the refinement
+    service; confirms `privacy.sanitized` is true (not `local_only`) with a
+    valid 64-hex manifest `revision`, `repo.work_repo`, 40-hex `repo.base_sha`,
+    and timezone-aware `captured_at`; and re-checks the run in DB while
+    resolving `work_repository_id` authoritatively from the owner's connected
+    `repo_sources` row matching `work_repo` (`409` if disconnected;
+    client-supplied repository IDs are never accepted), pinning both
+    `sanitized_state_pack_id` and `sanitized_state_pack_revision`. Passing
+    `state_pack_id: null` clears the pack binding.
 
 21. **An owner reads one refinement's logs** ([STA-1944](https://linear.app/standard-environments/issue/STA-1944)).
     `GET /refinement/workflows/{workflow_id}/refinement-logs` takes a browser session

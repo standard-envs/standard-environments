@@ -2838,6 +2838,16 @@ const evalFormSchema = z.object({
       lane: z.string(),
       run: z.string(),
     })).optional(),
+    eval_plans: z.array(z.object({
+      id: z.string(),
+      name: z.string(),
+      revision: z.string(),
+      base_gym: z.string().nullable(),
+      state_pack_id: z.string().nullable(),
+      in_scope_count: countSchema,
+      gap_count: countSchema,
+      updated_at: z.string(),
+    })).optional(),
     /** The runs the round learned from; one that took over a day needs a team time limit. */
     runs: z.array(z.object({ needs_time_limit: z.boolean() })),
     running: z.array(z.string()),
@@ -2976,6 +2986,8 @@ export interface EvalStartRequest {
   readonly map_only?: boolean;
   readonly state_pack?: string;
   readonly base?: string;
+  readonly eval_plan_id?: string;
+  readonly eval_plan_revision?: string;
   readonly team_overrides?: EvalTeamOverrides;
   /** Visible variation settings and edits, keyed by field name. */
   readonly values: Readonly<Record<string, string | number | boolean>>;
