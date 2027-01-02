@@ -353,6 +353,12 @@ def check_mounts(run_args: list[str]) -> None:
         elif a.startswith(("--volume=", "--mount=")):
             flag, _, value = a.partition("=")
             specs.append((flag, value))
+        elif a.startswith("-") and not a.startswith("--"):
+            # Docker's short flags: -v=SPEC, -vSPEC, or after boolean ones (-dv SPEC)
+            short = a[1:].lstrip("dtiP")
+            if short.startswith("v"):
+                value = short[1:].removeprefix("=")
+                specs.append(("-v", value or next(it, "")))
     for flag, spec in specs:
         if flag == "--mount":
             opts = dict(kv.partition("=")[::2] for kv in spec.split(","))

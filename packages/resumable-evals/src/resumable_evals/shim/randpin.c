@@ -54,6 +54,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
@@ -198,10 +199,14 @@ static int take_counter(uint64_t t, int boot, uint32_t *out) {
     if (fd < 0) { report("open counter"); return -1; }
     if (flock(fd, LOCK_EX) != 0) { report("flock counter"); close(fd); return -1; }
     char s[32] = {0};
-    ssize_t n = pread(fd, s, sizeof s - 1, 0);
+    ssize_t n;
+    while ((n = pread(fd, s, sizeof s - 1, 0)) < 0 && errno == EINTR) {}
+    if (n < 0) { report("read counter"); close(fd); return -1; }
     uint32_t c = n > 0 ? (uint32_t)strtoul(s, NULL, 10) : 0;
-    int m = snprintf(s, sizeof s, "%u\n", c + 1);
-    if (ftruncate(fd, 0) != 0 || pwrite(fd, s, (size_t)m, 0) != m) { report("write counter"); close(fd); return -1; }
+    /* One width, written over the old value in place: a short write leaves a
+     * value no lower than c, which this process then does not use. */
+    int m = snprintf(s, sizeof s, "%010u\n", c + 1);
+    if (pwrite(fd, s, (size_t)m, 0) != m) { report("write counter"); close(fd); return -1; }
     close(fd);  /* releases the lock */
     *out = c;
     return 0;
@@ -259,7 +264,18 @@ static int fill(void *p, size_t n) {
 
 /* -- libc entry points ------------------------------------------------- */
 
+#ifndef GRND_INSECURE
+#define GRND_INSECURE 0x0004
+#endif
+
+/* The kernel's own flag check, kept on the pinned path: bad flags are EINVAL. */
+static int bad_flags(unsigned long flags) {
+    if (flags & ~(unsigned long)(GRND_NONBLOCK | GRND_RANDOM | GRND_INSECURE)) return 1;
+    return (flags & (GRND_RANDOM | GRND_INSECURE)) == (GRND_RANDOM | GRND_INSECURE);
+}
+
 ssize_t getrandom(void *p, size_t n, unsigned int flags) {
+    if (bad_flags(flags)) { errno = EINVAL; return -1; }
     if (pinned_bytes(p, n) == 0) return (ssize_t)n;
     return raw_getrandom(p, n, flags);
 }
@@ -288,7 +304,8 @@ long syscall(long number, ...) {
     long a[6];
     for (int i = 0; i < 6; i++) a[i] = va_arg(ap, long);
     va_end(ap);
-    if (number == SYS_getrandom && pinned_bytes((void *)a[0], (size_t)a[1]) == 0) return a[1];
+    if (number == SYS_getrandom && !bad_flags((unsigned long)a[2])
+        && pinned_bytes((void *)a[0], (size_t)a[1]) == 0) return a[1];
     static long (*real)(long, ...) = NULL;
     if (!real) real = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
     return real(number, a[0], a[1], a[2], a[3], a[4], a[5]);

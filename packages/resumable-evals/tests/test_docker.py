@@ -939,6 +939,57 @@ def test_the_random_device_opened_nonblocking_never_reports_eagain(image):
     assert out == "100\n"
 
 
+def shim_run(image, script):
+    """Run ``script`` in Python under the randomness shim; return its stdout."""
+    return subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-e",
+            f"LD_PRELOAD={RANDPIN}",
+            "-e",
+            "PYTHONHASHSEED=0",
+        ]
+        + ["-e", "RESUMABLE_EVALS_SEED=0", "-e", "RESUMABLE_EVALS_RANDOM_DIR=/tmp/r"]
+        + [image, "python", "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def test_a_short_counter_write_never_lowers_the_counter(image):
+    """A counter update cut short (here by the file size limit) leaves a value no
+    lower than the one read, so no later process reuses an issued stream."""
+    script = (
+        "import os, resource, signal\n"
+        "os.makedirs('/tmp/r')\n"
+        "open('/tmp/r/boot-0', 'w').write('0123456789\\n')\n"
+        "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+        "resource.setrlimit(resource.RLIMIT_FSIZE, (3, 3))\n"
+        "os.urandom(8)\n"
+        "print(int(open('/tmp/r/boot-0').read()))"
+    )
+    assert int(shim_run(image, script)) >= 123456789
+
+
+def test_pinned_getrandom_rejects_flags_the_kernel_rejects(image):
+    """An unknown flag, or GRND_RANDOM with GRND_INSECURE, is EINVAL as from the
+    kernel, not pinned bytes."""
+    script = (
+        "import errno, os\n"
+        "for flags in (0x80, 0x6):\n"
+        "    try:\n"
+        "        os.getrandom(8, flags)\n"
+        "        print('bytes')\n"
+        "    except OSError as e:\n"
+        "        print(errno.errorcode[e.errno])\n"
+        "print(len(os.getrandom(8, os.GRND_NONBLOCK)))"
+    )
+    assert shim_run(image, script) == "EINVAL\nEINVAL\n8\n"
+
+
 def test_a_watched_path_through_a_replaced_symlink_is_watched_again(waiter_box):
     """A symlinked ancestor swapped atomically to a new tree sends the old target no
     event; the waiter watches the link itself too and follows the new one."""

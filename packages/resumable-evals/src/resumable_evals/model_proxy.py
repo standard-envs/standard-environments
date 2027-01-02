@@ -422,6 +422,8 @@ class ModelProxy:
             body = json.loads(raw)
         except ValueError:
             return self.forward("POST", path, headers, raw)
+        if not isinstance(body, dict):  # not a Messages request: the API answers it
+            return self.forward("POST", path, headers, raw)
         arrived = time.monotonic()
         deadline = arrived + self.overlap_wait
         with self._lock:

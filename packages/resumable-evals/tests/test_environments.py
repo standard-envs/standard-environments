@@ -22,6 +22,10 @@ from resumable_evals.environments import check_mounts
         ["--mount", "type=bind,source=/srv,target=/srv"],
         ["--mount", "type=bind,source=/srv,target=/srv,readonly=false"],
         ["--mount", "type=bind,source=/srv,target=/srv,ro=0"],
+        ["-v=pgdata:/var/lib/postgresql/data"],
+        ["-vpgdata:/var/lib/postgresql/data"],
+        ["-dv", "/srv/fixtures:/fixtures"],
+        ["-itv=/srv/fixtures:/fixtures"],
     ],
 )
 def test_mounts_that_keep_state_across_attempts_are_refused(args):
@@ -42,6 +46,8 @@ def test_mounts_that_keep_state_across_attempts_are_refused(args):
         ["--mount", "type=bind,source=/srv,target=/srv,ro=1"],
         ["--mount", "type=tmpfs,target=/tmp"],
         ["--network", "none", "--memory", "2g"],
+        ["-v=/var/lib/postgresql/data", "-it", "-d"],
+        ["-dv", "/srv/fixtures:/fixtures:ro"],
     ],
 )
 def test_fresh_or_read_only_mounts_are_allowed(args):

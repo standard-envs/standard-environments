@@ -43,6 +43,8 @@ class FakeUpstream:
                     return self._send(
                         up.fail_next.pop(0), "application/json", b'{"type":"error"}'
                     )
+                if not isinstance(body, dict):  # as the Messages API answers one
+                    return self._send(400, "application/json", b'{"type":"error"}')
                 n = len(up.hits)
                 if body.get("stream"):
                     data = (
@@ -663,3 +665,19 @@ def test_the_harness_gets_the_divergence_reply_before_the_attempt_is_woken(
     got.set()
     assert status == 400 and woke.wait(5)
     assert woken_after_reply == [True]
+
+
+@pytest.mark.parametrize("raw", [b"null", b"[]", b"3"])
+def test_a_messages_body_that_is_not_an_object_gets_the_apis_answer(
+    tmp_path, upstream, raw
+):
+    """JSON that is not an object is forwarded for the API's own error, and nothing
+    is recorded."""
+    proxy, port = start(tmp_path / "model.jsonl", upstream)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("POST", "/v1/messages", body=raw, headers={"Authorization": "x"})
+    status = conn.getresponse().status
+    conn.close()
+    assert status == 400 and len(upstream.hits) == 1
+    assert Recording(tmp_path / "model.jsonl").events == []
+    proxy.httpd.shutdown()
