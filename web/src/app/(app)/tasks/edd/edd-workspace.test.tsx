@@ -1172,7 +1172,7 @@ describe("EddWorkspace", () => {
     expect(screen.queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
   });
 
-  it("avoids colliding fallback edge IDs with existing explicit edge-n IDs on save", async () => {
+  it("avoids colliding fallback edge IDs with existing, passthrough, or duplicate explicit edge IDs on save", async () => {
     const user = userEvent.setup();
     const collidingBoard = sampleBoard({
       graph: {
@@ -1181,8 +1181,10 @@ describe("EddWorkspace", () => {
           { id: "stripe-db", label: "Billing DB", kind: "data_store", runtime_mode: "seeded_sandbox" },
         ],
         edges: [
+          { id: "edge-0", note: "passthrough non-renderable" },
           { source: "agent-1", target: "stripe-db", kind: "reads_writes", label: "idless first" },
-          { id: "edge-0", source: "stripe-db", target: "agent-1", kind: "calls_tool", label: "explicit zero" },
+          { id: "dup-edge", source: "stripe-db", target: "agent-1", kind: "calls_tool", label: "dup first" },
+          { id: "dup-edge", source: "agent-1", target: "stripe-db", kind: "calls_tool", label: "dup second" },
         ],
       },
     });
@@ -1196,14 +1198,74 @@ describe("EddWorkspace", () => {
     const firstLabel = within(edgesRegion).getByDisplayValue("idless first");
     await user.clear(firstLabel);
     await user.type(firstLabel, "idless renamed");
+    const dupSecondLabel = within(edgesRegion).getByDisplayValue("dup second");
+    await user.clear(dupSecondLabel);
+    await user.type(dupSecondLabel, "dup second edited");
     await user.click(screen.getByRole("button", { name: "Save board" }));
 
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
     const savedEdges = (updateSpy.mock.calls[0]![1].graph as { edges: Array<Record<string, unknown>> }).edges;
     expect(savedEdges).toEqual([
+      { id: "edge-0", note: "passthrough non-renderable" },
       expect.objectContaining({ id: "edge-1", label: "idless renamed" }),
-      expect.objectContaining({ id: "edge-0", label: "explicit zero" }),
+      expect.objectContaining({ id: "dup-edge", label: "dup first" }),
+      expect.objectContaining({ id: "edge-2", label: "dup second edited" }),
     ]);
+  });
+
+  it("drops a saved edge retargeted to a deleted node on save from both Board and Seed First, and preserves edits if node deletion is discarded", async () => {
+    const user = userEvent.setup();
+    const threeNodeBoard = () => sampleBoard({
+      graph: {
+        nodes: [
+          { id: "agent-1", label: "Checkout Agent", kind: "agent", runtime_mode: "planned" },
+          { id: "stripe-db", label: "Billing DB", kind: "data_store", runtime_mode: "seeded_sandbox" },
+          { id: "worker-1", label: "Retry Worker", kind: "distributed_system", runtime_mode: "planned" },
+        ],
+        edges: [
+          { id: "edge-retarget", source: "agent-1", target: "stripe-db", kind: "reads_writes", label: "retargeted link" },
+        ],
+      },
+    });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(threeNodeBoard());
+    const updateSpy = vi.spyOn(eddClient, "updateEddBoard").mockImplementation(async (_id, next) => ({
+      ...threeNodeBoard(), ...next,
+    }));
+
+    const { unmount } = renderWorkspace({ view: "board" });
+    const edgesRegion = await screen.findByRole("region", { name: "Board edges" });
+    await user.selectOptions(within(edgesRegion).getByLabelText("Target for edge edge-retarget"), "worker-1");
+    await user.click(within(screen.getByRole("region", { name: "Board nodes" })).getByRole("button", { name: "Delete node Retry Worker" }));
+
+    // Edge retargeted to deleted Retry Worker is pruned in Board rather than reverting to Billing DB.
+    expect(within(screen.getByRole("region", { name: "Board edges" })).queryByLabelText("Target for edge edge-retarget")).not.toBeInTheDocument();
+
+    // Discarding only the node deletion in Seed First restores Retry Worker and keeps the retargeted edge draft.
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    expect(within(await screen.findByRole("region", { name: "Board edges" })).getByLabelText("Target for edge edge-retarget")).toHaveValue("worker-1");
+
+    // Re-deleting Retry Worker and saving from Board drops both Retry Worker and edge-retarget.
+    await user.click(within(screen.getByRole("region", { name: "Board nodes" })).getByRole("button", { name: "Delete node Retry Worker" }));
+    await user.click(screen.getByRole("button", { name: "Save board" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    const boardSaveGraph = updateSpy.mock.calls[0]![1].graph as { nodes: Array<{ id: string }>; edges: Array<{ id: string }> };
+    expect(boardSaveGraph.nodes.map((node) => node.id)).toEqual(["agent-1", "stripe-db"]);
+    expect(boardSaveGraph.edges).toEqual([]);
+    unmount();
+
+    // Repeat the same retarget + delete and save from Seed First.
+    renderWorkspace({ view: "board" });
+    const edgesRegion2 = await screen.findByRole("region", { name: "Board edges" });
+    await user.selectOptions(within(edgesRegion2).getByLabelText("Target for edge edge-retarget"), "worker-1");
+    await user.click(within(screen.getByRole("region", { name: "Board nodes" })).getByRole("button", { name: "Delete node Retry Worker" }));
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
+    await user.click(screen.getByRole("button", { name: "Save seeding" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(2));
+    const seedSaveGraph = updateSpy.mock.calls[1]![1].graph as { nodes: Array<{ id: string }>; edges: Array<{ id: string }> };
+    expect(seedSaveGraph.nodes.map((node) => node.id)).toEqual(["agent-1", "stripe-db"]);
+    expect(seedSaveGraph.edges).toEqual([]);
   });
 
   it("preserves a retargeted edge when saving a node deletion from Seed First", async () => {

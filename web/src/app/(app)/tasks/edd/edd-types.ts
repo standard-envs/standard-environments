@@ -210,23 +210,27 @@ export function boardNodes(board: EddBoard): EddNodeRecord[] {
     }));
 }
 
-/** Assign unique fallback `edge-${n}` IDs to valid id-less edges without colliding with explicit IDs. */
+/** Assign unique IDs to valid edges, deduplicating explicit IDs and avoiding collisions with any stored ID. */
 export function resolveRawEdgeIds(raw: unknown): Array<string | null> {
   const entries = Array.isArray(raw) ? raw : [];
   const used = new Set<string>();
   for (const entry of entries) {
     const record = asRecord(entry);
-    if (!record || typeof record.source !== "string" || typeof record.target !== "string") continue;
-    if (typeof record.id === "string" && record.id.length > 0) used.add(record.id);
+    if (record && typeof record.id === "string" && record.id.length > 0) used.add(record.id);
   }
+  const assigned = new Set<string>();
   let fallbackIndex = 0;
   return entries.map((entry) => {
     const record = asRecord(entry);
     if (!record || typeof record.source !== "string" || typeof record.target !== "string") return null;
-    if (typeof record.id === "string" && record.id.length > 0) return record.id;
+    if (typeof record.id === "string" && record.id.length > 0 && !assigned.has(record.id)) {
+      assigned.add(record.id);
+      return record.id;
+    }
     while (used.has(`edge-${fallbackIndex}`)) fallbackIndex += 1;
     const id = `edge-${fallbackIndex}`;
     used.add(id);
+    assigned.add(id);
     fallbackIndex += 1;
     return id;
   });

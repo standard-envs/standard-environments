@@ -144,7 +144,7 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    edit and delete nodes (label, kind, runtime mode, description) and edges
    (source, target, kind, label) directly in the Hub Board view; saving sends
    merged `graph.nodes` and `graph.edges` through `PUT /refinement/edd/boards/{board_id}`
-   and drops edges attached to deleted nodes. Writers can also launch
+   and drops edges and scenario path references for deleted nodes. Writers can also launch
    **Create Eval Plan** from a loaded board to create a new draft via
    [Eval Planner](adr-0134-hosted-eval-planner.md) seeded with the board's name,
    goal, and optional deduplicated connected GitHub repository selections, then

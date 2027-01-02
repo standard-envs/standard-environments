@@ -253,22 +253,8 @@ export function useEddDrafts() {
             ...(part === "edges" ? { board: {} } : {}),
           },
         };
-        if (part === "nodes" && patch === null) {
-          let nextEdges = draft.edges;
-          if (deletingUnsaved) {
-            nextEdges = pruneEdgeDraftsForDiscardedAddedNodes(draft.edges, { [id]: current });
-          } else {
-            const kept: EddEdits = {};
-            let edgesChanged = false;
-            for (const [edgeId, edgeEdit] of Object.entries(draft.edges)) {
-              if (edgeEdit && (edgeEdit.source === id || edgeEdit.target === id)) {
-                edgesChanged = true;
-                continue;
-              }
-              kept[edgeId] = edgeEdit;
-            }
-            if (edgesChanged) nextEdges = kept;
-          }
+        if (part === "nodes" && patch === null && deletingUnsaved) {
+          const nextEdges = pruneEdgeDraftsForDiscardedAddedNodes(draft.edges, { [id]: current });
           if (nextEdges !== draft.edges) next.edges = nextEdges;
         }
         return next;

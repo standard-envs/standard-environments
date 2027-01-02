@@ -55,7 +55,7 @@ function plannerSourcesFromBoard(
       }
       continue;
     }
-    const folder = selection.folder?.trim() || "";
+    const folder = selection.folder || "";
     const selectionKey = `${selection.repo_source_id}:${folder}`;
     if (connectedIds && !connectedIds.has(selection.repo_source_id)) {
       if (!seenDisconnected.has(selectionKey)) {
