@@ -24,10 +24,14 @@ const BINARY_EXTENSIONS = new Set([
   "npy", "npz", "mp3", "mp4", "wav", "ogg", "webm", "mov",
 ]);
 
-const TEXT_EXTENSIONS = new Set([
-  ...CODE_LANGUAGE_METADATA.flatMap((lang) => [...(lang.extensions ?? []), ...(lang.aliases ?? [])]),
-  "md", "txt", "cfg", "conf", "csv", "xml", "html", "css", "sql", "lock", "example",
+const SOURCE_EXTENSIONS = new Set([
+  ...CODE_LANGUAGE_METADATA
+    .filter((lang) => !["json", "yaml"].includes(lang.id))
+    .flatMap((lang) => [...(lang.extensions ?? []), ...(lang.aliases ?? [])]),
+  "md", "txt", "cfg", "conf",
 ]);
+
+const DATA_OR_LOCK_EXTENSIONS = new Set(["lock", "csv", "xml", "html", "sql", "json", "yaml", "yml"]);
 
 /** Return the lowercase file extension without its leading dot, or empty string. */
 function extensionOf(path: string): string {
@@ -41,9 +45,19 @@ function isLikelyBinaryPath(path: string): boolean {
   return BINARY_EXTENSIONS.has(extensionOf(path));
 }
 
-/** Identify source and config extensions suitable for default text preview. */
-function isPreferredTextPath(path: string): boolean {
-  return TEXT_EXTENSIONS.has(extensionOf(path));
+/** Identify source code, script, and doc extensions preferred over data or lock files. */
+function isPreferredSourcePath(path: string): boolean {
+  return SOURCE_EXTENSIONS.has(extensionOf(path));
+}
+
+/** Identify common extensionless entry files such as Dockerfile and Makefile. */
+function isEntryFileName(path: string): boolean {
+  return /(^|\/)(Dockerfile|Makefile)$/i.test(path);
+}
+
+/** Identify data, markup, and lock extensions ranked behind source files. */
+function isDataOrLockPath(path: string): boolean {
+  return DATA_OR_LOCK_EXTENSIONS.has(extensionOf(path));
 }
 
 /** Build only one page's ancestors; unusually deep paths use the flat list. */
@@ -229,7 +243,9 @@ export function selectSourcePath(
     (entrypoint && !isLikelyBinaryPath(entrypoint) ? entrypoint : undefined) ??
     tree.paths.find(/** Match README as default preview file. */ (entry) => /(^|\/)README\.md$/i.test(entry)) ??
     tree.paths.find(/** Match project manifest config before other files. */ (entry) => /(^|\/)(se|ge|task)\.toml$/i.test(entry)) ??
-    tree.paths.find(/** Match known source or text extensions before unknown files. */ (entry) => isPreferredTextPath(entry)) ??
+    tree.paths.find(/** Match source code and doc extensions ahead of data or lock files. */ (entry) => isPreferredSourcePath(entry)) ??
+    tree.paths.find(/** Match extensionless entry files before data or lock files. */ (entry) => isEntryFileName(entry)) ??
+    tree.paths.find(/** Prefer non-binary non-data files before YAML/JSON/lock/CSV files. */ (entry) => !isLikelyBinaryPath(entry) && !isDataOrLockPath(entry)) ??
     tree.paths.find(/** Skip known binary extensions when any other file exists. */ (entry) => !isLikelyBinaryPath(entry)) ??
     entrypoint ??
     tree.paths[0]

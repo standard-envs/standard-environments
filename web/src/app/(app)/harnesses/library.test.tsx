@@ -8,11 +8,29 @@ import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { HarnessLibrary } from "./library";
 
-vi.mock("next/navigation", /** Provide navigation hooks for DocsProvider integration. */ () => ({
-  usePathname: /** Return the harness library route. */ () => "/harnesses",
-  useSearchParams: /** Return the current URL query parameters. */ () => new URLSearchParams(window.location.search),
-  useRouter: /** Return a router stub. */ () => ({ push: vi.fn() }),
-}));
+const urlListeners = vi.hoisted(/** Notify mocked useSearchParams readers when replaceState runs. */ () => new Set<() => void>());
+vi.mock("next/navigation", /** Provide reactive navigation hooks matching Next.js replaceState behavior. */ async () => {
+  const { useSyncExternalStore } = await import("react");
+  /** Subscribe to URL updates emitted by this test suite's patched history. */
+  const subscribe = (listener: () => void) => {
+    urlListeners.add(listener);
+    return () => { urlListeners.delete(listener); };
+  };
+  return {
+    usePathname: /** Return the harness library route. */ () => "/harnesses",
+    useSearchParams: /** Return reactive URL query parameters. */ () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)),
+    useRouter: /** Return a router stub. */ () => ({ push: vi.fn() }),
+  };
+});
+const rawReplaceState = window.history.replaceState.bind(window.history);
+/** Update location and notify subscribers as Next.js 16 does. */
+function notifyUrl() {
+  for (const listener of urlListeners) listener();
+}
+window.history.replaceState = (data, unused, url) => {
+  rawReplaceState(data, unused, url);
+  notifyUrl();
+};
 
 vi.mock("@/lib/identity", /** Provide the authenticated identity fixture. */ () => ({
   useIdentity: /** Return the private-source owner identity. */ () => ({ identity: { userId: "owner" } }),
@@ -347,6 +365,13 @@ it("persists My harnesses tab selection in ?tab=mine and groups Library into Til
   renderLibrary();
   expect(screen.getByRole("tab", { name: "My harnesses", selected: true })).toBeVisible();
   expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+
+  await act(/** Simulate an external navigation back to /harnesses while mounted. */ async () => {
+    window.history.replaceState(null, "", "/harnesses");
+  });
+  expect(screen.getByRole("tab", { name: "Library", selected: true })).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("3 harnesses");
+  expect(screen.getByRole("status")).not.toHaveTextContent("Original source and Harbor integrations");
   window.history.replaceState(null, "", "/harnesses");
 });
 

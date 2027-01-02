@@ -87,13 +87,7 @@ export function HarnessLibrary() {
   const searchParams = useSearchParams();
   const catalog = useAgentCatalog(identity.userId);
   const [query, setQuery] = useState("");
-  const tabParam = searchParams.get("tab");
-  const [prevTabParam, setPrevTabParam] = useState(tabParam);
-  const [mine, setMine] = useState(/** Start on My harnesses when ?tab=mine is in the URL. */ () => tabParam === "mine");
-  if (tabParam !== prevTabParam) {
-    setPrevTabParam(tabParam);
-    setMine(tabParam === "mine");
-  }
+  const mine = searchParams.get("tab") === "mine";
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [copiedCli, setCopiedCli] = useState(false);
@@ -105,10 +99,8 @@ export function HarnessLibrary() {
   const cache = useQueryClient();
   const [sourceId, setSourceId] = useState("");
   const [ref, setRef] = useState("");
-  /** Switch tabs while keeping ?tab=mine synced in the browser URL. */
+  /** Switch tabs by updating ?tab=mine as the single source of truth. */
   function selectTab(nextMine: boolean) {
-    setMine(nextMine);
-    setPrevTabParam(nextMine ? "mine" : null);
     setCopiedCli(false);
     setCliError(null);
     const params = new URLSearchParams(window.location.search);
@@ -182,7 +174,7 @@ export function HarnessLibrary() {
       ? ""
       : items.length === 0
         ? "No harnesses match your search."
-        : `${items.length} ${items.length === 1 ? "harness" : "harnesses"} · Original source and Harbor integrations`;
+        : `${items.length} ${items.length === 1 ? "harness" : "harnesses"}`;
   /** Upload through the same bounded archive endpoint used by se harness push. */
   async function upload(file: File) {
     await saveVersion(/** Upload the selected gzip archive as a private version. */ () => harnessRequest("/versions", harnessVersionSchema, {

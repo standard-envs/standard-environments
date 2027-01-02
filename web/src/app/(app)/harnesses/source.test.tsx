@@ -8,6 +8,7 @@ import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { holdRequests } from "@/test/held-requests";
 import { ZeroReadStartingContext } from "@/lib/zero-connection";
+import { selectSourcePath } from "@/components/source-browser";
 import { HarnessSource } from "./source";
 
 const catalog = vi.hoisted(/** Share the upstream URL and pending state with hoisted catalog mocks. */ () => ({
@@ -69,8 +70,19 @@ it("renders original Python with revision-bound downloads", /** Verify Python hi
 
 it("draws the source views bold with an underline on the shown one", async () => {
   renderSource("github");
-  expect(await screen.findByRole("tab", { name: "Original source" })).toHaveClass("font-bold", "border-accent", "text-accent");
-  expect(screen.getByRole("tab", { name: "Harbor adapter" })).toHaveClass("font-bold", "border-transparent");
+  const originalTab = await screen.findByRole("tab", { name: "Original source" });
+  const adapterTab = screen.getByRole("tab", { name: "Harbor adapter" });
+  expect(originalTab).toHaveClass("font-bold", "border-accent", "text-accent");
+  expect(originalTab).toHaveAttribute("aria-controls", "harness-view-panel");
+  expect(adapterTab).toHaveClass("font-bold", "border-transparent");
+  expect(adapterTab).not.toHaveAttribute("aria-controls");
+  expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", originalTab.id);
+});
+
+it("ranks source files and extensionless entry files ahead of YAML, data, and lock files", () => {
+  expect(selectSourcePath({ paths: [".github/workflows/ci.yml", "Dockerfile", "agent.py"] }, null)).toBe("agent.py");
+  expect(selectSourcePath({ paths: ["data/results.csv", "uv.lock", "Dockerfile"] }, null)).toBe("Dockerfile");
+  expect(selectSourcePath({ paths: ["concurrent_probe.bin", "se.toml"] }, null)).toBe("se.toml");
 });
 
 it("uses the source kind despite a renamed label and hides unsafe links", /** Check source kind controls installed downloads and hides unsafe links. */ async () => {

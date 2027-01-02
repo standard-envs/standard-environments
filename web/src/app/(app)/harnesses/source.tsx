@@ -299,12 +299,15 @@ export function HarnessSource({
             <div role="tablist" aria-label="Source views" onKeyDown={tabListKeyDown} className="flex flex-wrap items-center gap-5">
               {HARNESS_VIEWS.map(/** Render the original and Harbor adapter view tabs. */ (tab) => {
                 const active = displayedView === tab;
+                const tabId = `harness-view-${tab}-tab`;
                 return (
                   <button
                     key={tab}
+                    id={tabId}
                     type="button"
                     role="tab"
                     aria-selected={active}
+                    aria-controls={active ? "harness-view-panel" : undefined}
                     tabIndex={active || (!displayedView && tab === HARNESS_VIEWS[0]) ? 0 : -1}
                     onClick={/** Switch source views and clear the previous revision selection. */ () => {
                       setView(tab);
@@ -335,6 +338,12 @@ export function HarnessSource({
             </Button>}
           </div>
         )}
+        <div
+          id={!privateVersion ? "harness-view-panel" : undefined}
+          role={!privateVersion ? "tabpanel" : undefined}
+          aria-labelledby={!privateVersion && displayedView ? `harness-view-${displayedView}-tab` : undefined}
+          className="space-y-5"
+        >
         {refresh && !installedSource && baseline && displayedTree && repository && (
           <p className="text-sm text-muted">
             {baseline === displayedTree.revision ? (
@@ -392,6 +401,7 @@ export function HarnessSource({
             />
           </>
         )}
+        </div>
         {!privateVersion && <SourceIntegration harness={harness} />}
       </div>
     </div>
