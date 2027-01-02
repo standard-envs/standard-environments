@@ -1,8 +1,9 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { EvalPlan } from "@/data/eval-planner-client";
+import * as plannerClient from "@/data/eval-planner-client";
 
 import { EvalPlannerSeeds } from "./eval-planner-seeds";
 
@@ -90,7 +91,7 @@ it("renders a collector as inert text", () => {
   expect(screen.getByText("trace-to-skill/src/linear.py:12")).toBeInTheDocument();
   expect(screen.getByText("LINEAR_API_KEY")).toBeInTheDocument();
   expect(screen.getByText("Where does Linear state get written?")).toBeInTheDocument();
-  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getByRole("link", { name: "Open State Packs" })).toHaveAttribute("href", "/tasks?section=eval-library&view=artifacts&artifactSection=state-packs");
 });
 
 it("keeps checklist rows with no matching collector", () => {
@@ -117,11 +118,12 @@ it("keeps checklist rows with no matching collector", () => {
       })}
     />,
   );
-  expect(screen.getByText("Postgres")).toBeInTheDocument();
-  expect(screen.getByText("Fact-find & capture Postgres state")).toBeInTheDocument();
-  expect(screen.getByText("DATABASE_URL")).toBeInTheDocument();
-  expect(screen.getByText("Redis")).toBeInTheDocument();
-  expect(screen.getAllByText("Linear")).toHaveLength(1);
+  const grabbers = within(screen.getByRole("list", { name: "Grabbers" }));
+  expect(grabbers.getByText("Postgres")).toBeInTheDocument();
+  expect(grabbers.getByText("Fact-find & capture Postgres state")).toBeInTheDocument();
+  expect(grabbers.getByText("DATABASE_URL")).toBeInTheDocument();
+  expect(grabbers.getByText("Redis")).toBeInTheDocument();
+  expect(grabbers.getAllByText("Linear")).toHaveLength(1);
 });
 
 it("renders every grabber without key collisions when stored identifiers repeat", () => {
@@ -176,4 +178,70 @@ it("opens the seed brief from the button", async () => {
 it("renders no button without the callback", () => {
   render(<EvalPlannerSeeds plan={plan()} />);
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("records a checklist tick against the draft version", async () => {
+  const draft = plan({ checks: [{ id: "grab:db", status: "pending" }], seed_plan: {
+    extractor_checklist: [{ target_node_id: "db", target_label: "Database", grab_check_id: "grab:db", extract_check_id: "extract:db", grab_step: "Capture database", extract_step: "Sanitize database" }],
+  } });
+  const record = vi.spyOn(plannerClient, "recordEvalPlanCheck").mockResolvedValue({ format: 1, version: 4, plan: draft });
+  const writes = { pending: new Map(), claim: vi.fn(() => true), release: vi.fn(), install: vi.fn(), refresh: vi.fn(), active: { current: true } };
+  render(<EvalPlannerSeeds plan={draft} planVersion={3} writes={writes} />);
+  await userEvent.click(screen.getByRole("checkbox", { name: /capture database/i }));
+  expect(record).toHaveBeenCalledWith("plan1", expect.objectContaining({ id: "grab:db", status: "verified", expected_version: 3 }));
+  expect(writes.install).toHaveBeenCalled();
+});
+
+it("keeps checks read-only without write context", () => {
+  const record = vi.spyOn(plannerClient, "recordEvalPlanCheck");
+  render(<EvalPlannerSeeds plan={plan({ checks: [{ id: "grab:db", status: "verified" }], seed_plan: {
+    extractor_checklist: [{ target_label: "Database", grab_check_id: "grab:db", extract_check_id: "grab:db", grab_step: "Capture database" }],
+  } })} />);
+  expect(screen.getByRole("checkbox", { name: /capture database/i })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: /capture database/i })).toBeDisabled();
+  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  expect(record).not.toHaveBeenCalled();
+});
+
+it("retries an uncertain check with the original request", async () => {
+  const draft = plan({ seed_plan: { extractor_checklist: [{ target_label: "Database", grab_check_id: "grab:db", extract_check_id: "grab:db", grab_step: "Capture database" }] } });
+  const record = vi.spyOn(plannerClient, "recordEvalPlanCheck").mockRejectedValueOnce(new TypeError("network")).mockResolvedValueOnce({ format: 1, version: 4, plan: draft });
+  const writes = { pending: new Map(), claim: vi.fn(() => true), release: vi.fn(), install: vi.fn(), refresh: vi.fn(), active: { current: true } };
+  render(<EvalPlannerSeeds plan={draft} planVersion={3} writes={writes} />);
+  await userEvent.click(screen.getByRole("checkbox", { name: /capture database/i }));
+  await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(record).toHaveBeenCalledTimes(2));
+  expect(record.mock.calls[1]).toEqual(record.mock.calls[0]);
+  expect(writes.refresh).toHaveBeenCalledWith("plan1");
+  expect(writes.install).toHaveBeenCalled();
+});
+
+it("holds check changes after a version conflict until reload succeeds", async () => {
+  const draft = plan({ seed_plan: { extractor_checklist: [{ target_label: "Database", grab_check_id: "g", extract_check_id: "g", grab_step: "Capture database" }] } });
+  vi.spyOn(plannerClient, "recordEvalPlanCheck").mockRejectedValueOnce(new plannerClient.EvalPlannerConflictError({ error: "newer_version", summary: "changed", version: 4 }));
+  const writes = { pending: new Map(), claim: vi.fn(() => true), release: vi.fn(), install: vi.fn(), refresh: vi.fn(), active: { current: true } };
+  const reread = vi.fn().mockResolvedValueOnce({ format: 1, plan: draft, version: 3 }).mockResolvedValueOnce({ format: 1, plan: draft, version: 4 });
+  render(<EvalPlannerSeeds plan={draft} planVersion={3} writes={writes} reread={reread} />);
+  await userEvent.click(screen.getByRole("checkbox", { name: /capture database/i }));
+  expect(await screen.findByRole("checkbox", { name: /capture database/i })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Reload latest" }));
+  expect(screen.getByRole("checkbox", { name: /capture database/i })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Reload latest" }));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: /capture database/i })).toBeEnabled());
+  expect(reread).toHaveBeenCalledWith("plan1");
+});
+
+it("shows seed/reset details and offers generation for uncovered targets", async () => {
+  const one = vi.fn();
+  const all = vi.fn();
+  render(<EvalPlannerSeeds onGenerateGrabber={one} onGenerateAllGrabbers={all} plan={plan({ seed_plan: {
+    collectors: [collector({ detected_scripts: ["sync.py"], command_hint: "python sync.py", state_pack_paths: ["packs/linear.json"] })],
+    extractor_checklist: [{ target_node_id: "db", target_label: "Database", grab_check_id: "g", extract_check_id: "e" }],
+    items: [{ node_id: "db", label: "Database", stateful: true, capture_policy: "snapshot_or_migrations", artifacts: ["db.sql"], connector: "postgres", capture_strategy: "dump", reset_rule: "restore", couplings: ["queue"] }],
+  } })} />);
+  for (const value of ["sync.py", "python sync.py", "packs/linear.json", "db.sql", "postgres", "dump", "restore", "queue"]) expect(screen.getByText(value)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Generate state card" }));
+  await userEvent.click(screen.getByRole("button", { name: "Generate missing grabber cards" }));
+  expect(one).toHaveBeenCalledWith("db");
+  expect(all).toHaveBeenCalledOnce();
 });
