@@ -583,8 +583,8 @@ def test_a_header_value_with_a_line_break_cannot_split_the_response(tmp_path, up
 
 
 def test_tool_results_swapped_between_calls_diverge():
-    """Results are compared with the call they answer, so two results that trade
-    places between calls are a mismatch, not a match."""
+    """Results are compared with the call they answer: two that trade places between
+    calls are a mismatch, while the same results in another finish order match."""
     from resumable_evals.model_proxy import mismatch, shape
 
     def body(a, b):
@@ -610,6 +610,9 @@ def test_tool_results_swapped_between_calls_diverge():
     recorded_request = {"shape": shape(recorded), "body": recorded}
     assert mismatch(recorded_request, recorded) is None
     assert mismatch(recorded_request, swapped) is not None
+    reordered = body("alpha", "beta")
+    reordered["messages"][2]["content"].reverse()  # t2=beta, t1=alpha: finish order
+    assert mismatch(recorded_request, reordered) is None
 
 
 def test_a_truncated_upstream_reply_is_a_502(monkeypatch, tmp_path):

@@ -191,6 +191,11 @@ def tool_results(body: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _by_call(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Results ordered by the call they answer: parallel tools finish in any order."""
+    return sorted(results, key=lambda r: str(r["tool_use_id"]))
+
+
 def assistant_turns(body: dict[str, Any]) -> list[Any]:
     """The conversation's earlier model turns, as the harness sends them back."""
     return [
@@ -207,7 +212,7 @@ def mismatch(recorded: dict[str, Any], body: dict[str, Any]) -> str | None:
     m = compare(assistant_turns(recorded["body"]), assistant_turns(body))
     if m:
         return f"assistant turns differ: {m}"
-    m = compare(tool_results(recorded["body"]), tool_results(body))
+    m = compare(_by_call(tool_results(recorded["body"])), _by_call(tool_results(body)))
     if m:
         return f"tool results differ: {m}"
     return None
