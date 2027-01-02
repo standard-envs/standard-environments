@@ -5,7 +5,8 @@ and forwards each call to a shared local service, `@pome-sh/twin-linear` 0.3.3. 
 Python 3.12 or later and installs nothing.
 
 It serves Pome's 22 tools with their own names and inputs, and adds one input: `project`
-(a name or id) on `list_issues`, which Pome's own tool refuses.
+(a name or id) on `list_issues`, which Pome's own tool refuses. That filter reads the board
+page by page: with no match among 5,000 long issues it took 11 seconds.
 
 ## Start the service
 
@@ -14,7 +15,7 @@ npm marks the package deprecated ("Internal to @pome-sh/cli"); version 0.3.3 sti
 
 ```sh
 cd backing-service
-npm install --ignore-scripts
+npm ci --ignore-scripts
 LINEAR_TWIN_HOST=0.0.0.0 LINEAR_TWIN_DB=:memory: LINEAR_TWIN_NO_SEED=1 npm start
 ```
 

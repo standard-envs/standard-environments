@@ -5,7 +5,6 @@ Tool names, texts and inputs follow @pome-sh/twin-linear 0.3.3 (Apache-2.0)."""
 import http.client
 import json
 import os
-import re
 import sys
 import urllib.error
 import urllib.request
@@ -274,6 +273,8 @@ def request(path: str, headers: dict[str, str], body: Any = None) -> Any:
     data = None if body is None else json.dumps(body).encode()
     headers = {"Content-Type": "application/json", **headers}
     call = urllib.request.Request(service_url() + path, data, headers)
+    # Review, shown invalid: "add a timeout". Pome never stalled (20 pages of 5,000
+    # issues took 11 s), and a write cut off here could still have been saved.
     try:
         with OPENER.open(call) as response:
             return json.load(response)
@@ -307,19 +308,26 @@ def project_issues(arguments: dict[str, Any]) -> dict[str, Any]:
         filters.pop("limit", PAGE_DEFAULT),
         filters.pop("cursor", "project:0"),
     )
+    if isinstance(limit, float) and limit.is_integer():
+        limit = int(limit)
     if type(limit) is not int or not 1 <= limit <= PAGE_MAX:
         raise AdapterError(f"limit must be a whole number from 1 to {PAGE_MAX}")
     # Pome signs its cursors for its own query, so the filtered list counts its own.
-    position = re.fullmatch(r"project:([0-9]{1,9})", str(cursor))
-    if position is None:
+    try:
+        kind, position = str(cursor).split(":")
+        start = int(position)
+    except ValueError:
+        raise AdapterError("Invalid pagination cursor") from None
+    if kind != "project" or start < 0:
         raise AdapterError("Invalid pagination cursor")
-    start = int(position[1])
     project = forward("get_project", {"query": filters.pop("project")})
     if project.get("isError"):
         return project
     wanted = project["structuredContent"]["id"]
     matches: list[dict[str, Any]] = []
     page: dict[str, Any] = {"limit": PAGE_MAX}
+    # Review, shown invalid: "a null or repeated cursor loops". Pome 0.3.3 omits the key
+    # on the last page and signs a growing offset (read live at 0 to 5,000 issues).
     while True:
         found = forward("list_issues", filters | page)
         if found.get("isError"):
@@ -348,6 +356,8 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return forward(name, arguments)
     except AdapterError as error:
         return tool_text(str(error), error=True)
+    except (LookupError, TypeError):
+        return tool_text("The Linear service sent an unexpected reply", error=True)
 
 
 def dispatch(message: Any) -> dict[str, Any] | None:

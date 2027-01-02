@@ -127,7 +127,7 @@ def mixed_issues():
 
 
 def test_list_issues_project_filter_pages_and_limits(server, monkeypatch):
-    """The filter reads every upstream page, then applies the caller's limit and cursor."""
+    """The filter reads every upstream page, then applies the limit and cursor."""
     pome = Pome(mixed_issues())
     monkeypatch.setattr(server, "OPENER", pome)
 
@@ -160,7 +160,10 @@ def test_list_issues_without_project_is_forwarded_unchanged(server, monkeypatch)
         ({"project": "Alpha", "label": "bug"}, "Unrecognized key"),
         ({"project": "Alpha", "limit": 0}, "limit"),
         ({"project": "Alpha", "limit": 251}, "limit"),
+        ({"project": "Alpha", "limit": True}, "limit"),
         ({"project": "Alpha", "cursor": "2"}, "cursor"),
+        ({"project": "Alpha", "cursor": "project:-1"}, "cursor"),
+        ({"project": "Alpha", "cursor": "project:" + "9" * 5000}, "cursor"),
     ],
 )
 def test_project_filter_reports_bad_arguments(server, monkeypatch, extra, expected):
@@ -183,6 +186,21 @@ def test_each_identity_sends_its_own_token_and_scope_denials_reach_it(
     tokens = [headers["Authorization"] for _url, headers, _body in pome.requests]
     assert tokens == ["Bearer writer", "Bearer reader", "Bearer reader"]
     assert {url for url, _h, _b in pome.requests} == {"http://pome-linear:3337/mcp"}
+
+
+def test_project_filter_takes_a_whole_number_sent_as_a_float(server, monkeypatch):
+    """Pome takes 1.0 as a limit, so the filtered list does too."""
+    monkeypatch.setattr(server, "OPENER", Pome(mixed_issues()))
+    result = call(server, "list_issues", {"project": "Alpha", "limit": 1.0})
+    assert [i["id"] for i in result["structuredContent"]["issues"]] == ["i1"]
+
+
+def test_an_unexpected_reply_is_a_tool_error_not_a_dead_server(server, monkeypatch):
+    """A service that is not Pome 0.3.3 fails the call, and the next one still runs."""
+    pome = Pome([{"id": "i1"}])
+    monkeypatch.setattr(server, "OPENER", pome)
+    assert "unexpected" in message(call(server, "list_issues", {"project": "Alpha"}))
+    assert call(server, "list_teams", {})["isError"] is False
 
 
 @pytest.mark.parametrize("missing", ["POME_LINEAR_URL", "POME_LINEAR_TOKEN"])
@@ -318,6 +336,10 @@ def test_package_passes_the_catalogue_scan_and_describes_itself():
 def test_launch_files_are_valid_and_hold_no_values():
     """The descriptor and the Harbor example parse, and the env example is blank."""
     component = load_component(PACKAGE)
+    service = PACKAGE / "backing-service"
+    declared = json.loads((service / "package.json").read_text())["dependencies"]
+    locked = json.loads((service / "package-lock.json").read_text())["packages"]
+    assert locked[""]["dependencies"] == declared == {"@pome-sh/twin-linear": "0.3.3"}
     assert component["run"] == "python3 -u server.py"
     assert component["install"] == component["system_packages"] == []
     assert "env" not in component
