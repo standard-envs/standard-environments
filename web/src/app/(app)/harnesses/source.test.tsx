@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -12,6 +12,8 @@ import { HarnessSource } from "./source";
 
 const catalog = vi.hoisted(/** Share the upstream URL and pending state with hoisted catalog mocks. */ () => ({
   upstreamUrl: "javascript:alert(1)",
+  origin: "benchmark_native" as "benchmark_native" | "harbor_native",
+  revision: "d".repeat(40) as string | null,
   isPending: false,
   answer: "row" as "row" | "no row" | "failed",
   originalUnavailable: null as string | null,
@@ -19,6 +21,8 @@ const catalog = vi.hoisted(/** Share the upstream URL and pending state with hoi
 }));
 beforeEach(/** Reset upstream metadata and catalog pending state before each test. */ () => {
   catalog.upstreamUrl = "javascript:alert(1)";
+  catalog.origin = "benchmark_native";
+  catalog.revision = "d".repeat(40);
   catalog.isPending = false;
   catalog.answer = "row";
   catalog.originalUnavailable = null;
@@ -35,9 +39,9 @@ vi.mock("@/data/agent-catalog-hooks", /** Provide controlled catalog metadata fo
       : catalog.answer === "failed" ? { data: undefined, isPending: false, error: new Error("Catalog unavailable") }
       : catalog.answer === "no row" ? { data: { items: [] }, isPending: false, error: null }
       : { isPending: false, error: null, data: { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl,
-          family: "Coding tools", origin: "benchmark_native", description: "A retained integration description",
+          family: "Coding tools", origin: catalog.origin, description: "A retained integration description",
           status: "blocked", blockers: ["Provider credential required"], license: "MIT",
-          upstreamRevision: "reviewed-commit", sourcePaths: ["integration/main.py"],
+          upstreamRevision: catalog.revision, sourcePaths: ["integration/main.py"],
           benchmarkIds: ["example benchmark"], variants: ["fast-mode"], runtimeRequirements: ["Docker required"],
           evidence: ["https://example.com/validation", "docs/proof.md", "javascript:alert(1)"], docsPath: "docs/harness.md",
           originalUnavailable: catalog.originalUnavailable, adapterUnavailable: catalog.adapterUnavailable }] } }
@@ -317,7 +321,7 @@ it("switches between original source and Harbor adapter with their own revisions
     .not.toBeInTheDocument();
   expect(requests.filter(/** Select recorded tree requests for view assertions. */ (url) => url.pathname.endsWith("/tree"))
     .map(/** Extract each tree request view. */ (url) => url.searchParams.get("view")))
-    .toEqual(["original", "adapter"]);
+    .toEqual(["original", "adapter", "original"]);
   expect(requests.filter(/** Select recorded file requests for revision assertions. */ (url) => url.pathname.endsWith("/file"))
     .map(/** Extract file query parameters for comparison. */ (url) => Object.fromEntries(url.searchParams)))
     .toEqual(expect.arrayContaining([
@@ -473,7 +477,7 @@ it("retains integration metadata in collapsed secondary details", /** Check reta
   await user.click(summary);
   for (const value of [
     "Integration status", "Blocked", "Coding tools", "Benchmark-native", "A retained integration description",
-    "Provider credential required", "MIT", "reviewed-commit", "integration/main.py", "fast-mode",
+    "Provider credential required", "MIT", "d".repeat(40), "integration/main.py", "fast-mode",
     "Docker required", "docs/proof.md", "docs/harness.md", "javascript:alert(1)",
   ]) {
     const field = screen.getByText(value);
@@ -686,7 +690,7 @@ it.each(["original", "adapter"] as const)("withholds cached source until the cat
   await loadsSent(1);
   expectSourceView(view);
   expect(page.container.querySelector("code.harness-code")).toHaveTextContent(view === "adapter" ? "print(43)" : "print(41)");
-  expect([server.trees().length, server.files().length, loads().length]).toEqual(stale ? [1, 2, 1] : [0, 0, 1]);
+  expect([server.trees().length, server.files().length, loads().length]).toEqual(stale ? [1, 2, 1] : [1, 0, 1]);
   expect(pending).not.toMatch(/print\(|github.com|Copy clone command/);
   expect(links).toEqual(["← Harnesses"]);
 });
@@ -1033,8 +1037,9 @@ it("keeps Refresh, refetch and view switches on the page's own reads after adopt
   await userEvent.click(screen.getByRole("button", { name: "Original source" }));
   await server.answer("/file?view=original", new Response("print(42)\n"));
   expect(await appears(() => screen.queryByText("print", { selector: "span.hljs-built_in" }))).toBeVisible();
-  // Back on the original, its cached tree shows and its file is read again from the API, as before; the early file is not served twice.
-  expect([server.trees().length, server.files().length]).toEqual([2, 3]);
+  // The cached tree shows while the unnamed revision is revalidated.
+  await server.answer("/tree?view=original", Response.json(githubTree("original")));
+  expect([server.trees().length, server.files().length]).toEqual([3, 3]);
   await userEvent.click(screen.getByRole("button", { name: "Refresh upstream" }));
   await server.answer("refresh=true", Response.json(githubTree("original", "c".repeat(40))));
   await server.answer(`revision=${"c".repeat(40)}`, new Response("print(43)\n"));
@@ -1194,4 +1199,182 @@ it.each(markCases("harnesses-source"))("sends $marks page_load with $state", /**
   await MARK_STATES[state]!();
   if (marks) await waitFor(/** Wait for expected page_load beacons. */ () => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+it("opens the reviewed GitHub commit after refreshing the original", /** The recorded revision remains reachable after a refresh. */ async () => {
+  catalog.upstreamUrl = "https://github.com/example/source";
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!url.includes("/tree")) return new Response("print(42)\n");
+    requests.push(url);
+    const revision = new URL(url, "http://localhost").searchParams.get("revision");
+    return Response.json(githubTree("original", revision ?? "a".repeat(40)));
+  }));
+  visitFresh("/harnesses/test");
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  await screen.findByRole("button", { name: "Refresh upstream" });
+  await userEvent.click(screen.getByRole("button", { name: "Refresh upstream" }));
+  await userEvent.click(screen.getByText("Integration details"));
+  await userEvent.click(screen.getByRole("link", { name: "d".repeat(40) }));
+  await waitFor(() => expect(requests.some((url) => url.includes(`revision=${"d".repeat(40)}`))).toBe(true));
+  expect(screen.queryByText(/Latest upstream preview/)).not.toBeInTheDocument();
+});
+
+it.each([
+  ["benchmark_native", "https://github.com/example/source", "d".repeat(40), true],
+  ["harbor_native", "https://github.com/example/source", "d".repeat(40), false],
+  ["benchmark_native", "https://huggingface.co/example/source", "d".repeat(40), false],
+  ["benchmark_native", "https://github.com/example/source", null, false],
+] as const)("offers the reviewed link only for a pinned GitHub benchmark: %s %s", /** The metadata pin is not always an upstream commit. */ async (origin, upstreamUrl, revision, linked) => {
+  Object.assign(catalog, { origin, upstreamUrl, revision });
+  renderSource("github");
+  await userEvent.click(screen.getByText("Integration details"));
+  const link = screen.queryByRole("link", { name: "d".repeat(40) });
+  if (linked) expect(link).toHaveAttribute("href", `?view=original&revision=${"d".repeat(40)}`);
+  else expect(link).not.toBeInTheDocument();
+});
+
+it("returns to the reviewed original from the adapter and after another refresh", /** Repeated selection clears tab and refresh state. */ async () => {
+  catalog.upstreamUrl = "https://github.com/example/source";
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!url.includes("/tree")) return new Response("print(42)\n");
+    requests.push(url);
+    const query = new URL(url, "http://localhost").searchParams;
+    if (query.get("view") === "adapter") return Response.json(ADAPTER_TREE);
+    return Response.json(githubTree("original", query.get("revision") ?? "a".repeat(40)));
+  }));
+  visitFresh("/harnesses/test");
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  await screen.findByRole("button", { name: "Harbor adapter" });
+  await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
+  await userEvent.click(screen.getByText("Integration details"));
+  await userEvent.click(screen.getByRole("link", { name: "d".repeat(40) }));
+  await waitFor(() => expect(requests.some((url) => url.includes(`revision=${"d".repeat(40)}`))).toBe(true));
+  expect(screen.getByRole("button", { name: "Original source" })).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(screen.getByRole("button", { name: "Refresh upstream" }));
+  await waitFor(() => expect(requests.some((url) => url.includes("refresh=true"))).toBe(true));
+  await userEvent.click(screen.getByRole("link", { name: "d".repeat(40) }));
+  await waitFor(() => expect(screen.getByText(/dddddddddddd/, { selector: "span" })).toBeVisible());
+});
+
+it.each([false, true])("revalidates unnamed trees on revisit and keeps named trees cached (named=%s)", /** The shared query client keeps immutable revisions but rechecks HEAD. */ async (named) => {
+  let trees = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!url.includes("/tree")) return new Response("print(42)\n");
+    trees += 1;
+    return Response.json(githubTree("original", named ? "d".repeat(40) : (trees === 1 ? "a" : "c").repeat(40)));
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const props = named ? { initialView: "original" as const, initialRevision: "d".repeat(40) } : {};
+  const first = openSource(props, false, client);
+  await screen.findByText(named ? /dddddddddddd/ : /aaaaaaaaaaaa/, { selector: "span" });
+  first.unmount();
+  openSource(props, false, client);
+  if (named) {
+    await screen.findByText(/dddddddddddd/, { selector: "span" });
+    expect(trees).toBe(1);
+  } else {
+    await screen.findByText(/cccccccccccc/);
+    expect(trees).toBe(2);
+  }
+});
+
+it("does not adopt an early default tree after selecting a reviewed revision", /** An in-flight early HEAD must not replace the selected commit. */ async () => {
+  catalog.isPending = true;
+  catalog.upstreamUrl = "https://github.com/example/source";
+  const server = holdRequests();
+  const page = openSource();
+  await server.sent(1);
+  page.answerCatalog();
+  await userEvent.click(screen.getByText("Integration details"));
+  await userEvent.click(screen.getByRole("link", { name: "d".repeat(40) }));
+  await waitFor(() => expect(server.trees().some((url) => url.includes(`revision=${"d".repeat(40)}`))).toBe(true));
+  await server.answer("view=default", Response.json(githubTree("original")));
+  await server.answer(`revision=${"d".repeat(40)}`, Response.json(githubTree("original", "d".repeat(40))));
+  await server.answer(`revision=${"d".repeat(40)}&path=`, new Response('print("reviewed")\n'));
+  expect(await screen.findByText(/dddddddddddd/, { selector: "span" })).toBeVisible();
+  await waitFor(() => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("reviewed")'));
+});
+
+it("opens a reviewed file while the early default file is still pending", /** An obsolete preview must not hold the reviewed commit's file. */ async () => {
+  catalog.isPending = true;
+  catalog.upstreamUrl = "https://github.com/example/source";
+  const server = holdRequests();
+  const page = openSource();
+  await server.answer("view=default", Response.json(githubTree("original")));
+  await server.sent(2);
+  page.answerCatalog();
+  await userEvent.click(screen.getByText("Integration details"));
+  await userEvent.click(screen.getByRole("link", { name: "d".repeat(40) }));
+  await server.answer(`revision=${"d".repeat(40)}`, Response.json(githubTree("original", "d".repeat(40))));
+  await waitFor(() => expect(server.files().some((url) => url.includes(`revision=${"d".repeat(40)}`))).toBe(true));
+  await server.answer(`revision=${"d".repeat(40)}&path=`, new Response('print("reviewed")\n'));
+  await waitFor(() => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("reviewed")'));
+});
+
+it("keeps a file selection on its displayed revision while a HEAD refresh is pending", /** The URL and displayed tree must remain the same immutable source. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const previous = githubTree("original", "a".repeat(40));
+  client.setQueryData(["harness-source", "owner", "test", "original", false, "", true], previous);
+  let resolveHead!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((url: string) => {
+    if (!url.includes("/tree")) return Promise.resolve(new Response("print(42)\n"));
+    if (url.includes("revision=")) return Promise.resolve(Response.json(previous));
+    return new Promise<Response>((resolve) => { resolveHead = resolve; });
+  }));
+  visitFresh("/harnesses/test");
+  const page = openSource({}, false, client);
+  await waitFor(() => expect(resolveHead).toBeDefined());
+  await userEvent.click(screen.getByTitle("src/main.py"));
+  expect(window.location.search).toContain(`revision=${"a".repeat(40)}`);
+  await act(async () => resolveHead(Response.json(githubTree("original", "b".repeat(40)))));
+  await waitFor(() => expect(client.isFetching({ queryKey: ["harness-source"] })).toBe(0));
+  expect(page.container.textContent).not.toContain("bbbbbbbbbbbb");
+  expect(window.location.search).toContain(`revision=${"a".repeat(40)}`);
+});
+
+it.each(["success", "denied"])("clears %s copy feedback when selecting the reviewed revision again", /** The new source must not inherit another revision's clipboard status. */ async (result) => {
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText");
+  if (result === "success") writeText.mockResolvedValue(undefined);
+  else writeText.mockRejectedValue(new Error("Clipboard access denied"));
+  catalog.upstreamUrl = "https://github.com/example/source";
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!url.includes("/tree")) return new Response('print("source")\n');
+    const query = new URL(url, "http://localhost").searchParams;
+    return Response.json(githubTree("original", query.get("revision") ?? "a".repeat(40)));
+  }));
+  visitFresh(`/harnesses/test?view=original&revision=${"d".repeat(40)}`);
+  openSource({ initialView: "original", initialRevision: "d".repeat(40) }, false);
+  await user.click(await screen.findByRole("button", { name: "Refresh upstream" }));
+  await user.click(await screen.findByRole("button", { name: "Copy" }));
+  if (result === "success") expect(screen.getAllByRole("button", { name: "Copied" }).length).toBeGreaterThan(0);
+  else expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy");
+  await user.click(screen.getByText("Integration details"));
+  await user.click(screen.getByRole("link", { name: "d".repeat(40) }));
+  expect(screen.queryAllByRole("button", { name: "Copied" })).toHaveLength(0);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+
+it("keeps a selected file revision after reconnect", /** Reconnection must not replace the tree named by the file URL. */ async () => {
+  onlineManager.setOnline(true);
+  let unnamedReads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!url.includes("/tree")) return new Response("print(42)\n");
+    const revision = new URL(url, "http://localhost").searchParams.get("revision");
+    if (revision) return Response.json(githubTree("original", revision));
+    unnamedReads += 1;
+    return Response.json(githubTree("original", (unnamedReads === 1 ? "a" : "b").repeat(40)));
+  }));
+  visitFresh("/harnesses/test");
+  const page = openSource({}, false);
+  await screen.findByText(/aaaaaaaaaaaa/, { selector: "span" });
+  await userEvent.click(screen.getByTitle("src/main.py"));
+  await waitFor(() => expect(page.client.isFetching({ queryKey: ["harness-source"] })).toBe(0));
+  await act(async () => { onlineManager.setOnline(false); onlineManager.setOnline(true); });
+  await waitFor(() => expect(page.client.isFetching({ queryKey: ["harness-source"] })).toBe(0));
+  expect(page.container.textContent).not.toContain("bbbbbbbbbbbb");
+  expect(window.location.search).toContain(`revision=${"a".repeat(40)}`);
 });

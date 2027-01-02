@@ -20,9 +20,11 @@ export default async function HarnessPage({
   searchParams: Promise<{ path?: string; view?: string; revision?: string }>;
 }) {
   const query = await searchParams;
+  const { name } = await params;
   return (
     <HarnessSource
-      name={(await params).name}
+      key={JSON.stringify([name, query.view, query.revision, query.path])}
+      name={name}
       initialPath={query.path}
       initialView={query.view === "adapter" || query.view === "original" ? query.view : undefined}
       initialRevision={query.revision}

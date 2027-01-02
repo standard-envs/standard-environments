@@ -369,7 +369,9 @@
       "upstream_revision": "75a3f866535946b67f9a57e4f158eb30ad50be8a",
       "source_paths": [
         "ale_run/agents/ale_claw/harness/agent_loop.py",
-        "ale_run/agents/ale_claw/harness/model/unified_loop.py"
+        "ale_run/agents/ale_claw/harness/model/unified_loop.py",
+        "archive/v1.1/ale_run/agents/ale_claw/harness/agent_loop.py",
+        "archive/v1.1/ale_run/agents/ale_claw/harness/model/unified_loop.py"
       ],
       "license": "Apache-2.0 (code; task data has separate LICENSE-DATA)",
       "benchmark_ids": [

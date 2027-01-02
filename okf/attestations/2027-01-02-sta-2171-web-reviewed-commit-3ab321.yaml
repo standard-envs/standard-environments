@@ -1,0 +1,40 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:05:55.275138Z"
+  kind: reread
+  status: pass
+  method: "Read both notes and compared changed source-browsing and catalog-path passages with source.tsx, source-integration.tsx, harness_sources.py and catalog.json; unrelated implementation paths were not reverified."
+  details: "Reviewed revision navigation, unnamed tree revalidation and ALE/Atlas source paths."
+- note: "okf/agents/README.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:05:55.275138Z"
+  kind: reread
+  status: pass
+  method: "Read both notes and compared changed source-browsing and catalog-path passages with source.tsx, source-integration.tsx, harness_sources.py and catalog.json; unrelated implementation paths were not reverified."
+  details: "Reviewed revision navigation, unnamed tree revalidation and ALE/Atlas source paths."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:06:04.301164Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these through harnesses guide content and docs-context test fixture; searched their Harnesses and disclosure passages, without rereading either note in full or changing guide rendering behavior."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:06:04.301164Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these through harnesses guide content and docs-context test fixture; searched their Harnesses and disclosure passages, without rereading either note in full or changing guide rendering behavior."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:29:30.926080Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the changed early-read exception against source.tsx tree and file enablement and adoption predicates; other architecture claims were not reverified."
+  details: "Selected revisions can proceed while an early default tree or file remains pending."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T11:08:48.879785Z"
+  kind: reread
+  status: pass
+  method: "Compared the file-selection revision pin with source.tsx selectFile and the tree query key and request; other architecture claims were not reverified."
+  details: "File selection pins the displayed source revision in the URL and tree query."
