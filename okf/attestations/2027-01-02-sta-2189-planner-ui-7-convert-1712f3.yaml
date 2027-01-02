@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "agent9/sta-2189-planner-ui-7-convert"
+  at: "2027-01-02T12:28:19.152622Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0134-hosted-eval-planner.md in full (lines 1-190) against eval-planner-workspace.tsx lines 390-394 after wiring planVersion, writes and onReload into EvalPlannerConversion; updated lines 126-130 to describe the shared draft write lock; verified vitest 140/140, tsc --noEmit and eslint clean."
+  details: "Updated Workspace section for Convert & Gaps wiring of planVersion, writes and onReload."

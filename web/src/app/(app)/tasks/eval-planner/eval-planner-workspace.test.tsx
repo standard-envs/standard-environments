@@ -1704,3 +1704,36 @@ it("closes Sources after a rescan and says what it read until dismissed or outda
   press("Dismiss");
   expect(notice()).toBeUndefined();
 });
+
+it("wires planVersion and writes into Convert & Gaps so candidate and fidelity controls work on the Convert route", async () => {
+  const planWithItem = counted(3, {
+    conversion: {
+      gap_count: 1,
+      items: [
+        {
+          node_id: "api",
+          label: "Shop API",
+          kind: "external_saas",
+          fidelity: "extended",
+          resolution: "build_new_fake",
+          match_name: "old-fake",
+          needs_agent_action: true,
+          candidates: [{ id: "new-fake", name: "new-fake", tier: "sim_tool", quality_rating: "strong" }],
+        },
+      ],
+    },
+  });
+  const { writes } = open("&plan=shop&view=convert", {
+    ["GET " + PLANS + "/shop"]: () => Response.json(planWithItem),
+    ["POST " + PLANS + "/shop/scope"]: () => Response.json(counted(4)),
+  });
+  await opened("shop");
+  const gapsTable = await screen.findByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getByRole("button", { name: "Use this" })).toBeVisible();
+  const offButton = within(gapsTable).getByRole("button", { name: "Off" });
+  expect(offButton).toBeEnabled();
+  fireEvent.click(offButton);
+  await waitFor(() => expect(writes).toEqual([{ path: PLANS + "/shop/scope", body: {
+    request_id: UUID, expected_version: 3, fidelity_overrides: { api: "off" }, auto_convert: true,
+  } }]));
+});

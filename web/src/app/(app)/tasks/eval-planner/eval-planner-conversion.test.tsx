@@ -768,3 +768,113 @@ it("renders full container notes, user-facing resolution labels, and human note 
   expect(within(directives).getByText("Wire local webhook")).toBeVisible();
   expect(within(directives).getAllByText("(empty sticky note)")).toHaveLength(1);
 });
+
+it("keeps Retry across version refresh after lost update reply, renders full human note fields, sole candidates, and fallback resolutions", async () => {
+  const user = userEvent.setup();
+  const plan = samplePlan(
+    sampleConversion({
+      human_notes: [
+        {
+          note_id: "note-full",
+          note_kind: "replace_behavior",
+          label: "Offline CRM rule",
+          edge_label: "replaces_behavior",
+          text: "Stub CRM writes locally.",
+          target_labels: ["CRM Sync"],
+        },
+      ],
+      items: [
+        conversionItem({
+          node_id: "mimo-slack",
+          label: "Slack Notifications",
+          match_name: "mimo:slack",
+          needs_agent_action: true,
+          human_notes: [
+            {
+              note_id: "note-inline",
+              note_kind: "wiring",
+              label: "Slack hook",
+              edge_label: "wires_into",
+              text: "Route webhooks locally.",
+            },
+          ],
+          candidates: [
+            {
+              id: "slack",
+              name: "slack",
+              tier: "app_library",
+              quality_rating: "partial",
+              fit_note: "Sole alternative fit note.",
+            },
+          ],
+        }),
+        conversionItem({
+          node_id: "custom-fake",
+          label: "Custom Fake",
+          kind: "external_saas",
+          resolution: "extend_existing_fake",
+          match_name: "custom-base",
+          needs_agent_action: false,
+          summary: "Extended without action needed.",
+          wiring_notes: [],
+          conflict_notes: [],
+        }),
+      ],
+    }),
+    sampleGraph(),
+  );
+  const updateSpy = vi
+    .spyOn(client, "updateEvalPlan")
+    .mockRejectedValueOnce(new DatasetRequestError("Response dropped", 503))
+    .mockResolvedValueOnce(receipt(plan, 4));
+  const convertSpy = vi
+    .spyOn(client, "convertEvalPlan")
+    .mockResolvedValueOnce(receipt(plan, 5));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={plan} planVersion={3} />
+    </QueryClientProvider>,
+  );
+
+  // Shared HumanNoteContent renders label, edge_label, and text together in both places.
+  const directives = screen.getByRole("region", { name: "Human Canvas Directives & Custom Links" });
+  expect(within(directives).getByText("Offline CRM rule")).toBeVisible();
+  expect(within(directives).getByText("replaces_behavior")).toBeVisible();
+  expect(within(directives).getByText("Stub CRM writes locally.")).toBeVisible();
+
+  const gapsTable = screen.getByRole("table", { name: "Fakes, Stubs & Harvesters to Build / Extend" });
+  expect(within(gapsTable).getByText("Slack hook")).toBeVisible();
+  expect(within(gapsTable).getByText("wires_into")).toBeVisible();
+  expect(within(gapsTable).getByText("Route webhooks locally.")).toBeVisible();
+
+  // Sole candidate renders its fit details and selectable Use this button.
+  expect(within(gapsTable).getByText("Sole alternative fit note.")).toBeVisible();
+
+  // Fallback table and summary tile keep non-collector, non-action items with other resolutions visible.
+  const otherTable = screen.getByRole("table", { name: "Other Resolved Components" });
+  expect(within(otherTable).getByText("Custom Fake")).toBeVisible();
+  expect(within(otherTable).getByText("Extend fake")).toBeVisible();
+  expect(within(otherTable).getByText("Extended without action needed.")).toBeVisible();
+  const summary = screen.getByRole("region", { name: "Conversion summary" });
+  expect(within(summary).getByText("Other Resolved Components").parentElement).toHaveTextContent("1");
+
+  // Lost /update response followed by refresh to v4 keeps Retry visible and replays exact request_id.
+  await user.click(within(gapsTable).getByRole("button", { name: "Use this" }));
+  expect(updateSpy).toHaveBeenCalledTimes(1);
+  const firstUpdateBody = updateSpy.mock.calls[0][1];
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+
+  rerender(
+    <QueryClientProvider client={queryClient}>
+      <WritesHarness plan={plan} planVersion={4} />
+    </QueryClientProvider>,
+  );
+  const retryButton = screen.getByRole("button", { name: "Retry" });
+  expect(retryButton).toBeVisible();
+  await user.click(retryButton);
+  expect(updateSpy).toHaveBeenCalledTimes(2);
+  expect(updateSpy.mock.calls[1][1]).toEqual(firstUpdateBody);
+  expect(convertSpy).toHaveBeenCalledTimes(1);
+  expect(convertSpy.mock.calls[0][1].expected_version).toBe(4);
+});

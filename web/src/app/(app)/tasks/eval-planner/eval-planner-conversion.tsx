@@ -260,17 +260,27 @@ function NodeIdentity({ item, onFocusNode }: { item: ConversionItem; onFocusNode
   );
 }
 
+/** Render one sticky note's kind chip, targets, label, edge label, and text. */
+function HumanNoteContent({ note, compact = false }: { note: HumanNote; compact?: boolean }) {
+  const empty = !note.label && !note.text;
+  return (
+    <div className={cn("flex min-w-0 flex-wrap items-center gap-1.5", compact ? "text-[12px]" : "text-[12.5px]")}>
+      <Chip tone="warn">{compact ? <StickyNote size={10} /> : null} {noteKindLabel(note.note_kind)}</Chip>
+      {note.target_labels.length > 0 ? <><strong>{note.target_labels.join(", ")}</strong> →</> : null}
+      {note.label ? <strong className="break-words text-text">{note.label}</strong> : null}
+      {note.edge_label ? <span className="font-mono text-[10.5px] text-faint">{note.edge_label}</span> : null}
+      {note.text ? <span className="break-words text-text">{note.text}</span> : null}
+      {empty ? <em className="text-muted">(empty sticky note)</em> : null}
+    </div>
+  );
+}
+
 /** Render inline sticky notes attached to one conversion row. */
 function HumanNotesCallout({ notes }: { notes: readonly HumanNote[] }) {
   if (notes.length === 0) return null;
   return (
     <div className="mb-2 grid gap-1 rounded-lg bg-warn-dim/50 px-2.5 py-2 text-[12px]">
-      {notes.map((hn, index) => (
-        <div key={`${hn.note_id || hn.label}:${index}`} className="flex flex-wrap items-center gap-1.5">
-          <Chip tone="warn"><StickyNote size={10} /> {noteKindLabel(hn.note_kind)}</Chip>
-          <strong className="text-text">{hn.text || hn.label}</strong>
-        </div>
-      ))}
+      {notes.map((hn, index) => <HumanNoteContent key={`${hn.note_id || hn.label}:${index}`} note={hn} compact />)}
     </div>
   );
 }
@@ -305,7 +315,7 @@ function FidelityChip({ item, onSetFidelity, disabled }: {
 function CandidateCompare({ item, onSelectCandidate, disabled }: {
   item: ConversionItem; onSelectCandidate?: (nodeId: string, candidate: ConversionCandidate) => void; disabled: boolean;
 }) {
-  if (item.candidates.length <= 1) return null;
+  if (item.candidates.length === 0) return null;
   return (
     <div className="mt-2 grid gap-1.5 border-t border-border-soft pt-2">
       {item.candidates.map((cand, index) => {
@@ -487,8 +497,12 @@ export function EvalPlannerConversion({
   );
 
   const failureInfo = activeError ? plannerWriteFailure(activeError.error) : null;
-  const canReload = failureInfo?.recovery === "reload" && Boolean(onReload || writes);
-  const canRetry = Boolean(activeError?.retry && failureInfo?.recovery === "retry" && !stale && (planVersion === undefined || planVersion <= activeError.expectedVersion));
+  const superseded = Boolean(activeError && planVersion !== undefined && planVersion > activeError.expectedVersion);
+  const canRetry = Boolean(
+    activeError?.retry && failureInfo?.recovery === "retry" && !stale
+    && (activeError.retry.kind !== "convert" || !superseded),
+  );
+  const canReload = Boolean((failureInfo?.recovery === "reload" || (activeError && superseded && !canRetry)) && (onReload || writes));
   const errorBanner = activeError ? (
     <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-err-dim px-3 py-2 text-[12.5px] text-err">
       <span>{activeError.customMessage ?? failureInfo?.message ?? ""}</span>
@@ -521,6 +535,9 @@ export function EvalPlannerConversion({
   const collectors = conversion.items.filter((i) => i.kind === "state_collector" && !i.needs_agent_action);
   const reused = conversion.items.filter((i) => i.kind !== "state_collector" && REUSED_RESOLUTIONS.has(i.resolution));
   const containers = conversion.items.filter((i) => CONTAINER_RESOLUTIONS.has(i.resolution));
+  const other = conversion.items.filter((i) =>
+    !i.needs_agent_action && i.kind !== "state_collector"
+    && !REUSED_RESOLUTIONS.has(i.resolution) && !CONTAINER_RESOLUTIONS.has(i.resolution));
 
   return (
     <section aria-label="Eval Planner conversion" className="grid min-w-0 gap-4">
@@ -561,10 +578,8 @@ export function EvalPlannerConversion({
           </h3>
           <ul className="grid gap-1.5 text-[12.5px] text-text">
             {conversion.human_notes.map((hn, index) => (
-              <li key={`${hn.note_id || hn.label}:${index}`} className="flex flex-wrap items-center gap-1.5">
-                <Chip tone="warn">{noteKindLabel(hn.note_kind)}</Chip>
-                {hn.target_labels.length > 0 ? <><strong>{hn.target_labels.join(", ")}</strong> →</> : null}
-                <span>{hn.text || hn.label || <em className="text-muted">(empty sticky note)</em>}</span>
+              <li key={`${hn.note_id || hn.label}:${index}`}>
+                <HumanNoteContent note={hn} />
               </li>
             ))}
             {conversion.manual_connections.map((mc, index) => (
@@ -582,6 +597,7 @@ export function EvalPlannerConversion({
           <SummaryTile label="Ready State Harvesters" value={collectors.length} tone="text-cost" />
           <SummaryTile label="Real / Ephemeral Containers" value={containers.length} />
           <SummaryTile label="Fakes / Harvesters to Build" value={gaps.length} tone={gaps.length ? "text-err" : "text-ok"} />
+          {other.length > 0 ? <SummaryTile label="Other Resolved Components" value={other.length} /> : null}
         </TileGrid>
       </section>
 
@@ -656,6 +672,26 @@ export function EvalPlannerConversion({
           );
         })}
       </TableCard>
+
+      {other.length > 0 ? (
+        <TableCard title="Other Resolved Components" label="Other Resolved Components" count={other.length}
+          headers={["Component & Fidelity", "Resolution", "Library Match", "Notes"]}>
+          {other.map((item, index) => {
+            const [resLabel, resTone] = resolutionChip(item.resolution);
+            const hasNotes = item.wiring_notes.length > 0 || item.conflict_notes.length > 0;
+            const summaryNode = item.summary ? <span className="text-[12px] text-muted">{item.summary}</span> : null;
+            const notesNode = hasNotes ? <ItemNotes item={item} showGaps={false} /> : summaryNode;
+            return (
+              <tr key={`${item.node_id}:${index}`}>
+                <td className="px-3 py-2.5"><NodeIdentity item={item} onFocusNode={onFocusNode} /><FidelityChip item={item} onSetFidelity={canFidelity ? handleFidelity : undefined} disabled={locked} /></td>
+                <td className="px-3 py-2.5"><Chip tone={resTone}>{resLabel}</Chip></td>
+                <td className="px-3 py-2.5 font-mono text-[11.5px] text-text">{item.match_name || "-"}{item.match_path ? <div className="mt-0.5 break-all text-[11px] text-muted">{item.match_path}</div> : null}</td>
+                <td className="px-3 py-2.5"><HumanNotesCallout notes={item.human_notes} />{notesNode}<CandidateCompare item={item} onSelectCandidate={canOverride ? handleOverride : undefined} disabled={locked} /></td>
+              </tr>
+            );
+          })}
+        </TableCard>
+      ) : null}
 
       {conversion.excluded_items.length > 0 ? (
         <section aria-label="Excluded components" className="grid min-w-0 gap-2">
