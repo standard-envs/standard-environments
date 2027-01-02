@@ -191,9 +191,14 @@ export function HarnessSource({
     setSelected(path);
     setCopied(false);
     setCopyError(null);
-    if (!privateVersion && tree.data) window.history.replaceState(
-      null, "", `?${new URLSearchParams({ view, revision: tree.data.revision, path })}`,
-    );
+    if (!privateVersion && tree.data) {
+      setRevision(tree.data.revision);
+      setRevisionView(view);
+      setRefresh(false);
+      window.history.replaceState(
+        null, "", `?${new URLSearchParams({ view, revision: tree.data.revision, path })}`,
+      );
+    }
   }, [privateVersion, tree.data, view, setSelected, setCopied, setCopyError]);
   /** Copy the exact displayed code or repository command. */
   async function copy(value: string) {
@@ -366,6 +371,8 @@ export function HarnessSource({
         {!privateVersion && <SourceIntegration harness={harness} onSelectRevision={/** Open the reviewed original even when the address already names it. */ (selectedRevision) => {
           setView("original");
           setSelected(null);
+          setCopied(false);
+          setCopyError(null);
           setRefresh(false);
           setBaseline(null);
           setRevision(selectedRevision);

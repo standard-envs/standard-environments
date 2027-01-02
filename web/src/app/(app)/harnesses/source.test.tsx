@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -1311,4 +1311,70 @@ it("opens a reviewed file while the early default file is still pending", /** An
   await waitFor(() => expect(server.files().some((url) => url.includes(`revision=${"d".repeat(40)}`))).toBe(true));
   await server.answer(`revision=${"d".repeat(40)}&path=`, new Response('print("reviewed")\n'));
   await waitFor(() => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("reviewed")'));
+});
+
+it("keeps a file selection on its displayed revision while a HEAD refresh is pending", /** The URL and displayed tree must remain the same immutable source. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const previous = githubTree("original", "a".repeat(40));
+  client.setQueryData(["harness-source", "owner", "test", "original", false, "", true], previous);
+  let resolveHead!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((url: string) => {
+    if (!url.includes("/tree")) return Promise.resolve(new Response("print(42)\n"));
+    if (url.includes("revision=")) return Promise.resolve(Response.json(previous));
+    return new Promise<Response>((resolve) => { resolveHead = resolve; });
+  }));
+  visitFresh("/harnesses/test");
+  const page = openSource({}, false, client);
+  await waitFor(() => expect(resolveHead).toBeDefined());
+  await userEvent.click(screen.getByTitle("src/main.py"));
+  expect(window.location.search).toContain(`revision=${"a".repeat(40)}`);
+  await act(async () => resolveHead(Response.json(githubTree("original", "b".repeat(40)))));
+  await waitFor(() => expect(client.isFetching({ queryKey: ["harness-source"] })).toBe(0));
+  expect(page.container.textContent).not.toContain("bbbbbbbbbbbb");
+  expect(window.location.search).toContain(`revision=${"a".repeat(40)}`);
+});
+
+it.each(["success", "denied"])("clears %s copy feedback when selecting the reviewed revision again", /** The new source must not inherit another revision's clipboard status. */ async (result) => {
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText");
+  if (result === "success") writeText.mockResolvedValue(undefined);
+  else writeText.mockRejectedValue(new Error("Clipboard access denied"));
+  catalog.upstreamUrl = "https://github.com/example/source";
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!url.includes("/tree")) return new Response('print("source")\n');
+    const query = new URL(url, "http://localhost").searchParams;
+    return Response.json(githubTree("original", query.get("revision") ?? "a".repeat(40)));
+  }));
+  visitFresh(`/harnesses/test?view=original&revision=${"d".repeat(40)}`);
+  openSource({ initialView: "original", initialRevision: "d".repeat(40) }, false);
+  await user.click(await screen.findByRole("button", { name: "Refresh upstream" }));
+  await user.click(await screen.findByRole("button", { name: "Copy" }));
+  if (result === "success") expect(screen.getAllByRole("button", { name: "Copied" }).length).toBeGreaterThan(0);
+  else expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy");
+  await user.click(screen.getByText("Integration details"));
+  await user.click(screen.getByRole("link", { name: "d".repeat(40) }));
+  expect(screen.queryAllByRole("button", { name: "Copied" })).toHaveLength(0);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+
+it("keeps a selected file revision after reconnect", /** Reconnection must not replace the tree named by the file URL. */ async () => {
+  onlineManager.setOnline(true);
+  let unnamedReads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!url.includes("/tree")) return new Response("print(42)\n");
+    const revision = new URL(url, "http://localhost").searchParams.get("revision");
+    if (revision) return Response.json(githubTree("original", revision));
+    unnamedReads += 1;
+    return Response.json(githubTree("original", (unnamedReads === 1 ? "a" : "b").repeat(40)));
+  }));
+  visitFresh("/harnesses/test");
+  const page = openSource({}, false);
+  await screen.findByText(/aaaaaaaaaaaa/, { selector: "span" });
+  await userEvent.click(screen.getByTitle("src/main.py"));
+  await waitFor(() => expect(page.client.isFetching({ queryKey: ["harness-source"] })).toBe(0));
+  await act(async () => { onlineManager.setOnline(false); onlineManager.setOnline(true); });
+  await waitFor(() => expect(page.client.isFetching({ queryKey: ["harness-source"] })).toBe(0));
+  expect(page.container.textContent).not.toContain("bbbbbbbbbbbb");
+  expect(window.location.search).toContain(`revision=${"a".repeat(40)}`);
 });
