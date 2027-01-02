@@ -19,7 +19,7 @@
     "@assistant-ui/react": "0.15.44",
     "@blocknote/ariakit": "0.58.0",
     "@blocknote/core": "0.58.0",
-    "@blocknote/react": "0.58.0",
+    "@blocknote/react": "0.59.0",
     "@heroui/react": "3.2.9",
     "@heroui/styles": "3.2.9",
     "@noble/hashes": "2.5.1",
