@@ -629,8 +629,8 @@ lists and their pages (`selection-run.tsx`). Workspace (`/tasks`, the default la
 organization benchmark tabs mirrored in `?tab=`), Tasks (`?section=tasks`, `tasks-pane.tsx`,
 hosting Tasks, Drafts, Forks, and conditional teammates' organization tasks), Evals
 (`?section=evals`), Eval library (`?section=eval-library`, `eval-library.tsx`, showing the
-owner's dated eval tasks with filters), EDD (`?section=edd`, `edd/edd-workspace.tsx`, Paths &
-Probes, Seed First, Agent Loop & Briefs, and read-only Board summary over the hosted EDD routes),
+owner's dated eval tasks with filters), EDD (`?section=edd`, `edd/edd-workspace.tsx`, Board by
+default, Paths & Probes, Seed First, Agent Loop & QA, and the collapsible Architecture & Model Track drawer over the hosted EDD routes),
 Eval planner (`?section=eval-planner`, [plans with scope, canvas, conversion, seed, export and App library tabs](../adrs/adr-0134-hosted-eval-planner.md)),
 Workflows (`?section=workflows`, which shows
 `AgentTraces` for every signed-in user), and Refinements (`?section=refinements`, `refinements.tsx`,

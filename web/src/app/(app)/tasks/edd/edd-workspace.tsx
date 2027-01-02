@@ -1,11 +1,14 @@
 "use client";
 
 import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, Layers, Plus, Sparkles, Trash2, X } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useMemo, useRef, useState } from "react";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { Failure } from "@/components/workflow-refinement";
 import {
   createEddBoard, deleteEddBoard, type EddBoard, type EddBriefStage, fetchEddBoard,
@@ -19,19 +22,25 @@ import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
 import { EddAgentLoopView } from "./edd-agent-loop-view";
+import { EddArchitectureBar, EddTemplateCards } from "./edd-architecture-bar";
 import { EddBoardView } from "./edd-board-view";
-import { graphUpdate, hasDeletedNodes, logDraftIsDirty, nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
+import {
+  archDraftIsDirty, architectureUpdate, graphUpdate, hasDeletedNodes,
+  logDraftIsDirty, nodesUpdate, pathsUpdate, useEddDrafts,
+} from "./edd-drafts";
 import { EddCreatePlanModal } from "./edd-handoff-modal";
-import { EddSavedLink, EddSaveModal, useEddLibrary } from "./edd-library";
+import { EddSaveModal, useEddLibrary } from "./edd-library";
 import { EddPaperMarkdown } from "./edd-paper-markdown";
 import { EddPathsView } from "./edd-paths-view";
 import { EddReposPanel, useEddRepoWrites } from "./edd-repos-panel";
 import { EddScaffoldModal } from "./edd-scaffold-modal";
 import { EddSeedView } from "./edd-seed-view";
 import {
-  boardPaths, BRIEF_STAGES, copyToClipboard, EDD_DIALOG, EDD_LABEL, EDD_MODAL,
-  EDD_VIEWS, eddErrorMessage, eddKeys, eddPreviewKeys, eddRepoWriteFilter, eddTemplateKeys, eddUrl,
-  type EddView, eddViewFrom, isEddNotFound,
+  asString, boardArchitecture, boardArtifact, boardEdges, boardGenerationSummary, boardIterations,
+  boardNodes, boardPaths, boardSummaryLabel, BRIEF_STAGES, copyToClipboard, EDD_DIALOG, EDD_LABEL,
+  EDD_MODAL, EDD_VIEWS, eddArchLabel, eddErrorMessage, eddKeys, type EddParsedTemplate,
+  eddPreviewKeys, eddRepoWriteFilter, eddTemplateKeys, eddUrl, type EddView, eddViewFrom,
+  evalLibraryArtifactsUrl, isEddNotFound, parseEddTemplate,
 } from "./edd-types";
 
 /** Hub `/tasks?section=edd` workspace gated on refinement service availability. */
@@ -55,12 +64,14 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const [defaultId, setDefaultId] = useState<string | null>(null);
   const [deletedId, setDeletedId] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
+  const [archOpen, setArchOpen] = useState(false);
   const [deleting, setDeleting] = useState<{ id: string; busy?: boolean; error?: string } | null>(null);
   const [scaffoldOpen, setScaffoldOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [handoffBoardId, setHandoffBoardId] = useState<string | null>(null);
   const [briefStage, setBriefStage] = useState<EddBriefStage | null>(null);
   const pendingCreatePlans = useRef(new Map<string, string>());
+  const reposPanelRef = useRef<HTMLDivElement>(null);
 
   const boardsQuery = useQuery({ queryKey: eddKeys.boards(userId), queryFn: ({ signal }) => fetchEddBoards(signal), retry: false });
   // Live updates invalidate only stored board queries, never preview queries.
@@ -96,7 +107,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   }
 
   /** Save one part's edits over the board as the service holds it now. */
-  function saveEdits(boardId: string, part: "nodes" | "board" | "paths") {
+  function saveEdits(boardId: string, part: "nodes" | "board" | "paths" | "architecture") {
     const currentDraft = drafts.draftOf(boardId);
     if (currentDraft.status[part].busy) return;
     let refusal: string;
@@ -110,8 +121,11 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
       case "nodes":
         refusal = "Could not save seeding settings.";
         break;
+      case "architecture":
+        refusal = "Could not save architecture.";
+        break;
     }
-    const deletesNodes = hasDeletedNodes(currentDraft.nodes);
+    const deletesNodes = part !== "architecture" && hasDeletedNodes(currentDraft.nodes);
     const savesEdges = part === "board" || (part === "nodes" && deletesNodes && Object.keys(currentDraft.edges).length > 0);
     void drafts.save(
       boardId, part,
@@ -129,6 +143,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             body = savesEdges
               ? graphUpdate(fresh, currentDraft.nodes, currentDraft.edges)
               : nodesUpdate(fresh, currentDraft.nodes);
+            break;
+          case "architecture":
+            body = architectureUpdate(fresh, currentDraft.architecture);
             break;
         }
         storeBoard(await updateEddBoard(boardId, body));
@@ -181,7 +198,10 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   /** List a newly created board and show it. */
   function handleCreated(created: EddBoard) {
     queryClient.setQueryData(eddKeys.boards(userId), (current: typeof boardsQuery.data) =>
-      current ? { ...current, boards: [{ id: created.id, name: created.name }, ...current.boards] } : current,
+      current ? {
+        ...current,
+        boards: [{ id: created.id, name: created.name, node_count: boardNodes(created).length, iteration_count: boardIterations(created).length }, ...current.boards],
+      } : current,
     );
     storeBoard(created);
     setNewOpen(false);
@@ -198,6 +218,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   if (missing && scaffoldOpen) setScaffoldOpen(false);
   if (missing && briefStage) setBriefStage(null);
   if (missing && saveOpen) setSaveOpen(false);
+  if (missing && archOpen) setArchOpen(false);
   const openId = missing ? null : activeBoardId;
   const board = openId ? boardQuery.data : undefined;
   const unlisted = activeBoardId && !boards.some((item) => item.id === activeBoardId) ? activeBoardId : null;
@@ -206,8 +227,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const nodesDirty = Object.keys(draft.nodes).length > 0;
   const edgesDirty = Object.keys(draft.edges).length > 0;
   const graphDirty = nodesDirty || edgesDirty;
+  const archDirty = archDraftIsDirty(draft);
   const logDirty = logDraftIsDirty(draft);
-  const hasUnsavedEdits = pathsDirty || graphDirty || logDirty;
+  const hasUnsavedEdits = pathsDirty || graphDirty || archDirty || logDirty;
   const boardBusy = Object.values(draft.status).some((status) => status.busy)
     || (board && library.saveOf(board).busy) || deleting?.id === activeBoardId;
   const boardCanWrite = canWrite && !repoWrites.busy;
@@ -218,6 +240,64 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
     repoGuard = "Save or discard unsaved board edits before changing repositories.";
   }
 
+  const effectiveGraphBoard = board ? { ...board, ...graphUpdate(board, draft.nodes, draft.edges) } : undefined;
+  const effectivePathsBoard = board ? { ...board, ...pathsUpdate(board, draft.paths) } : undefined;
+  const effectiveArchBoard = board ? { ...board, ...architectureUpdate(board, draft.architecture) } : undefined;
+  const nodesCount = effectiveGraphBoard ? boardNodes(effectiveGraphBoard).length : undefined;
+  const pathsCount = effectivePathsBoard ? boardPaths(effectivePathsBoard).length : undefined;
+  const iterCount = board ? boardIterations(board).length : undefined;
+  const archLabel = effectiveArchBoard ? eddArchLabel(boardArchitecture(effectiveArchBoard)) : "Blank / TBD";
+  const artifact = board ? boardArtifact(board) : undefined;
+  const genSummary = board ? boardGenerationSummary(board) : undefined;
+  const goal = board ? asString(board.goal).trim() : "";
+
+  /** Merge a template's starter nodes and edges into the board draft without duplicating IDs. */
+  function dropStarterNodes(tpl: EddParsedTemplate) {
+    if (!board || !effectiveGraphBoard || !boardCanWrite || draft.status.board.busy || tpl.suggested_nodes.length === 0) return;
+    const existingNodeIds = new Set(boardNodes(effectiveGraphBoard).map((node) => node.id));
+    const addedNodeIds = new Set<string>();
+    for (const node of tpl.suggested_nodes) {
+      if (existingNodeIds.has(node.id) || addedNodeIds.has(node.id)) continue;
+      addedNodeIds.add(node.id);
+      drafts.edit(board.id, "nodes", node.id, { ...node, origin: "template" });
+    }
+    const allNodeIds = new Set([...existingNodeIds, ...addedNodeIds]);
+    const existingEdgeIds = new Set(boardEdges(effectiveGraphBoard).map((edge) => edge.id));
+    for (const edge of tpl.suggested_edges) {
+      if (existingEdgeIds.has(edge.id) || !allNodeIds.has(edge.source) || !allNodeIds.has(edge.target)) continue;
+      existingEdgeIds.add(edge.id);
+      drafts.edit(board.id, "edges", edge.id, { ...edge, origin: "template" });
+    }
+    if (view !== "board") show(board.id, "board");
+  }
+
+  /** Jump to the Repositories panel and open generation confirmation when ready, or focus the picker. */
+  function handleGenerateFromReposClick() {
+    const container = reposPanelRef.current;
+    if (!container) return;
+    if (typeof container.scrollIntoView === "function") {
+      container.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    const generateBtn = Array.from(container.querySelectorAll("button")).find(
+      /** Locate the Repositories panel's Generate confirmation trigger. */
+      (btn) => btn.textContent?.trim() === "Generate board from repos" && !btn.disabled,
+    );
+    if (generateBtn) {
+      generateBtn.click();
+      return;
+    }
+    const select = container.querySelector<HTMLSelectElement>("select");
+    select?.focus();
+  }
+
+  /** Count badge shown beside a view tab once a board is loaded. */
+  function tabCountFor(id: EddView): number | undefined {
+    if (id === "board") return nodesCount;
+    if (id === "paths") return pathsCount;
+    if (id === "agent") return iterCount;
+    return undefined;
+  }
+
   return (
     <div className="grid min-w-0 gap-3">
       {boardsQuery.isError ? <Failure text={`Could not refresh EDD boards: ${eddErrorMessage(boardsQuery.error, "request failed")}`} onRetry={() => void boardsQuery.refetch()} /> : null}
@@ -225,43 +305,75 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
       <div className="surface-card grid min-w-0 gap-3 p-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <Chip tone="accent" className="font-bold uppercase tracking-[0.06em]" title="Eval-Driven Development">EDD</Chip>
             <label className="flex min-w-0 items-center gap-2">
               <span className={EDD_LABEL}>Board</span>
               <select aria-label="EDD board" data-edd-board-picker className="input min-w-0 max-w-full text-[13px]" value={activeBoardId ?? ""} disabled={boards.length === 0} onChange={(e) => show(e.target.value, view)}>
                 {!activeBoardId ? <option value="">No boards yet</option> : null}
                 {unlisted ? <option value={unlisted}>{unlisted}</option> : null}
-                {boards.map((item) => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
+                {boards.map((item) => <option key={item.id} value={item.id}>{boardSummaryLabel(item)}</option>)}
               </select>
             </label>
-            {canWrite ? <button type="button" className="button-primary gap-1.5" onClick={() => setNewOpen(true)}><Plus className="size-3.5" aria-hidden="true" />New board</button> : null}
+            {canWrite ? <Button type="button" variant="default" onClick={() => setNewOpen(true)}><Plus className="size-3.5" aria-hidden="true" />New board</Button> : null}
+            {canWrite && board ? (
+              <Button type="button" variant="primary" disabled={repoWrites.busy} onClick={handleGenerateFromReposClick}>
+                <Sparkles className="size-3.5" aria-hidden="true" />Generate from Repos
+              </Button>
+            ) : null}
           </div>
           {openId ? (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <button type="button" className="button-secondary" onClick={() => setScaffoldOpen(true)}>Validate &amp; Compose</button>
-              <button type="button" className="button-secondary" onClick={() => setBriefStage("design_and_build")}>Brief</button>
-              {canWrite && board ? <button type="button" className="button-secondary" disabled={repoWrites.busy} onClick={() => setHandoffBoardId(board.id)}>Create Eval Plan</button> : null}
-              {board ? <button type="button" className="button-secondary" disabled={repoWrites.busy} onClick={() => setSaveOpen(true)}>Save to library</button> : null}
-              {board ? <EddSavedLink board={board} /> : null}
-              {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" disabled={repoWrites.busy} onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
+              {board ? (
+                <Button type="button" variant={archOpen ? "primary" : "default"} aria-expanded={archOpen} aria-controls="edd-architecture-bar" title="Optional agent architecture blueprint & model track" onClick={() => setArchOpen((prev) => !prev)}>
+                  <Layers className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="max-w-[160px] truncate">{archLabel}</span>
+                  {archDirty ? <span className="size-1.5 rounded-full bg-warn" aria-label="Unsaved architecture edits" /> : null}
+                  {archOpen ? <ChevronUp className="size-3.5 shrink-0" aria-hidden="true" /> : <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />}
+                </Button>
+              ) : null}
+              <Button type="button" variant="default" onClick={() => setScaffoldOpen(true)}>Validate &amp; Compose</Button>
+              <Button type="button" variant="default" onClick={() => setBriefStage("design_and_build")}>Brief</Button>
+              {canWrite && board ? <Button type="button" variant="default" disabled={repoWrites.busy} onClick={() => setHandoffBoardId(board.id)}>Create Eval Plan</Button> : null}
+              {board ? <Button type="button" variant="secondary" disabled={repoWrites.busy} onClick={() => setSaveOpen(true)}>{artifact ? "Update in Evals" : "Save to Evals"}</Button> : null}
+              {canWrite ? <Button type="button" variant="danger-soft" disabled={repoWrites.busy} onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</Button> : null}
             </div>
           ) : null}
         </div>
-        <div role="group" aria-label="EDD views" className="flex min-w-0 flex-wrap gap-1 border-t border-border-soft pt-3">
-          {EDD_VIEWS.map((item) => {
-            const active = view === item.id;
-            return (
-              <button key={item.id} type="button" aria-pressed={active} onClick={() => show(activeBoardId, item.id)} className={cn("rounded-lg px-2.5 py-1.5 text-[12px]", pillTabClass(active))}>
-                {item.label}
-              </button>
-            );
-          })}
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border-soft pt-3">
+          <div role="group" aria-label="EDD views" className="flex min-w-0 flex-wrap gap-1">
+            {EDD_VIEWS.map((item) => {
+              const active = view === item.id;
+              const count = tabCountFor(item.id);
+              return (
+                <button key={item.id} type="button" aria-pressed={active} onClick={() => show(activeBoardId, item.id)} className={cn("inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px]", pillTabClass(active))}>
+                  <span>{item.label}</span>
+                  {count !== undefined ? <>{" "}<Chip tone="neutral" className="font-mono tabular-nums">{count}</Chip></> : null}
+                </button>
+              );
+            })}
+          </div>
+          {board && (artifact || genSummary || goal) ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {artifact ? (
+                <Link href={evalLibraryArtifactsUrl("edd", artifact.id)} className="inline-flex items-center rounded-full bg-ok-dim px-2 py-[2px] font-mono text-[10.5px] font-medium text-ok transition-colors hover:bg-ok/20" title="Open saved EDD artifact in the Eval library">
+                  Saved in Evals · rev {artifact.revision.slice(0, 8)} →
+                </Link>
+              ) : null}
+              {genSummary ? (
+                <Chip tone="ok" className="font-mono tabular-nums" title={genSummary.repo_names.length > 0 ? `Generated from ${genSummary.repo_names.join(", ")}` : undefined}>
+                  {genSummary.repos_scanned} {genSummary.repos_scanned === 1 ? "repo" : "repos"} · {genSummary.nodes_generated} nodes{genSummary.catalog_matches ? ` · ${genSummary.catalog_matches} fakes matched` : ""}
+                </Chip>
+              ) : null}
+              {goal ? <span className="max-w-[320px] truncate text-[11.5px] text-muted" title={goal}>{goal}</span> : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
       {!activeBoardId ? (
         <div className="surface-card grid justify-items-start gap-2 p-6 text-[13px] text-muted">
           <p>No EDD boards yet.</p>
-          {canWrite ? <button type="button" className="button-primary" onClick={() => setNewOpen(true)}>Create your first board</button> : null}
+          {canWrite ? <Button type="button" variant="primary" onClick={() => setNewOpen(true)}>Create your first board</Button> : null}
         </div>
       ) : null}
       {missing ? <Failure text="Board not found." /> : null}
@@ -270,10 +382,18 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
       {board ? (
         <div className="grid min-w-0 gap-3">
           {boardQuery.isError ? <Failure text={`Could not refresh board: ${eddErrorMessage(boardQuery.error, "request failed")}`} onRetry={() => void boardQuery.refetch()} /> : null}
-          <EddReposPanel key={board.id} board={board} canWrite={canWrite} guard={repoGuard} writes={repoWrites} />
+          <EddArchitectureBar
+            userId={userId} board={effectiveArchBoard!} open={archOpen} canWrite={boardCanWrite} dirty={archDirty}
+            status={draft.status.architecture} boardBusy={Boolean(draft.status.board.busy)} onClose={() => setArchOpen(false)}
+            onEdit={(patch) => drafts.editArchitecture(board.id, patch)} onSave={() => saveEdits(board.id, "architecture")}
+            onDiscard={() => drafts.discard(board.id, "architecture")} onDropStarterNodes={dropStarterNodes}
+          />
+          <div ref={reposPanelRef}>
+            <EddReposPanel key={board.id} board={board} canWrite={canWrite} guard={repoGuard} writes={repoWrites} />
+          </div>
           {view === "paths" ? (
             <EddPathsView
-              board={{ ...board, ...pathsUpdate(board, draft.paths) }} canWrite={boardCanWrite} dirty={pathsDirty} status={draft.status.paths}
+              board={effectivePathsBoard!} canWrite={boardCanWrite} dirty={pathsDirty} status={draft.status.paths}
               onEdit={(id, patch) => drafts.edit(board.id, "paths", id, patch)} onSave={() => saveEdits(board.id, "paths")} onDiscard={() => drafts.discard(board.id, "paths")}
             />
           ) : null}
@@ -292,7 +412,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           ) : null}
           {view === "board" ? (
             <EddBoardView
-              board={{ ...board, ...graphUpdate(board, draft.nodes, draft.edges) }} canWrite={boardCanWrite} dirty={graphDirty} status={draft.status.board}
+              board={effectiveGraphBoard!} canWrite={boardCanWrite} dirty={graphDirty} status={draft.status.board}
               onEditNode={(id, patch) => drafts.edit(board.id, "nodes", id, patch)}
               onEditEdge={(id, patch) => drafts.edit(board.id, "edges", id, patch)}
               onSave={() => saveEdits(board.id, "board")} onDiscard={() => drafts.discard(board.id, "board")}
@@ -342,16 +462,26 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   );
 }
 
-/** Modal creating a new EDD board using the service's architecture templates. */
+/** Modal creating a new EDD board using visual architecture templates and optional template repo. */
 function EddNewBoardModal({ userId, onCreated, onClose }: { userId: string; onCreated: (board: EddBoard) => void; onClose: () => void }) {
   const [name, setName] = useState("");
   const [boardId, setBoardId] = useState("");
+  const [templateRepo, setTemplateRepo] = useState("");
   const [goal, setGoal] = useState("");
   const [templateId, setTemplateId] = useState("blank");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const templatesQuery = useQuery({ queryKey: eddTemplateKeys.all(userId), queryFn: ({ signal }) => fetchEddTemplates(signal), staleTime: Infinity, retry: false });
-  const templates = templatesQuery.data?.templates ?? [];
+  const templates = useMemo(
+    () => (templatesQuery.data?.templates ?? []).map(parseEddTemplate),
+    [templatesQuery.data?.templates],
+  );
+  const fallbackTemplates: EddParsedTemplate[] = templates.length > 0 ? templates : [{
+    id: "blank", name: "Blank / Undecided", agent_pattern: "tbd", framework: "",
+    summary: "Start from a clean canvas and decide the agent pattern later.",
+    runtime_note: "", repo_url: "", persistence_strategy: "", delegation_pattern: "",
+    suggested_nodes: [], suggested_edges: [],
+  }];
 
   /** Submit the create-board form and report refusals inline. */
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -360,7 +490,13 @@ function EddNewBoardModal({ userId, onCreated, onClose }: { userId: string; onCr
     setBusy(true);
     setError(undefined);
     try {
-      onCreated(await createEddBoard({ id: boardId.trim() || null, name: name.trim(), goal: goal.trim(), template_id: templateId || null }));
+      onCreated(await createEddBoard({
+        id: boardId.trim() || null,
+        name: name.trim(),
+        goal: goal.trim(),
+        template_id: templateId || null,
+        template_repo: templateRepo.trim() || null,
+      }));
     } catch (err) {
       setError(eddErrorMessage(err, "Could not create board."));
     } finally {
@@ -369,32 +505,32 @@ function EddNewBoardModal({ userId, onCreated, onClose }: { userId: string; onCr
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="New EDD board" className={EDD_DIALOG}>
-      <div className="surface-card grid w-full max-w-lg min-w-0 gap-3 rounded-2xl p-5">
+    <div role="dialog" aria-modal="true" aria-label="New EDD board" className={EDD_DIALOG} onKeyDown={(e) => { if (e.key === "Escape" && !busy) onClose(); }}>
+      <div className="surface-card grid max-h-[90vh] w-full max-w-2xl min-w-0 gap-3 overflow-y-auto rounded-2xl p-5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[15px] font-semibold text-text">New EDD board</h2>
-          <button type="button" aria-label="Close new board modal" className="button-secondary" onClick={onClose}><X className="size-3.5" aria-hidden="true" /></button>
+          <Button type="button" variant="ghost" size="icon" aria-label="Close new board modal" disabled={busy} onClick={onClose}><X className="size-3.5" aria-hidden="true" /></Button>
         </div>
         <form className="grid min-w-0 gap-3" onSubmit={(e) => void submit(e)}>
-          <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Name</span><input className="input w-full min-w-0 text-[13px]" value={name} disabled={busy} required placeholder="Payments agent eval" onChange={(e) => setName(e.target.value)} /></label>
-          <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Board ID (optional)</span><input className="input w-full min-w-0 font-mono text-[12px]" value={boardId} disabled={busy} placeholder="payments-agent-eval" onChange={(e) => setBoardId(e.target.value)} /></label>
-          <label className="grid min-w-0 gap-1">
-            <span className={EDD_LABEL}>Template</span>
+          <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
+            <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Name</span><input className="input w-full min-w-0 text-[13px]" value={name} disabled={busy} required placeholder="Payments agent eval" onChange={(e) => setName(e.target.value)} /></label>
+            <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Board ID (optional)</span><input className="input w-full min-w-0 font-mono text-[12px]" value={boardId} disabled={busy} placeholder="payments-agent-eval" onChange={(e) => setBoardId(e.target.value)} /></label>
+          </div>
+          <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Template Repo / Harness URL (optional)</span><input className="input w-full min-w-0 font-mono text-[12px]" value={templateRepo} disabled={busy} placeholder="/local/harness or https://github.com/owner/repo" onChange={(e) => setTemplateRepo(e.target.value)} /></label>
+          <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Goal</span><textarea rows={2} className="input w-full min-w-0 text-[12px]" value={goal} disabled={busy} placeholder="What workflow should this board evaluate?" onChange={(e) => setGoal(e.target.value)} /></label>
+          <fieldset className="grid min-w-0 gap-1.5">
+            <legend className={EDD_LABEL}>Agent Architecture Blueprint (optional — defaults to Blank / Undecided)</legend>
             {!templatesQuery.data && templatesQuery.isError ? (
               <Failure text={eddErrorMessage(templatesQuery.error, "Could not load templates.")} onRetry={() => void templatesQuery.refetch()} />
             ) : (
-              <select aria-label="Template" className="input w-full min-w-0 text-[12px]" value={templateId} disabled={busy} onChange={(e) => setTemplateId(e.target.value)}>
-                {templates.length === 0 ? <option value="blank">Blank / Undecided</option> : null}
-                {templates.map((tpl) => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}
-              </select>
+              <EddTemplateCards templates={fallbackTemplates} selectedId={templateId} disabled={busy} onSelect={(tpl) => setTemplateId(tpl.id)} />
             )}
             {templatesQuery.data && templatesQuery.isError ? <Failure text={`Could not refresh templates: ${eddErrorMessage(templatesQuery.error, "request failed")}`} onRetry={() => void templatesQuery.refetch()} /> : null}
-          </label>
-          <label className="grid min-w-0 gap-1"><span className={EDD_LABEL}>Goal</span><textarea rows={2} className="input w-full min-w-0 text-[12px]" value={goal} disabled={busy} placeholder="What workflow should this board evaluate?" onChange={(e) => setGoal(e.target.value)} /></label>
+          </fieldset>
           {error ? <Failure text={error} /> : null}
           <div className="flex justify-end gap-2">
-            <button type="button" className="button-secondary" disabled={busy} onClick={onClose}>Cancel</button>
-            <button type="submit" className="button-primary" disabled={busy || !name.trim()}>{busy ? "Creating…" : "Create board"}</button>
+            <Button type="button" variant="default" disabled={busy} onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={busy || !name.trim()}>{busy ? "Creating…" : "Create board"}</Button>
           </div>
         </form>
       </div>

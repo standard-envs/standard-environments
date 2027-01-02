@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "agy/sta-2184-edd-ui-1-shell-arch"
+  at: "2027-01-02T10:27:31.804320Z"
+  kind: reread
+  status: pass
+  method: "Read the edited EDD paragraphs in ADR-0133, ADR-0072, ui-lab-consoles.md, and docs-authoring.md against edd-types.ts, edd-drafts.tsx, edd-architecture-bar.tsx, edd-workspace.tsx, and docs_seed/tasks.json. Unrelated sections were outside this read."
+  details: "STA-2184 EDD-UI-1: Board-first default view, tab/board counts, header/subnav parity, New Board template cards + template_repo, and collapsible Agent Architecture & Model Track drawer."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "agy/sta-2184-edd-ui-1-shell-arch"
+  at: "2027-01-02T10:27:31.804320Z"
+  kind: reread
+  status: pass
+  method: "Read the edited EDD paragraphs in ADR-0133, ADR-0072, ui-lab-consoles.md, and docs-authoring.md against edd-types.ts, edd-drafts.tsx, edd-architecture-bar.tsx, edd-workspace.tsx, and docs_seed/tasks.json. Unrelated sections were outside this read."
+  details: "STA-2184 EDD-UI-1: Board-first default view, tab/board counts, header/subnav parity, New Board template cards + template_repo, and collapsible Agent Architecture & Model Track drawer."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agy/sta-2184-edd-ui-1-shell-arch"
+  at: "2027-01-02T10:27:31.804320Z"
+  kind: reread
+  status: pass
+  method: "Read the edited EDD paragraphs in ADR-0133, ADR-0072, ui-lab-consoles.md, and docs-authoring.md against edd-types.ts, edd-drafts.tsx, edd-architecture-bar.tsx, edd-workspace.tsx, and docs_seed/tasks.json. Unrelated sections were outside this read."
+  details: "STA-2184 EDD-UI-1: Board-first default view, tab/board counts, header/subnav parity, New Board template cards + template_repo, and collapsible Agent Architecture & Model Track drawer."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-2184-edd-ui-1-shell-arch"
+  at: "2027-01-02T10:27:31.804320Z"
+  kind: reread
+  status: pass
+  method: "Read the edited EDD paragraphs in ADR-0133, ADR-0072, ui-lab-consoles.md, and docs-authoring.md against edd-types.ts, edd-drafts.tsx, edd-architecture-bar.tsx, edd-workspace.tsx, and docs_seed/tasks.json. Unrelated sections were outside this read."
+  details: "STA-2184 EDD-UI-1: Board-first default view, tab/board counts, header/subnav parity, New Board template cards + template_repo, and collapsible Agent Architecture & Model Track drawer."

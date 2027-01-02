@@ -13,6 +13,7 @@ sources:
   - "services/api/src/ge_api/services/refinement_claim.py"
   - "web/src/app/(app)/tasks/edd/edd-library.tsx"
   - "web/src/app/(app)/tasks/edd/edd-agent-loop-view.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-architecture-bar.tsx"
   - "web/src/app/(app)/tasks/edd/edd-board-view.tsx"
   - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
   - "web/src/app/(app)/tasks/edd/edd-handoff-modal.tsx"
@@ -36,6 +37,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2119"
   - "https://linear.app/standard-environments/issue/STA-2126"
   - "https://linear.app/standard-environments/issue/STA-2128"
+  - "https://linear.app/standard-environments/issue/STA-2184"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -94,7 +96,7 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    repository at its default or a named branch and an optional relative subfolder, and confirm
    removal by attachment. Blank Branch or Subfolder values are trimmed and omitted so the request
    targets GitHub's default branch or the repository root; nonblank Subfolder values keep nested
-   slashes and inner spaces. Path, seed and
+   slashes and inner spaces. Path, seed, board, architecture and
    iteration drafts and in-progress board changes block repository writes. An open Delete board
    confirmation blocks repository writes for its target. A repository write also blocks Confirm
    delete for that board until it finishes, even if the viewer has switched boards. A repository
@@ -140,10 +142,24 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    leaving `State Pack ID` editable for manual or unlisted IDs.
    The live sandbox monitor is outside this proxy.
 
-9. **Editable architecture board and Eval Planner handoff.** Writers can add,
-   edit and delete nodes (label, kind, runtime mode, description) and edges
-   (source, target, kind, label) directly in the Hub Board view; saving sends
-   merged `graph.nodes` and `graph.edges` through `PUT /refinement/edd/boards/{board_id}`
+9. **Board-first shell, architecture bar, and Eval Planner handoff.** `/tasks?section=edd`
+   opens on `Board` by default (`Board` → `Paths & Probes` → `Seed First` → `Agent Loop & QA`)
+   with live tab count badges (`Board`, `Paths & Probes`, `Agent Loop & QA`), board picker counts
+   (`{name} ({node_count} nodes · {iteration_count} runs)` when returned by the list endpoint),
+   header actions (`Generate from Repos`, Architecture toggle, `Validate & Compose`, `Brief`,
+   `Create Eval Plan`, `Save to Evals` / `Update in Evals`, `Delete board`), and a subnav strip
+   showing the clickable `Saved in Evals · rev <8> →` link, `generation_summary` chip, and
+   `board.goal`. `New EDD board` offers clickable template cards with summaries, runtime notes,
+   safe http(s) GitHub links, and an optional `template_repo` field sent to `POST /refinement/edd/boards`.
+   The collapsible **Agent Architecture & Model Track** drawer (`edd-architecture-bar.tsx`)
+   renders all service templates, 6 architecture fields, and the 3-step Model Roadmap persisted
+   via `PUT /refinement/edd/boards/{board_id}` (merging only changed fields over a fresh read
+   while keeping untouched keys), plus **Drop starter agent on board**, which merges template
+   `suggested_nodes` and `suggested_edges` into the board draft without duplicating IDs and
+   switches to `Board`; read-only viewers can open and inspect the drawer with write controls
+   disabled or hidden. Writers can add, edit and delete nodes (label, kind, runtime mode,
+   description) and edges (source, target, kind, label) directly in the Hub Board view; saving
+   sends merged `graph.nodes` and `graph.edges` through `PUT /refinement/edd/boards/{board_id}`
    and drops edges and scenario path references for deleted nodes. Writers can also launch
    **Create Eval Plan** from a loaded board to create a new draft via
    [Eval Planner](adr-0134-hosted-eval-planner.md) seeded with the board's name,

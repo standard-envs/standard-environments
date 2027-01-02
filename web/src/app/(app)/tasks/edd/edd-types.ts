@@ -1,6 +1,8 @@
 import { UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
-import type { EddBoard, EddBriefStage, EddScaffoldPreviewResponse, EddValidationResult } from "@/data/edd-client";
+import type {
+  EddBoard, EddBoardSummary, EddBriefStage, EddScaffoldPreviewResponse, EddTemplate, EddValidationResult,
+} from "@/data/edd-client";
 import { ARTIFACT_ID_PATTERN } from "@/data/refinement-client";
 
 /** Shared compact chrome classes for EDD form controls. */
@@ -8,16 +10,16 @@ export const EDD_LABEL = "font-mono text-[10.5px] uppercase tracking-[0.06em] te
 export const EDD_DIALOG = "fixed inset-0 z-[100000] grid place-items-center bg-black/60 p-4";
 export const EDD_MODAL = "surface-card grid max-h-[90vh] min-h-0 w-full max-w-4xl min-w-0 grid-cols-1 grid-rows-[auto_1fr] overflow-clip rounded-2xl";
 
-/** Ordered non-canvas sub-views inside Hub `/tasks?section=edd`. */
+/** Ordered sub-views inside Hub `/tasks?section=edd`. */
 export const EDD_VIEWS = [
+  { id: "board", label: "Board" },
   { id: "paths", label: "Paths & Probes" },
   { id: "seed", label: "Seed First" },
-  { id: "agent", label: "Agent Loop & Briefs" },
-  { id: "board", label: "Board" },
+  { id: "agent", label: "Agent Loop & QA" },
 ] as const;
 
 export type EddView = (typeof EDD_VIEWS)[number]["id"];
-export const DEFAULT_EDD_VIEW: EddView = "paths";
+export const DEFAULT_EDD_VIEW: EddView = "board";
 
 /** Resolve a `?view=` query parameter to a supported EDD view id. */
 export function eddViewFrom(requested: string | null | undefined): EddView {
@@ -101,6 +103,42 @@ export interface EddIterationRecord extends Record<string, unknown> {
   summary?: string; what_broke?: string; fix_plan?: string; path_results?: Record<string, string>;
   linked_eval_id?: string | null; linked_session_id?: string | null; linked_state_pack_id?: string | null;
 }
+export interface EddModelRoadmap {
+  frontier_model: string; eval_refinement_goal: string; target_oss_model: string;
+}
+export interface EddArchitectureRecord {
+  template_id: string; template_name: string; agent_pattern: string; framework: string;
+  template_repo: string; delegated_harness: string; persistence_strategy: string; delegation_pattern: string;
+  model_roadmap: EddModelRoadmap;
+}
+export interface EddGenerationSummary {
+  repos_scanned: number; nodes_generated: number; catalog_matches: number; repo_names: string[];
+}
+export interface EddParsedTemplate {
+  id: string; name: string; agent_pattern: string; framework: string; summary: string;
+  runtime_note: string; repo_url: string; persistence_strategy: string; delegation_pattern: string;
+  suggested_nodes: EddNodeRecord[]; suggested_edges: EddEdgeRecord[];
+}
+
+export const AGENT_PATTERN_OPTS = [
+  { id: "tbd", label: "TBD / Undecided" },
+  { id: "react_loop", label: "ReAct / Tool Loop" },
+  { id: "single_agent", label: "Single Agent" },
+  { id: "multi_agent", label: "Multi-Agent / Subagents" },
+  { id: "workflow_graph", label: "Workflow / State Graph" },
+  { id: "persistent_event", label: "Persistent / Event-Driven" },
+  { id: "custom", label: "Custom" },
+] as const;
+
+export const AGENT_PATTERN_LABELS: Readonly<Record<string, string>> = {
+  tbd: "Pattern: TBD",
+  react_loop: "ReAct / Loop",
+  single_agent: "Single Agent",
+  multi_agent: "Multi-Agent",
+  workflow_graph: "Workflow / Graph",
+  persistent_event: "Persistent / Event",
+  custom: "Custom",
+};
 
 export const NODE_KINDS = [
   { id: "agent", label: "Agent" },
@@ -198,16 +236,20 @@ export const asRecord = (value: unknown): Record<string, unknown> | undefined =>
 /** Read a string property or return *fallback*. */
 export const asString = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
 
-/** Extract graph nodes from a passthrough EDD board document. */
-export function boardNodes(board: EddBoard): EddNodeRecord[] {
-  const nodes = asRecord(board.graph)?.nodes;
-  if (!Array.isArray(nodes)) return [];
-  return nodes.map(asRecord).filter((n): n is Record<string, unknown> => Boolean(n && typeof n.id === "string"))
+/** Normalize a raw node list into typed board nodes while keeping passthrough fields. */
+function normalizeNodes(raw: unknown): EddNodeRecord[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(asRecord).filter((n): n is Record<string, unknown> => Boolean(n && typeof n.id === "string"))
     .map((n) => ({
       ...n, id: String(n.id), label: asString(n.label, String(n.id)), kind: asString(n.kind, "distributed_system"),
       seed_strategy: asString(n.seed_strategy, "none"), seed_spec: asString(n.seed_spec), db_source_hint: asString(n.db_source_hint),
       state_pack_id: asString(n.state_pack_id), recon_notes: asString(n.recon_notes),
     }));
+}
+
+/** Extract graph nodes from a passthrough EDD board document. */
+export function boardNodes(board: EddBoard): EddNodeRecord[] {
+  return normalizeNodes(asRecord(board.graph)?.nodes);
 }
 
 /** Assign unique IDs to valid edges, deduplicating explicit IDs and avoiding collisions with any stored ID. */
@@ -267,6 +309,91 @@ export function boardIterations(board: EddBoard): EddIterationRecord[] {
   if (!Array.isArray(board.iterations)) return [];
   return board.iterations.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item))
     .map((item, i) => ({ ...item, id: asString(item.id, `iter-${i}`) }));
+}
+
+/** Extract architecture blueprint and model roadmap fields from a passthrough board. */
+export function boardArchitecture(board: EddBoard): EddArchitectureRecord {
+  const raw = asRecord(board.architecture);
+  const roadmap = asRecord(raw?.model_roadmap);
+  return {
+    template_id: asString(raw?.template_id, "blank"),
+    template_name: asString(raw?.template_name, "Blank / Undecided"),
+    agent_pattern: asString(raw?.agent_pattern, "tbd"),
+    framework: asString(raw?.framework),
+    template_repo: asString(raw?.template_repo),
+    delegated_harness: asString(raw?.delegated_harness),
+    persistence_strategy: asString(raw?.persistence_strategy),
+    delegation_pattern: asString(raw?.delegation_pattern),
+    model_roadmap: {
+      frontier_model: asString(roadmap?.frontier_model),
+      eval_refinement_goal: asString(roadmap?.eval_refinement_goal),
+      target_oss_model: asString(roadmap?.target_oss_model),
+    },
+  };
+}
+
+/** Compact header label for the board's selected architecture template or agent pattern. */
+export function eddArchLabel(arch: EddArchitectureRecord): string {
+  if (arch.template_id && arch.template_id !== "blank") return arch.template_name || arch.template_id;
+  return AGENT_PATTERN_LABELS[arch.agent_pattern] ?? "Blank / TBD";
+}
+
+/** Extract repo-generation summary metrics when present on a passthrough board. */
+export function boardGenerationSummary(board: EddBoard): EddGenerationSummary | undefined {
+  const raw = asRecord(board.generation_summary);
+  if (!raw || typeof raw.repos_scanned !== "number" || typeof raw.nodes_generated !== "number") return undefined;
+  return {
+    repos_scanned: raw.repos_scanned,
+    nodes_generated: raw.nodes_generated,
+    catalog_matches: typeof raw.catalog_matches === "number" ? raw.catalog_matches : 0,
+    repo_names: Array.isArray(raw.repo_names) ? raw.repo_names.filter((n): n is string => typeof n === "string") : [],
+  };
+}
+
+/** Format a board dropdown option with node and run counts when supplied by the list endpoint. */
+export function boardSummaryLabel(item: EddBoardSummary): string {
+  const name = item.name || item.id;
+  if (typeof item.node_count === "number" && typeof item.iteration_count === "number") {
+    return `${name} (${item.node_count} nodes · ${item.iteration_count} runs)`;
+  }
+  return name;
+}
+
+/** Extract full template metadata and starter graph records from a passthrough template entry. */
+export function parseEddTemplate(raw: EddTemplate): EddParsedTemplate {
+  const rawEdges = Array.isArray(raw.suggested_edges) ? raw.suggested_edges : [];
+  const edgeIds = resolveRawEdgeIds(rawEdges);
+  const suggested_edges: EddEdgeRecord[] = [];
+  for (let i = 0; i < rawEdges.length; i += 1) {
+    const id = edgeIds[i];
+    const e = asRecord(rawEdges[i]);
+    if (!id || !e) continue;
+    suggested_edges.push({ ...e, id, source: String(e.source), target: String(e.target), kind: asString(e.kind), label: asString(e.label) });
+  }
+  return {
+    id: raw.id,
+    name: raw.name,
+    agent_pattern: asString(raw.agent_pattern, "tbd"),
+    framework: asString(raw.framework),
+    summary: asString(raw.summary),
+    runtime_note: asString(raw.runtime_note),
+    repo_url: asString(raw.repo_url),
+    persistence_strategy: asString(raw.persistence_strategy),
+    delegation_pattern: asString(raw.delegation_pattern),
+    suggested_nodes: normalizeNodes(raw.suggested_nodes),
+    suggested_edges,
+  };
+}
+
+/** Return *url* only when it uses http(s), preventing unsafe external hrefs. */
+export function safeExternalUrl(url: string): string | undefined {
+  const trimmed = url.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : undefined;
+}
+
+/** Shorten a GitHub repository URL to `owner/repo` for compact card links. */
+export function shortRepoLabel(url: string): string {
+  return url.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\/+$/, "");
 }
 
 /** The library copy the service recorded on a board, or undefined when it names none that can be opened. */
