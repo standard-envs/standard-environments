@@ -73,6 +73,10 @@ def main(arguments: list[str] | None = None) -> int:
     args = parser.parse_args(arguments)
     if len(set(args.writer)) < 2:
         parser.error("Provide at least two distinct --writer logins for PR approval")
+    # Fullsend 344fa298 compares logins exactly, including case.
+    logins = args.writer + args.reader
+    if len(set(logins)) != len(logins):
+        parser.error("Specify each login only once across writers and readers")
     try:
         with os.fdopen(
             os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w"

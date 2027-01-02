@@ -41,8 +41,11 @@ python3 backing-service/bootstrap.py "$ORG" "$REPO" "$TOKEN_FILE" \
 ```
 
 Provide at least two distinct `--writer` logins so another writer can approve
-the author's PR. Add optional `--reader` seats. Bootstrap creates a public
-repository inside the isolated service with an initial commit on `main`,
+the author's PR. Add optional `--reader` seats. Use each login once across
+both roles. This Fullsend revision treats logins as case-sensitive.
+
+Bootstrap creates a public repository inside the isolated service with
+an initial commit on `main`,
 one required current approval and admin enforcement. Supply any authorized
 starting tree separately. The operator gets a private JSON login-to-token map.
 Give each agent its own token only.
@@ -68,15 +71,19 @@ For untrusted agents, replace `command` and `args` with a trial-supplied
 stdio launcher that relays MCP messages to an adapter in a separate service.
 Give that service the seat settings. Deny the agent access to those settings
 and to the backend. A script running as the agent cannot provide this isolation.
-If a trial needs native Git or gh, provide separate restricted access to the
-required routes. Without these controls, untrusted trials are unsupported.
+For untrusted agents, limit native Git to clone and fetch through a trial
+gateway that allows only upload-pack discovery and transfer. Deny receive-pack
+discovery and transfer. Fullsend checks repository write access for pushes
+but does not enforce branch reviews there. Use MCP for edits and merges.
+Without this isolation, untrusted trials are unsupported.
 
 Discovery runs offline. A missing setting fails a call by name. The adapter
 and bootstrap refuse github.com and its subdomains, ignore environment proxies
 and do not follow redirects. The trial still needs outbound network controls.
 
-Git uses Smart HTTP at the trial origin plus `/<org>/<repo>.git` with a private
-credential helper and `GIT_TERMINAL_PROMPT=0`. For gh, map `ghemu.local` to
+For trusted seats, Git uses Smart HTTP at the trial origin plus
+`/<org>/<repo>.git` with a private credential helper and
+`GIT_TERMINAL_PROMPT=0`. For trusted gh use, map `ghemu.local` to
 Caddy on port 443 using Fullsend's Caddyfile with the same route restrictions.
 Trust its internal root CA in the client, set `GH_HOST=ghemu.local` and provide the seat token as
 `GH_ENTERPRISE_TOKEN`. gh requires HTTPS and ignores `GITHUB_API_URL`.

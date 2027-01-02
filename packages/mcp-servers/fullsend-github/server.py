@@ -380,7 +380,11 @@ def object_field(fields: dict[str, Any], key: str) -> dict[str, Any] | None:
 
 def dispatch(message: Any) -> dict[str, Any] | None:
     """Answer one JSON-RPC message; a notification gets no answer."""
-    if not isinstance(message, dict) or not isinstance(message.get("method"), str):
+    if (
+        not isinstance(message, dict)
+        or message.get("jsonrpc") != "2.0"
+        or not isinstance(message.get("method"), str)
+    ):
         return failure(None, -32600, "Invalid Request")
     if "id" not in message:
         return None

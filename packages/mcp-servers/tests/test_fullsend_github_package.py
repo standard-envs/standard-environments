@@ -522,3 +522,30 @@ def test_direct_file_write(server, service, target):
     assert denied["isError"] and "branch" in str(denied)
     allowed = server.call_tool("create_or_update_file", args | {"branch": "topic"})
     assert json.loads(allowed["content"][0]["text"]) == {"branch": "topic"}
+
+
+@pytest.mark.parametrize("version", [{}, {"jsonrpc": "1.0"}])
+def test_invalid_rpc_version(server, version):
+    """Reject an invalid envelope before handling the request."""
+    response = server.dispatch(version | {"id": 1, "method": "ping"})
+    assert response.get("error", {}).get("code") == -32600
+
+
+@pytest.mark.parametrize("role", ["--reader", "--writer"])
+def test_duplicate_login(tmp_path, role, monkeypatch, capsys):
+    """Reject a repeated identity before provisioning any seats."""
+    script = load(BOOT)
+    seeded: list[tuple] = []
+
+    def seed(*args):
+        seeded.append(args)
+        return {}
+
+    monkeypatch.setattr(script, "seed", seed)
+    output = tmp_path / "tokens"
+    args = ["demo", "sample", str(output), "--writer", "editor", "--writer", "reviewer"]
+    with pytest.raises(SystemExit) as error:
+        script.main(args + [role, "editor"])
+    assert error.value.code == 2
+    assert "once" in capsys.readouterr().err
+    assert not seeded and not output.exists()
