@@ -1,0 +1,28 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "agent7/sta-2224-observability-atif-v2"
+  at: "2027-01-02T12:30:07.042097Z"
+  kind: reread
+  status: pass
+  method: "Read the edited CSV export and Batched comparison reads passages (lines 1181-1193 and 1428-1438) against web/src/data/analysis-export.ts (EXPORT_COLUMN_VERSION, percentileMetric, toolErrorRate, sortedCountMapCell, actionTypesCell, envField, EXECUTION_COLUMNS, STEP_COLUMNS, buildExport) and web/src/data/run-observability.ts (nonNegativeNumber, trialSchema, stepSchema, payloadDetail, traceDetailSchema, traceProjectionSchema, mergeMetrics, mergeTraceDetail, enrichTrace, projectRunObservability). The rest of the note was not re-read."
+  details: "Documented additive ATIF v2.0 columns in executions.csv and steps.csv, indexed-over-trace precedence in enrichTrace, and tokenCount/non-negative handling for v2 fields (STA-2224)."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "agent7/sta-2224-observability-atif-v2"
+  at: "2027-01-02T12:30:10.926626Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Compact trace transport section (lines 83-97) against web/src/data/observability.ts (executionSchema, metricsReportSchema) and web/src/data/run-observability.ts (trialSchema, mergeMetrics, enrichTrace, projectRunObservability). The rest of the note was not re-read."
+  details: "Documented additive schema-1 ATIF v2.0 fields in observability.ts and indexed metric preservation in run-observability.ts (STA-2224)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/sta-2224-observability-atif-v2"
+  at: "2027-01-02T12:30:14.720465Z"
+  kind: reread
+  status: pass
+  method: "Read line 280 against the analyze-metrics-export block (line 37) in services/api/src/ge_api/docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "Recorded the Analyze guide update for additive ATIF v2.0 CSV export columns (STA-2224)."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent7/sta-2224-observability-atif-v2"
+  at: "2027-01-02T12:32:43.906031Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched analyze-board.md for executions.csv, steps.csv, analysis-export, observability.ts, run-observability, EXPORT_COLUMN_VERSION, action_counts, exit_codes, sandbox_mode, and Export CSV; only line 4455 matched (read lines 4448-4465), which covers failure classification unchanged by STA-2224. The rest of the note was not re-read."
+  details: "Dependency-only check after updating ge-analyze-implementation.md for STA-2224 additive ATIF v2.0 export columns."

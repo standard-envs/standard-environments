@@ -21,6 +21,41 @@ function iso(value: string | null | undefined): string | null {
 /** A complete measurement of the execution; a partial sum stays unknown, as in the dashboard. */
 const metric = (key: string) => (e: ExecutionMetrics) => completeValue(e, key);
 
+/** A percentile measurement (TTFT) counts whenever at least one call was timed, matching metric_registry._ttft. */
+const percentileMetric = (key: string) => (e: ExecutionMetrics): number | null => {
+  const m = e.metrics[key];
+  return m?.value != null && m.covered > 0 ? m.value : null;
+};
+
+/** Tool error rate from explicit metric or complete tool_errors / covered, matching metric_registry._tool_error_rate. */
+function toolErrorRate(e: ExecutionMetrics): number | null {
+  const explicit = completeValue(e, "tool_error_rate");
+  if (explicit != null) return explicit;
+  const errors = completeValue(e, "tool_errors");
+  const covered = e.metrics.tool_errors?.covered ?? 0;
+  return errors != null && covered > 0 ? errors / covered : null;
+}
+
+/** Deterministic key-sorted JSON for a non-empty trace count map; unavailable traces and empty maps stay empty. */
+function sortedCountMapCell(e: ExecutionMetrics, counts: Readonly<Record<string, number>> | undefined): Cell {
+  if (e.trace_status !== "available" || !counts) return null;
+  const entries = Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return entries.length ? JSON.stringify(Object.fromEntries(entries)) : null;
+}
+
+/** Sorted comma-separated canonical ATIF v2 action types for an available trace; empty when absent. */
+function actionTypesCell(e: ExecutionMetrics): Cell {
+  if (e.trace_status !== "available") return null;
+  const fromCounts = e.action_counts ? Object.entries(e.action_counts).filter(([, n]) => n > 0).map(([k]) => k) : [];
+  const names = fromCounts.length ? fromCounts : (e.action_types ?? []).filter((name) => name.length > 0);
+  const unique = [...new Set(names)].sort();
+  return unique.length ? unique.join(",") : null;
+}
+
+/** Read an ATIF v2 environment field from detail first, then trace_metadata; null when unreported. */
+const envField = (key: "repo" | "branch" | "commit" | "sandbox_mode") => (e: ExecutionMetrics): Cell =>
+  e.detail?.[key] ?? e.trace_metadata?.[key] ?? null;
+
 /** A configuration value as a cell: text and numbers as they are, settings objects as JSON, absent as unknown. */
 function asCell(value: unknown): Cell {
   if (typeof value === "string" || typeof value === "number") return value;
@@ -109,6 +144,22 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "gateway_failed_requests", read: (e) => e.detail?.gateway_failed_requests },
   // A trial Harbor ran as one step records no step_results; it is the one row steps.csv writes for it.
   { name: "step_count", read: (e) => (e.steps?.length ? e.steps.length : e.trial_id ? 1 : null) },
+  // Additive ATIF v2.0 analytics columns; stay empty on ATIF v1 trials without these fields.
+  { name: "cache_write_tokens", read: metric("cache_write_tokens") },
+  { name: "reasoning_tokens", read: metric("reasoning_tokens") },
+  { name: "ttft_p50_ms", read: percentileMetric("ttft_p50_ms") },
+  { name: "ttft_p90_ms", read: percentileMetric("ttft_p90_ms") },
+  { name: "tool_errors", read: metric("tool_errors") },
+  { name: "tool_error_rate", read: toolErrorRate },
+  { name: "tool_duration_ms", read: metric("tool_duration_ms") },
+  { name: "compaction_count", read: metric("compaction_count") },
+  { name: "action_types", read: actionTypesCell },
+  { name: "action_counts", read: (e) => sortedCountMapCell(e, e.action_counts) },
+  { name: "exit_codes", read: (e) => sortedCountMapCell(e, e.exit_codes) },
+  { name: "repo", read: envField("repo") },
+  { name: "branch", read: envField("branch") },
+  { name: "commit", read: envField("commit") },
+  { name: "sandbox_mode", read: envField("sandbox_mode") },
 ];
 
 /** A step row reads from its execution and the step; a trial without recorded steps is one step with no name. */
@@ -127,6 +178,8 @@ export const STEP_COLUMNS: Column<StepRow>[] = [
   { name: "verifier_seconds", read: ({ step }) => step.verifier_seconds },
   { name: "turns", read: ({ step }) => step.turns },
   { name: "tool_calls", read: ({ step }) => step.tool_calls },
+  { name: "cache_write_tokens", read: ({ step }) => step.cache_write_tokens },
+  { name: "reasoning_tokens", read: ({ step }) => step.reasoning_tokens },
 ];
 
 /** A criterion row reads from its execution and one criterion result. */
@@ -269,7 +322,7 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
   const stepRows: StepRow[] = executions.flatMap((e) => e.steps?.length ? e.steps.map((step) => ({ e, step })) : e.trial_id ? [{ e, step: {
     // A failed trial's one step is errored, with the error the trial recorded, as a multi-step one is.
     step_name: "", status: e.outcome === "failed" ? "errored" : e.outcome, exception_type: e.outcome === "failed" ? e.findings.error_type ?? null : null, input_tokens: completeValue(e, "input_tokens"), cached_tokens: completeValue(e, "cached_tokens"),
-    output_tokens: completeValue(e, "output_tokens"), cost_usd: completeValue(e, "cost_usd"), agent_seconds: completeValue(e, "agent_execution_seconds"),
+    output_tokens: completeValue(e, "output_tokens"), cache_write_tokens: completeValue(e, "cache_write_tokens"), reasoning_tokens: completeValue(e, "reasoning_tokens"), cost_usd: completeValue(e, "cost_usd"), agent_seconds: completeValue(e, "agent_execution_seconds"),
     verifier_seconds: e.detail?.verifier_seconds ?? null, turns: e.trace_steps?.length, tool_calls: completeValue(e, "tool_calls"),
     // The trial's own top-level reward dimensions; `<step>/<key>` ones belong to named steps.
     rewards: { ...(e.reward != null ? { reward: e.reward } : {}),

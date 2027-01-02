@@ -1179,6 +1179,18 @@ is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hi
   column; `gateway_requests` and `gateway_failed_requests` come from
   `harbor_payload._ge_gateway_usage`. Ingest writes a job's whole usage into each trial
   (`scope: "job"`), so the counts are empty on trials of a job that ran more than one.
+- Additive ATIF v2.0 analytics columns are appended after `step_count` in `executions.csv`
+  (`cache_write_tokens`, `reasoning_tokens`, `ttft_p50_ms`, `ttft_p90_ms`, `tool_errors`,
+  `tool_error_rate`, `tool_duration_ms`, `compaction_count`, `action_types`, `action_counts`,
+  `exit_codes`, `repo`, `branch`, `commit`, `sandbox_mode`) and after `tool_calls` in
+  `steps.csv` (`cache_write_tokens`, `reasoning_tokens`) without bumping `column_version`
+  (STA-2224). Each stays empty when unrecorded on ATIF v1 or older trials. `ttft_p50_ms` and
+  `ttft_p90_ms` export whenever a non-null percentile has `covered > 0`; `tool_error_rate`
+  reads a complete `tool_error_rate` metric or divides complete `tool_errors` by its positive
+  `covered` count; `action_types`, `action_counts` and `exit_codes` export only when
+  `trace_status` is `available` and non-empty (key-sorted JSON for maps, sorted comma-joined
+  names for `action_types`). `repo`, `branch`, `commit` and `sandbox_mode` read from `detail`
+  first, then `trace_metadata`.
 
 ### Evaluation statistics in the export
 
@@ -1414,9 +1426,16 @@ never from artifact-supplied extras or synthesized playback totals.
 Readable source names retain measured zero turns and tool calls for empty or copied-only
 steps; missing sources stay uncovered. Aggregate cost or call-count overflow is missing,
 not an infinite measurement. An indexed trial's token count past `Number.MAX_SAFE_INTEGER`
-is missing too: `trialWireSchema` (`client.ts`) passes each count through `tokenCount`, so
-`run-observability.ts` leaves `input_tokens`, `cached_tokens` or `output_tokens` uncovered
-rather than rounded. Extractor version 4 invalidates older projections.
+is missing too: `trialWireSchema` (`client.ts`) and `trialSchema` (`run-observability.ts`)
+pass integer token counts (`n_input_tokens`, `n_cache_tokens`, `n_output_tokens`,
+`n_cache_write_tokens`, `n_reasoning_tokens`) through `tokenCount`, and `trialSchema` maps
+negative or non-finite `ttft_p50_ms`/`ttft_p90_ms` to null, so `run-observability.ts` leaves
+them uncovered rather than rounded. During trace enrichment (`enrichTrace`), covered indexed
+measurements (`value != null` and `covered === eligible`) are never overwritten by
+`trace-metrics`, while uncovered indexed fields are filled from the projection and missing
+`detail` environment fields (`repo`, `branch`, `commit`, `sandbox_mode`) backfill from
+`projection.detail` or `projection.trace_metadata`. Extractor version 4 invalidates older
+projections.
 
 ## Analysis model labels (T66)
 
