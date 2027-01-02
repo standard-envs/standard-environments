@@ -44,7 +44,7 @@ without importing Harbor; the monorepo-only `se registry` commands use Harbor.
 | `se harness push [folder]` | Upload a new private harness version with your saved CLI login | — |
 | `se harness pull <source> <destination>` | Clone a catalog source or download one of your private versions into a new folder | `git` for catalog repositories |
 | `se mcp push [folder] --name <name> --group <group> --language <language> --transport <transport>` | Publish a server to the catalog; requires an admin API key | — |
-| `se mcp pull <slug> <destination>` | Download the catalog's current server archive | — |
+| `se mcp pull <slug> <destination> [--digest <sha256>]` | Download a catalog server archive (the current one by default) and check its SHA-256 before writing | — |
 | `se skills push <skills-dir>` | Upload skill folders as a private overlay for a run | — |
 | `se traces push <paths>... --folder <name> [--label <text>]` | Mask and upload complete trace groups to a folder you own | — |
 | `se traces ls [--folder <name>]` | List folders you can read and their trace groups | — |

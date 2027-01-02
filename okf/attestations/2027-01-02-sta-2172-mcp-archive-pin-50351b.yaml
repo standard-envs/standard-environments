@@ -1,0 +1,57 @@
+- note: "okf/architectures/mcp-catalog.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:43:51.545639Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs against _archive, mcp_archive and mcp_file in routers/mcp_catalog.py, pull in cli/_mcp.py and archive_digest in harness_package.py. The other sections were read while planning and not re-checked against code."
+  details: "Archive GET and HEAD take a held revision, shared with the file route; se mcp pull checks the digest before writing (ADR-0138)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:43:54.771808Z"
+  kind: reread
+  status: pass
+  method: "Read the edited mcp-catalog guide sentence against the guide's push and pull blocks. The rest of the note was not re-read."
+  details: "The sentence now names pull --digest and its refusals."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:44:05.493960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained an optional revision query on the two MCP archive operations. Read the inventory description and the STA-473 and STA-958 paragraphs, and ran pnpm rest-inventory:check (up to date). The rest was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:44:08.750757Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained an optional revision query on the two MCP archive operations. Searched these notes for mcp-catalog, se mcp, the MCP route names and MCP catalogue; the only hits on the routes are the unchanged push upload in workos-auth-foundation. Not read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:44:08.750757Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained an optional revision query on the two MCP archive operations. Searched these notes for mcp-catalog, se mcp, the MCP route names and MCP catalogue; the only hits on the routes are the unchanged push upload in workos-auth-foundation. Not read otherwise."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:44:08.750757Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained an optional revision query on the two MCP archive operations. Searched these notes for mcp-catalog, se mcp, the MCP route names and MCP catalogue; the only hits on the routes are the unchanged push upload in workos-auth-foundation. Not read otherwise."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:44:08.750757Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained an optional revision query on the two MCP archive operations. Searched these notes for mcp-catalog, se mcp, the MCP route names and MCP catalogue; the only hits on the routes are the unchanged push upload in workos-auth-foundation. Not read otherwise."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:44:08.750757Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gained an optional revision query on the two MCP archive operations. Searched these notes for mcp-catalog, se mcp, the MCP route names and MCP catalogue; the only hits on the routes are the unchanged push upload in workos-auth-foundation. Not read otherwise."
+- note: "okf/adrs/adr-0138-mcp-catalog-pinned-archive-retrieval.md"
+  by: "claude/sta-2172-mcp-archive-pin"
+  at: "2027-01-02T08:46:11.598662Z"
+  kind: reread
+  status: pass
+  method: "Read the whole record against _archive and mcp_archive in routers/mcp_catalog.py and pull in cli/_mcp.py. The statement that an API without revision serves the current archive was probed at edc6d3a99 before the change."
+  details: "New record of the pinned archive pull."
