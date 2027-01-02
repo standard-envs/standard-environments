@@ -32,6 +32,7 @@ import {
 } from "@/data/traces-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useDocumentTitle } from "@/lib/page-title";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { tasksSectionHref } from "../../tasks-sections";
@@ -40,6 +41,12 @@ import { CustomRefinements } from "./custom-refinements";
 import { WorkflowEvents } from "./workflow-events";
 import { orderWorkflowLanes } from "./workflow-lane-order";
 import { WorkflowTracker } from "./workflow-tracker";
+
+/** Keep the browser tab aligned with the loaded workflow name. */
+function WorkflowDocumentTitle({ label }: { label: string }) {
+  useDocumentTitle(label);
+  return null;
+}
 
 /** Owner's header link to the custom refinement form when workflow refinement starts are switched on. */
 function StartRefinementLink({ workflowId }: { workflowId: string }) {
@@ -111,6 +118,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
         const serviceOn = Boolean(folder.refinement);
         return (
           <div className="mx-auto w-full max-w-4xl">
+            <WorkflowDocumentTitle label={log ? `${folder.name} — Event log` : folder.name} />
             <header className="space-y-1.5 border-b border-border px-4 py-3">
               <WorkflowCrumbs
                 items={

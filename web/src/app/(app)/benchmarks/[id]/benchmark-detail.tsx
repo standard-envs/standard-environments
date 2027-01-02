@@ -37,6 +37,7 @@ import {
 import { usePersonNames } from "@/data/person-names-hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
+import { useDocumentTitle } from "@/lib/page-title";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { type BenchmarkView as View, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
@@ -174,6 +175,7 @@ function BenchmarkDetailForDataset({
 
   const source = datasetSource(datasetId);
   const dataset = useDataset(datasetId, identity.userId);
+  useDocumentTitle(dataset.data ? qualifiedSlug(dataset.data) : datasetId);
   const domains = useBenchmarkTaxonomyFacets(
     datasetId,
     "domain",

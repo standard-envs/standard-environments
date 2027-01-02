@@ -1,4 +1,15 @@
+import type { Metadata } from "next";
+
 import { McpSource } from "../source";
+
+/** Use the MCP server slug as the browser tab title. */
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  return { title: (await params).slug };
+}
 
 /** Open an MCP server's stored source tree and task TOML configuration. */
 export default async function McpServerPage({

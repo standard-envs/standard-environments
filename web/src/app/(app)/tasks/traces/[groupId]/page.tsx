@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
+
 import { TraceGroupView } from "./trace-group";
+
+export const metadata: Metadata = { title: "Trace group" };
 
 /** One uploaded trace group's lanes, each played in the trajectory viewer inside the persistent shell. */
 export default async function TraceGroupPage({

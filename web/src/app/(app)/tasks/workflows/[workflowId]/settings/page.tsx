@@ -1,8 +1,12 @@
+import type { Metadata } from "next";
+
 import { Failure } from "@/components/workflow-refinement";
 
 import { canonicalUuid } from "../../workflow-addresses";
 import { resolveSettingsLane } from "../../workflow-lane-name";
 import { WorkflowSettingsView } from "./workflow-settings";
+
+export const metadata: Metadata = { title: "Workflow settings" };
 
 /** The loop settings of one workflow, or with `?lane=` of one of its lanes. */
 export default async function WorkflowSettingsPage({ params, searchParams }: {

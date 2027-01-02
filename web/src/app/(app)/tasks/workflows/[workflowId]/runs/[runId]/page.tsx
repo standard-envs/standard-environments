@@ -1,5 +1,9 @@
+import type { Metadata } from "next";
+
 import { canonicalUuid } from "../../../workflow-addresses";
 import { WorkflowRunView } from "./workflow-run";
+
+export const metadata: Metadata = { title: "Workflow run" };
 
 /** One workflow run's live page, showing its sessions and the selected lane. */
 export default async function WorkflowRunPage({

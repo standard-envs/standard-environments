@@ -1,5 +1,9 @@
+import type { Metadata } from "next";
+
 import { canonicalUuid, REFINEMENTS_PLAN_SOURCE } from "../../../workflow-addresses";
 import { PlanPageView } from "./plan-page";
+
+export const metadata: Metadata = { title: "Round plan" };
 
 /** The page of one refinement round's plan. */
 export default async function PlanPage({

@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
+
 import { DraftWorkbench } from "./workbench";
+
+export const metadata: Metadata = { title: "Task draft" };
 
 export default async function DraftWorkbenchPage({
   params,

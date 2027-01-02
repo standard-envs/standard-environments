@@ -222,7 +222,7 @@ export default function CredentialVault({
   return (
     <div>
       <TailnetContext.Provider value={{ savedTailnets, networks, loadNetworks, listError, open: () => setManaging(true) }}>
-      <header data-docs-target="settings-credentials-add" tabIndex={-1} className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
+      <header data-docs-target="settings-credentials-add" tabIndex={-1} className="flex flex-wrap items-center gap-2.5 border-b border-border-soft px-3 py-3">
         <span className="section-label">Stored credentials</span>
         <Chip>{live.length}</Chip>
         <div className="flex-1" />

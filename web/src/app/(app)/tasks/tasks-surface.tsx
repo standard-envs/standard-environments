@@ -28,6 +28,7 @@ import type { CorpusTask } from "@/data/dataset-client";
 import { useInfiniteOwnTaskRows, useOwnTaskRows } from "@/data/hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
+import { useDocumentTitle } from "@/lib/page-title";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
@@ -273,6 +274,7 @@ function IdentityTasksSurface({
     /** Prevent a late redirect after unmount. */ () => benchmarkController.current?.abort(), []);
 
   const current = TASKS_SECTIONS.find(/** Match the active section metadata. */ (each) => each.id === section);
+  useDocumentTitle(current?.label);
 
   /** Render the active Hub sidebar section body. */
   function renderSection() {

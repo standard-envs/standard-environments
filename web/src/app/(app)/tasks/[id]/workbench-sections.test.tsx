@@ -445,3 +445,22 @@ it("sends page_load when the workbench layout has no criteria slot", async () =>
   await loadsSent(1);
   expect(loads()).toHaveLength(1);
 });
+
+it("shows a structured error with retry and back-to-tasks recovery when loading a task fails", async () => {
+  const load = vi.spyOn(authoringApi, "loadTaskPreviewWorkspace");
+  renderTaskPage(TASK, {
+    arrange: () => {
+      load.mockRejectedValueOnce(new Error("task unavailable"));
+    },
+  });
+
+  const alert = await screen.findByRole("alert");
+  expect(within(alert).getByRole("heading", { name: "Failed to load task" })).toBeInTheDocument();
+  expect(within(alert).getByText(/task unavailable/)).toBeInTheDocument();
+  expect(within(alert).getByRole("link", { name: "Back to tasks" })).toHaveAttribute("href", "/tasks");
+
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+  await screen.findByText("v3");
+  expect(load).toHaveBeenCalledTimes(2);
+});

@@ -1,8 +1,12 @@
+import type { Metadata } from "next";
+
 import { Failure } from "@/components/workflow-refinement";
 
 import { canonicalUuid } from "../../../workflow-addresses";
 import { resolvePathLane } from "../../../workflow-lane-name";
 import { WorkflowLaneView } from "./lane-page";
+
+export const metadata: Metadata = { title: "Workflow lane" };
 
 // Review note (local review, shown invalid): Next.js 16.4.6 delivers `params.lane` percent-encoded
 // on both client navigation and direct SSR reloads (`/lanes/a%2520b` -> `a%20b`, `/lanes/a%20b` ->

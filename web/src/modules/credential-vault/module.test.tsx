@@ -2467,4 +2467,10 @@ describe("service credentials (Linear)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/injected into runs/i)).toBeNull();
   });
+
+  it("wraps the Stored credentials header so Add credential stays reachable on narrow viewports", () => {
+    renderVault([credential()], { allowAdd: true, allowEdit: true, allowRevoke: true });
+    const addButton = screen.getByRole("button", { name: "+ Add credential" });
+    expect(addButton.closest("header")).toHaveClass("flex-wrap");
+  });
 });

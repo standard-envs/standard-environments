@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
+
 import { CampaignBoard } from "./campaign-board";
+
+export const metadata: Metadata = { title: "Campaign" };
 
 /** One campaign's board, told what differed when a duplicate start landed on it. */
 export default async function CampaignPage({

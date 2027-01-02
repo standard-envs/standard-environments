@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
+
 import { RouteStub } from "@/components/route-stub";
+
+export const metadata: Metadata = { title: "Review queue" };
 
 export default function ReviewPage() {
   return (

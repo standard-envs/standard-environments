@@ -1,6 +1,10 @@
+import type { Metadata } from "next";
+
 import { isTaskSection } from "@/lib/task-links";
 
 import { Workbench } from "./workbench";
+
+export const metadata: Metadata = { title: "Task" };
 
 /** Opens a task workspace and restores linked runs, analysis reports, files, or sections. */
 export default async function TaskWorkbenchPage({

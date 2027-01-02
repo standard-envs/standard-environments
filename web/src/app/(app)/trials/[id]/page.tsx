@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
+
 import { TrialReview } from "./trial-review";
+
+export const metadata: Metadata = { title: "Trial" };
 
 export default async function TrialPage({
   params,
