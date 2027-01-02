@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -254,8 +255,8 @@ def test_a_lookalike_host_is_not_production(server, monkeypatch):
     assert call(server, "list_teams", {})["isError"] is False
 
 
-def test_redirects_are_refused_so_the_token_stays_on_the_service(server, monkeypatch):
-    """A real redirect is reported, never followed."""
+def test_no_redirect_or_proxy_takes_the_token_off_the_service(server, monkeypatch):
+    """A real redirect is reported, and a proxy in the environment is not used."""
     seen = []
 
     class Redirect(BaseHTTPRequestHandler):
@@ -275,7 +276,10 @@ def test_redirects_are_refused_so_the_token_stays_on_the_service(server, monkeyp
         def log_message(self, *_args):
             """Keep the test's output quiet."""
 
-    monkeypatch.setenv("no_proxy", "*")
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    server = load(SERVER)
     with HTTPServer(("127.0.0.1", 0), Redirect) as listener:
         threading.Thread(target=listener.serve_forever, daemon=True).start()
         monkeypatch.setenv(
@@ -370,6 +374,16 @@ def test_package_passes_the_catalogue_scan_and_describes_itself():
     assert set(described.tool_names) == TOOLS
     assert described.license == "Apache-2.0"
     assert "Linear" in (described.description or "")
+
+
+def test_a_push_leaves_out_the_secret_pome_saves(tmp_path):
+    """Pome writes its signing secret beside the service, where a push collects."""
+    copy = tmp_path / "pome-linear"
+    shutil.copytree(PACKAGE, copy)
+    saved = copy / "backing-service/.pome-data/linear/secret"
+    saved.parent.mkdir(parents=True)
+    saved.write_text("saved\n")
+    assert local_files(copy) == local_files(PACKAGE)
 
 
 def test_launch_files_are_valid_and_hold_no_values():

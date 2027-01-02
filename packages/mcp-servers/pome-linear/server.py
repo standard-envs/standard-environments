@@ -238,7 +238,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         """Leave the redirect unfollowed, so it is reported as its HTTP status."""
 
 
-OPENER = urllib.request.build_opener(NoRedirect)
+#: The service is local, so a proxy in the environment never sees its tokens.
+OPENER = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))
 
 
 def setting(name: str) -> str:
@@ -329,6 +330,8 @@ def project_issues(arguments: dict[str, Any]) -> dict[str, Any]:
     page: dict[str, Any] = {"limit": PAGE_MAX}
     # Review, shown invalid: "a null or repeated cursor loops". Pome 0.3.3 omits the key
     # on the last page and signs a growing offset (read live at 0 to 5,000 issues).
+    # Also "a write between pages can hide an issue": true of Pome's own paging, which
+    # has no stable read to use instead, so the README says it.
     while True:
         found = forward("list_issues", filters | page)
         if found.get("isError"):

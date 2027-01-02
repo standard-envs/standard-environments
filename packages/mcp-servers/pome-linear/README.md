@@ -52,9 +52,12 @@ not check scopes:
 ```
 
 ```sh
-python3 backing-service/seed_reset.py seed board.json   # before every trial
-python3 backing-service/seed_reset.py state             # JSON for the grader
+python3 backing-service/seed_reset.py seed /path/to/trial/board.json   # before every trial
+python3 backing-service/seed_reset.py state                            # JSON for the grader
 ```
+
+Keep the seed file outside this folder: `se mcp push` uploads everything here, and its scan
+does not recognise `lin_` tokens.
 
 `seed` uses `POME_LINEAR_URL` and `TWIN_ADMIN_TOKEN`; `state` uses `POME_LINEAR_URL` and a
 `POME_LINEAR_TOKEN`. If `seed` fails, do not start the trial: the service may hold Pome's
@@ -68,8 +71,17 @@ a call without one fails and names it. `harbor.example.toml` has a stdio entry a
 for Pome's own HTTP endpoint, which has no `project` filter. Check that your agent passes
 its environment to stdio servers; if it does not, start `server.py` from a script that sets both.
 
-The adapter refuses `linear.app` and its subdomains, and does not follow redirects. That
-is not network isolation: also block outside traffic for the agents and the service.
+The adapter refuses `linear.app` and its subdomains, does not follow redirects and ignores
+proxy settings. That is not network isolation: also block outside traffic for the agents
+and the service.
+
+Pome has limits the adapter cannot remove:
+
+- Any seat's token, a read-only one included, can read `/_pome/state` and `/_pome/events`
+  straight from the service: the whole board and every seat's calls, with tokens hidden.
+  Put nothing in the board that an agent must not see.
+- A list of more than 250 issues is read in pages. If another agent changes an issue during
+  the read so that it no longer matches, a different issue can be missing from the result.
 
 ## Not supported
 

@@ -19,3 +19,10 @@
   status: pass
   method: "Read the whole note. Checked the adapter statements against server.py (tool table, NoRedirect, setting, service_url, project_issues, dispatch), seed_reset.py and component.toml. Checked Pome's HTTP-only transport, strict list_issues input and run-time tool registration in @pome-sh/twin-linear 0.3.3's source, and the npm deprecation in the registry. The Trace to Skill stdio limit is taken from the STA-1031 research, not re-read here. The GitHub package does not exist yet."
   details: "New ADR for isolated MCP catalogue packages kept as stdio adapters."
+- note: "okf/adrs/adr-0139-isolated-linear-and-github-mcp-packages.md"
+  by: "claude/sta-2173-pome-linear-package"
+  at: "2027-01-02T10:09:45.299149Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note again after one bullet changed. Checked that bullet against OPENER, NoRedirect and service_url in server.py, and a test that sets a dead proxy and a redirect. The other statements were checked earlier today and their code did not change. Not re-read: Pome's source and the STA-1031 research."
+  details: "The adapter rule now also says proxy settings are ignored."

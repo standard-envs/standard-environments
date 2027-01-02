@@ -39,7 +39,7 @@ identity and forwards to one shared local service. It:
 - names every tool in its source and lists them with no settings and no network;
 - takes the service URL and the identity's token from the environment, and names
   a missing setting without printing any value;
-- refuses the production host and does not follow redirects;
+- refuses the production host, does not follow redirects and ignores proxy settings;
 - returns the service's own results, and adds only what the service lacks.
 
 Pin the service to an exact version and document its start, seed and reset
