@@ -255,11 +255,14 @@ function Workspace({ userId }: { userId: string }) {
     });
   }
 
-  /** Recheck the owner list or the selected draft before reviewing a changed request. */
-  async function reloadRepos() {
-    if (newDraft) return (await list.refetch()).isSuccess;
-    const latest = await draft.refetch();
-    return latest.isSuccess && latest.data?.plan.id === id && latest.data;
+  /** Recheck the owner list before reviewing a conflicting create request. */
+  async function reloadList() {
+    if (!writes.claim(CREATE, "reload")) return false;
+    try {
+      return (await list.refetch()).isSuccess;
+    } finally {
+      writes.release(CREATE);
+    }
   }
 
   if (denied) return <Failure text="Sign in to access your drafts and repositories." onRetry={async () => {
@@ -303,7 +306,7 @@ function Workspace({ userId }: { userId: string }) {
       </div>
       {newDraft && !accessFailure(list.error) && (
         <EvalPlannerRepos key={CREATE} userId={userId} name={name} form={repoForm} writes={writes}
-          onCreate={created} onReload={reloadRepos} onDenied={() => setDenied(true)} />
+          onCreate={created} onReload={reloadList} onDenied={() => setDenied(true)} />
       )}
       {scope && view !== "seeds" && view !== "previews" && <ScopeTray scope={scope} />}
       {!planView && id === null && listReady && <p className="text-sm text-muted">Choose a draft or create one to add to its scope.</p>}
@@ -359,7 +362,7 @@ function Workspace({ userId }: { userId: string }) {
       )}
       {view === "plan" && detail && !newDraft && (
         <EvalPlannerRepos key={`repos:${detail.plan.id}`} userId={userId} name={detail.plan.name} detail={detail} form={repoForm}
-          writes={writes} onCreate={created} onReload={reloadRepos} onDenied={() => setDenied(true)} />
+          writes={writes} onCreate={created} onReload={reread} onDenied={() => setDenied(true)} />
       )}
       {view === "plan" && scope && <ScopeEditor userId={userId} scope={scope} />}
     </>

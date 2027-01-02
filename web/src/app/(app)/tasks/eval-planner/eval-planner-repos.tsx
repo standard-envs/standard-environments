@@ -14,7 +14,7 @@ import {
 import { accessFailure } from "@/lib/benchmark-query";
 import { restoreVisibleFocus, trapTab } from "@/lib/modal-focus";
 
-import { CREATE, newPress, plannerWriteFailure, receiptFor, uncertain, type DraftWrites } from "./eval-planner-writes";
+import { CREATE, newPress, outdated, plannerWriteFailure, receiptFor, uncertain, type DraftWrites } from "./eval-planner-writes";
 
 type Fields = { repo_source_id: string; ref: string; folder: string; role: string };
 type Row = { fields: Fields; saved?: string; invalid?: boolean };
@@ -192,7 +192,7 @@ function ReviewScan({ review, changed, close, confirm }: {
 export function EvalPlannerRepos({ userId, name, detail, form, writes, onCreate, onReload, onDenied }: {
   userId: string; name: string; detail?: EvalPlanDetail; form: ReturnType<typeof useRepoForms>; writes: DraftWrites;
   onCreate: (result: EvalPlanDetail, origin: string) => void;
-  onReload: () => Promise<boolean | EvalPlanDetail | null | undefined>; onDenied: () => void;
+  onReload: (plan: string) => Promise<boolean | EvalPlanDetail | undefined>; onDenied: () => void;
 }) {
   const plan = detail?.plan.id ?? CREATE;
   const sources = useRepoSources(true);
@@ -225,19 +225,14 @@ export function EvalPlannerRepos({ userId, name, detail, form, writes, onCreate,
 
   /** Keep edits and bring in newly attached sources for the next review. */
   async function reload() {
-    if (!writes.claim(plan, "reload")) return;
-    try {
-      const latest = await onReload();
-      if (!latest) return;
-      const fresh = latest === true ? [] : savedRows(latest.plan.sources);
-      form.update({
-        rows: reconcile(state, fresh), original: fresh, input, editing,
-        version: latest === true ? undefined : latest.version,
-      });
-      setReview(undefined);
-    } finally {
-      writes.release(plan);
-    }
+    const latest = await onReload(plan);
+    if (!latest || (latest !== true && outdated(error, latest.version))) return;
+    const fresh = latest === true ? [] : savedRows(latest.plan.sources);
+    form.update({
+      rows: reconcile(state, fresh), original: fresh, input, editing,
+      version: latest === true ? undefined : latest.version,
+    });
+    setReview(undefined);
   }
 
   /** Keep the reviewed request for an exact retry if the reply is uncertain. */

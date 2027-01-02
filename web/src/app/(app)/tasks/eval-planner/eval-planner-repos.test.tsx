@@ -326,6 +326,9 @@ it("keeps staged edits on a newer_version conflict until Reload latest", async (
   submit();
   expect(await screen.findByText(/has a newer version/)).toBeVisible();
   expect(button(rescan)).toBeDisabled();
+  fireEvent.click(button("Reload latest"));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Edit" })[0]).toBeEnabled());
+  expect(button(rescan)).toBeDisabled();
   api.read = detail(4);
   fireEvent.click(button("Reload latest"));
   await waitFor(() => expect(button(rescan)).toBeEnabled());
