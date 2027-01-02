@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@assistant-ui/react": "0.15.44",
-    "@blocknote/ariakit": "0.58.0",
+    "@blocknote/ariakit": "0.59.0",
     "@blocknote/core": "0.58.0",
     "@blocknote/react": "0.58.0",
     "@heroui/react": "3.2.9",
