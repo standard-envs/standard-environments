@@ -1,0 +1,91 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:16:56.912502Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2027-01-02 section against uv.lock, guarded_environment.py, gcp_batch/runner.py _task_direct_ar_targets, start_sheet.py _compose_uses, Harbor's docker.py _compose_interpolation_env and the diffs of both harness fixtures. The older sections were not re-read."
+  details: "New section for the move to Harbor 0.32.0."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:00.615354Z"
+  kind: reread
+  status: pass
+  method: "Re-read the first two sentences of the current-pin paragraph against both pyproject.toml pin lines and uv.lock. The rest of the note was not re-read."
+  details: "The current pin is now 9d35ad55."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:04.332133Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Harbor 0.32 section against the three rows in provider_support.py, harbor_roster.py, native_projection_registry.py, harness_hosts.json and the OPAQUE set. The older sections were not re-read."
+  details: "New section for the Harbor 0.32 pin."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:07.888701Z"
+  kind: reread
+  status: pass
+  method: "Re-read the row on a task's Compose services against GuardedDockerEnvironment._compose_process_env. The other rows were not re-read."
+  details: "The override's method name changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:11.330655Z"
+  kind: reread
+  status: pass
+  method: "Re-read the _task_direct_ar_targets sentence against its task_env and default_env merges. The rest of the note was not re-read."
+  details: "A host value now beats the task's own value."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:14.716326Z"
+  kind: reread
+  status: pass
+  method: "Re-read the source-inventory paragraph's new sentence against ORIGINAL_REPOSITORIES in harness_sources.py. The rest of the note was not re-read."
+  details: "Names the repositories of the three new agents."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:18.296101Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence on the harness options table against the table in run-setup.json. The rest of the note was not re-read."
+  details: "What the table gained and lost at 0.32."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:21.724182Z"
+  kind: reread
+  status: pass
+  method: "Checked the native harness count against len(HARBOR_PINNED_NATIVE_AGENT_NAMES), which is 51. The direct-policy count and the rest of the note were not re-read."
+  details: "Adds the count at 0.32."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:25.197603Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rule on where a key is judged against _compose_uses in start_sheet.py. The rest of the note was not re-read."
+  details: "Says which value Compose uses when both places hold a name."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:30.078980Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for harbor versions, pin.py, native_projection_registry, docs/cli and log files, and read those lines. It names HARBOR_PINNED_VERSION without its value, and its one 0.28.0 is a dated deferral. The rest was not read."
+  details: "The CLI page's Harbor version and two trace log names changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:33.584186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for pinned_clis, langgraph and Harbor versions, and read the langgraph row's sentence, which names no version. The rest was not read."
+  details: "The langgraph runner row's version follows the Harbor pin."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:37.031461Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for effort, ultra and seats with no saved credential, and read the harbor_takes_effort passage. It lists no effort levels or harness names that changed. The rest was not read."
+  details: "Test expectations for Codex ultra and the three new agents changed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/agent1"
+  at: "2027-01-02T11:17:40.521493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for environment.env, _task_direct_ar_targets and interpolation, with no hits. The note was not read."
+  details: "runner.py changed only how _task_direct_ar_targets orders Compose values."
