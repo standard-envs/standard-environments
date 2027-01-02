@@ -97,6 +97,46 @@ def test_a_changed_harbor_028_trial_control_leaves_the_run_unresolved(
     assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None
 
 
+@pytest.mark.parametrize(
+    ("fixture", "provider"),
+    [
+        ("claude_code_byo_oauth", CredentialProvider.ANTHROPIC),
+        ("antigravity_byo_oauth", CredentialProvider.ANTIGRAVITY),
+    ],
+)
+def test_the_atif_fields_at_their_defaults_keep_one_identity(
+    fixture: str, provider: CredentialProvider
+) -> None:
+    """0.32 writes both ATIF fields on every trial; a 0.28 trial, which has neither,
+    and its 0.32 rewrite compare as one run."""
+    stored = _payload(fixture)
+    rewritten = deepcopy(stored)
+    rewritten["config"].update(atif_versions=None, atif_allow_major_conversion=False)
+
+    derived = _own_sign_in(stored, provider)
+    assert derived is not None
+    assert _own_sign_in(rewritten, provider) == derived
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("atif_versions", ["1"]),
+        ("atif_versions", ["2"]),
+        ("atif_versions", ["1", "2"]),
+        ("atif_allow_major_conversion", True),
+    ],
+)
+def test_a_changed_atif_control_leaves_the_run_unresolved(
+    name: str, value: object
+) -> None:
+    """Only the ATIF defaults are ignored: a requested version or conversion is not."""
+    payload = _payload("claude_code_byo_oauth")
+    payload["config"][name] = value
+
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None
+
+
 def test_runner_hosts_are_not_part_of_the_identity() -> None:
     """The same run with and without the runner-owned fields has one identity."""
     payload = _payload("claude_code_byo_oauth")

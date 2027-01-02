@@ -146,6 +146,9 @@ _TOP_LEVEL_CONTROL_DEFAULTS: dict[str, object] = {
     # Harbor 0.28 records these two on every trial; the runner sets neither.
     "schema_version": 1,
     "override_error_policy": {},
+    # Harbor 0.32 records these two on every trial; the runner sets neither.
+    "atif_versions": None,
+    "atif_allow_major_conversion": False,
 }
 #: Time limits on getting ready (agent install, image build): they leave the task alone.
 _PREPARATION_TIME_CONTROLS = frozenset(

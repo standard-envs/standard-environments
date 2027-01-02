@@ -238,7 +238,7 @@ push hook runs these nineteen on any `uv.lock` change (`HARBOR_READERS` in
 | `test_launch_options.py` | the launch options Harbor declares no longer fit GE's policy |
 | `test_agents_roster.py` | the launcher's roster no longer matches Harbor's agents and routes |
 | `test_local_runner_environments.py` | a GE Docker environment no longer passes the installed Harbor's options check at job start, or Harbor renamed or dropped a constructor argument the runner writes (the 0.28 `stream` to `enable_ssh` rename, `STA-378`) |
-| `test_evaluation_config_runner_fields.py` | a trial config the installed Harbor writes leaves its run without an evaluation identity, so no leaderboard gains it (0.28's `schema_version`, `override_error_policy` and `environment.record`, `STA-378`) |
+| `test_evaluation_config_runner_fields.py` | a trial config the installed Harbor writes leaves its run without an evaluation identity, so no leaderboard gains it (0.28's `schema_version`, `override_error_policy` and `environment.record`, `STA-378`; 0.32's `atif_versions` and `atif_allow_major_conversion`, `STA-2155`) |
 
 A launch snapshot diff is reviewed case by case, then rewritten with
 `uv run python packages/ge-core/tests/test_harness_launch_snapshot.py`. The snapshot runs each

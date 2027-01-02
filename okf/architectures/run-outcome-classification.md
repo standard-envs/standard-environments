@@ -1180,6 +1180,9 @@ Harbor 0.28 (the 2026-12-05 pin) adds three trial fields at their defaults:
 `schema_version: 1`, `override_error_policy: {}` and `environment.record: false`.
 `evaluation_config` reads each as no change to what ran, and any other value leaves the run
 unresolved, since a changed error policy or a recorded SSH session changes how the trial ran.
+Harbor 0.32 adds `atif_versions: null` and `atif_allow_major_conversion: false`.
+`evaluation_config` admits each only at that default, on every lane, so a trial that asked for
+an ATIF version or a conversion is left unresolved (`agent_option_not_accepted`).
 `test_evaluation_config_runner_fields.py` renders a config
 through `local_runner` and Harbor's own `TrialConfig`, so the next such field fails there.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
