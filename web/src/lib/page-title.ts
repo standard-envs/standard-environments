@@ -10,10 +10,11 @@ export function formatPageTitle(label: string): string {
   return trimmed ? `${trimmed} — ${SITE_NAME}` : SITE_NAME;
 }
 
-/** Sync `document.title` when a client route or section label changes. */
-export function useDocumentTitle(label: string | null | undefined): void {
-  useEffect(/** Apply the formatted title whenever the resolved label changes. */ () => {
-    if (!label || !label.trim()) return;
-    document.title = formatPageTitle(label);
-  }, [label]);
+/** Sync `document.title` when a client route or section label changes, falling back when empty. */
+export function useDocumentTitle(label: string | null | undefined, fallback?: string): void {
+  useEffect(/** Apply the resolved label, or the route's fallback title while loading or after failure. */ () => {
+    const resolved = label?.trim() || fallback?.trim();
+    if (!resolved) return;
+    document.title = formatPageTitle(resolved);
+  }, [label, fallback]);
 }

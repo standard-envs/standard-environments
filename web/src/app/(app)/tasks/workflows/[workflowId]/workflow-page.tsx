@@ -42,12 +42,6 @@ import { WorkflowEvents } from "./workflow-events";
 import { orderWorkflowLanes } from "./workflow-lane-order";
 import { WorkflowTracker } from "./workflow-tracker";
 
-/** Keep the browser tab aligned with the loaded workflow name. */
-function WorkflowDocumentTitle({ label }: { label: string }) {
-  useDocumentTitle(label);
-  return null;
-}
-
 /** Owner's header link to the custom refinement form when workflow refinement starts are switched on. */
 function StartRefinementLink({ workflowId }: { workflowId: string }) {
   if (useSwitchedOn("workflow-refinement", true) !== true) return null;
@@ -59,10 +53,14 @@ function StartRefinementLink({ workflowId }: { workflowId: string }) {
 }
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */
-export function WorkflowFolder({ workflowId, requireRefinement = true, children }: {
+export function WorkflowFolder({ workflowId, requireRefinement = true, fallbackTitle, titleSuffix, children }: {
   workflowId: string;
   /** When true (default), answers not found if the refinement service is not configured. */
   requireRefinement?: boolean;
+  /** Fallback browser tab title while the folder loads or fails to load. */
+  fallbackTitle?: string;
+  /** Optional suffix appended to the loaded folder name in the browser tab title. */
+  titleSuffix?: string;
   /** Given the folder, who reads it, and what to say when a later read of it failed. */
   children: (folder: TraceFolderDetail, userId: string, failed: ReactNode) => ReactNode;
 }) {
@@ -79,6 +77,7 @@ export function WorkflowFolder({ workflowId, requireRefinement = true, children 
   });
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
   const data = refused ? undefined : folder.data;
+  useDocumentTitle(data?.name ? (titleSuffix ? `${data.name} — ${titleSuffix}` : data.name) : undefined, fallbackTitle);
   useFollowPlugins(data?.owner_id === identity.userId);
   const retry = () => void folder.refetch();
   // The app shell clips what overflows, so every state scrolls in here.
@@ -111,14 +110,18 @@ export function WorkflowFolder({ workflowId, requireRefinement = true, children 
 export function WorkflowPageView({ workflowId, log = false }: { workflowId: string; log?: boolean }) {
   const canonicalId = canonicalUuid(workflowId);
   return (
-    <WorkflowFolder workflowId={canonicalId} requireRefinement={log}>
+    <WorkflowFolder
+      workflowId={canonicalId}
+      requireRefinement={log}
+      fallbackTitle={log ? "Workflow log" : "Workflow"}
+      titleSuffix={log ? "Event log" : undefined}
+    >
       {(folder, userId, failed) => {
         const id = folder.folder_id;
         const owned = folder.owner_id === userId;
         const serviceOn = Boolean(folder.refinement);
         return (
           <div className="mx-auto w-full max-w-4xl">
-            <WorkflowDocumentTitle label={log ? `${folder.name} — Event log` : folder.name} />
             <header className="space-y-1.5 border-b border-border px-4 py-3">
               <WorkflowCrumbs
                 items={

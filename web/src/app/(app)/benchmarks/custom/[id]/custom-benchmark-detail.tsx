@@ -178,7 +178,7 @@ function CustomBenchmarkDetailView({
   const refused = accessFailure(benchmark.error);
   useClearWorkflowScope(identity.userId, { refused });
   const data = refused ? undefined : benchmark.data;
-  useDocumentTitle(data?.name);
+  useDocumentTitle(data?.name, "Custom benchmark");
   // Run counts move only when a run group over this benchmark settles; members are reread then, never on a timer, since
   // a reread walks every member page. Groups wait for the header, which their summaries would hold back, and on Tasks for rows.
   useMembersRefreshOnSettle(identity.userId, source, benchmarkId, data !== undefined && (view !== "tasks" || !members.isPending));

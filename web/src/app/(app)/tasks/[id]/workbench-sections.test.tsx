@@ -455,7 +455,8 @@ it("shows a structured error with retry and back-to-tasks recovery when loading 
   });
 
   const alert = await screen.findByRole("alert");
-  expect(within(alert).getByRole("heading", { name: "Failed to load task" })).toBeInTheDocument();
+  const heading = within(alert).getByRole("heading", { name: "Failed to load task" });
+  expect(heading).toHaveClass("text-err");
   expect(within(alert).getByText(/task unavailable/)).toBeInTheDocument();
   expect(within(alert).getByRole("link", { name: "Back to tasks" })).toHaveAttribute("href", "/tasks");
 

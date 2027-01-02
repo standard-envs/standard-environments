@@ -2364,8 +2364,9 @@ export function useWorkspace(
     error: (authoringMode ? authoring.error : liveWorkspace ? previewWorkspace.error : task.error) as Error | null,
     refetch: /** Re-read the active task workspace query after a load failure. */ () => {
       if (authoringMode) void authoring.refetch();
-      else if (liveWorkspace) void previewWorkspace.refetch();
-      else {
+      else if (liveWorkspace) {
+        if (!taskReauthorizing) void previewWorkspace.refetch();
+      } else {
         void task.refetch();
         void criteria.refetch();
       }

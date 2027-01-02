@@ -280,7 +280,7 @@ export function Workbench({
   useEffect(() => () => tomlSaveController.current?.abort(), []);
   const [draftError, setDraftError] = useState<string | null>(null);
   const task = resources.task;
-  useDocumentTitle(task?.name);
+  useDocumentTitle(task?.name, "Task");
   const people = usePersonNames(task ? [task.org] : []);
   const taskRunRefusal = task?.canRun === false ? "You do not have permission to run this task." : null;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
@@ -455,7 +455,7 @@ export function Workbench({
   if (error) {
     return (
       <div role="alert" className="mx-auto flex max-w-lg flex-col gap-3 p-6">
-        <h1 className="text-[18px] font-semibold tracking-tight text-text">Failed to load task</h1>
+        <h1 className="text-[18px] font-semibold tracking-tight text-err">Failed to load task</h1>
         <p className="text-[13.5px] leading-relaxed text-muted">
           {error.message || "The task workspace could not be loaded."}
         </p>

@@ -161,3 +161,15 @@ it("masks the first render of a second withdrawal even when its provider marker 
   expect(seen[0]).toBeUndefined();
   await waitFor(() => expect(hook.result.current.resources.task?.id).toBe(TASK));
 });
+
+it("ignores manual refetch while a revocation withdrawal is reauthorizing", async () => {
+  const { Wrapper } = browserCache();
+  const read = vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockImplementation(() => new Promise(() => undefined));
+  replica.row = { zeroReadRevokedAt: Date.now() };
+  const hook = renderHook(() => useWorkspace(TASK, undefined, intents, USER), { wrapper: Wrapper });
+  expect(read).toHaveBeenCalledTimes(0);
+  act(() => {
+    hook.result.current.refetch?.();
+  });
+  expect(read).toHaveBeenCalledTimes(0);
+});
