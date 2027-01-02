@@ -215,11 +215,12 @@ describe("EvalStatePackUpload", () => {
     const region = screen.getByRole("region", { name: "Upload state pack folder" });
     fireEvent.drop(region, { dataTransfer: makeDroppedFolder("demo-pack", fixture.files) });
 
-    // Review shows paths, sizes, sanitized review, and browse-and-pull-only label before any transfer.
+    // Review shows paths, sizes, sanitized review, and a single browse-and-pull-only chip without an explanatory caption.
     const uploadButton = await screen.findByRole("button", { name: "Upload state pack" });
     expect(screen.getByText("initial_state/history.pack")).toBeInTheDocument();
     expect(screen.getByText("Sanitized declared")).toBeInTheDocument();
-    expect(screen.getAllByText("Browse & pull only").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Browse & pull only")).toHaveLength(1);
+    expect(screen.queryByText(/Verified locally before transfer/i)).not.toBeInTheDocument();
     expect(putCalls).toHaveLength(0);
 
     await user.click(uploadButton);
@@ -456,5 +457,98 @@ describe("EvalStatePackUpload", () => {
     const openExisting = await screen.findByRole("button", { name: "Open existing pack" });
     await user.click(openExisting);
     expect(onSaved).toHaveBeenCalledWith({ section: "state-packs", id: "recover-pack" });
+  });
+
+  it("cancels a late open response after cancel and cancels stale failed sessions on Clear", async () => {
+    const user = userEvent.setup();
+    const fixture = makeValidPackFixture("race-pack");
+    const targetUrl = `https://storage.googleapis.com/refinement-bucket/state-pack-uploads/owner_1/${UPLOAD_ID}/${fixture.historyDigest}?X-Goog-Signature=sig`;
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+
+    let resolveOpen: ((res: Response) => void) | undefined;
+    let failFinalize = false;
+    const cancelCalls: string[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/uploads?request_id=")) {
+          if (!failFinalize) {
+            return new Promise<Response>((resolve) => {
+              resolveOpen = resolve;
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              upload_id: UPLOAD_ID,
+              expires_at: expiresAt,
+              revision: REV_ONE,
+              needed: [{ sha256: fixture.historyDigest, bytes: fixture.historyBytes }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/target?")) {
+          return new Response(
+            JSON.stringify({
+              sha256: fixture.historyDigest,
+              bytes: fixture.historyBytes,
+              method: "PUT",
+              url: targetUrl,
+              headers: {
+                "Content-Type": "application/octet-stream",
+                "x-goog-content-length-range": `${fixture.historyBytes},${fixture.historyBytes}`,
+                "x-goog-if-generation-match": "0",
+              },
+              expires_at: expiresAt,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === targetUrl) return new Response(null, { status: 200 });
+        if (url.endsWith("/finalize")) {
+          return new Response(JSON.stringify({ detail: "unavailable" }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/cancel")) {
+          cancelCalls.push(url);
+          return new Response(JSON.stringify({ cancelled: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    wrap(<EvalStatePackUpload userId={USER} onSaved={vi.fn()} />);
+    const region = screen.getByRole("region", { name: "Upload state pack folder" });
+    fireEvent.drop(region, { dataTransfer: makeDroppedFolder("race-pack", fixture.files) });
+    await user.click(await screen.findByRole("button", { name: "Upload state pack" }));
+
+    // Cancel while /uploads is still in flight; then /uploads resolves late -> must cancel late uploadId.
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    resolveOpen?.(
+      new Response(
+        JSON.stringify({
+          upload_id: UPLOAD_ID,
+          expires_at: expiresAt,
+          revision: REV_ONE,
+          needed: [{ sha256: fixture.historyDigest, bytes: fixture.historyBytes }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    await waitFor(() => expect(cancelCalls).toHaveLength(1));
+
+    // Next attempt fails at finalize leaving an open session; Clear must cancel that server session.
+    failFinalize = true;
+    await user.click(screen.getByRole("button", { name: "Upload state pack" }));
+    await screen.findByRole("button", { name: "Retry upload" });
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(cancelCalls).toHaveLength(2));
   });
 });

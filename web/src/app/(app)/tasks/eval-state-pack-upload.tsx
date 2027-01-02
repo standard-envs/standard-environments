@@ -165,6 +165,7 @@ export function EvalStatePackUpload({
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
   const stageGenRef = useRef(0);
+  const uploadGenRef = useRef(0);
   const sessionRef = useRef<StatePackUploadSessionRef | null>(null);
   const activePackIdRef = useRef<string | null>(null);
 
@@ -203,13 +204,24 @@ export function EvalStatePackUpload({
     onSaved({ section: "state-packs", id: receipt.id });
   }
 
+  /** Best-effort cancel any abandoned open server session before clearing local state. */
+  function discardStaleSession() {
+    const stale = sessionRef.current;
+    const packId = activePackIdRef.current ?? staged?.packId;
+    sessionRef.current = null;
+    activePackIdRef.current = null;
+    if (stale?.uploadId && packId) {
+      void cancelStatePackUpload(packId, stale.uploadId, stale.requestId).catch(() => {});
+    }
+  }
+
   /** Validate and stream-hash a dropped or picked State Pack folder without sending network requests. */
   async function stageFolder(picked: readonly PickedStatePackFile[]) {
     const gen = (stageGenRef.current += 1);
+    uploadGenRef.current += 1;
     const controller = new AbortController();
     abortRef.current = controller;
-    sessionRef.current = null;
-    activePackIdRef.current = null;
+    discardStaleSession();
     setReadingDrop(false);
     setStaged(null);
     setStageError(null);
@@ -271,9 +283,13 @@ export function EvalStatePackUpload({
   /** Start or retry direct-to-GCS transfer for the locally verified State Pack folder. */
   async function startUpload(forceFreshSession = false) {
     if (!staged || busy) return;
+    const runGen = (uploadGenRef.current += 1);
     const controller = new AbortController();
     abortRef.current = controller;
-    if (forceFreshSession) sessionRef.current = null;
+    if (forceFreshSession) {
+      discardStaleSession();
+      activePackIdRef.current = staged.packId;
+    }
     setFailure(null);
     setCompleted(null);
     setStatusMessage(null);
@@ -283,13 +299,22 @@ export function EvalStatePackUpload({
         staged,
         session: sessionRef.current ?? undefined,
         signal: controller.signal,
-        onSession: (nextSession) => { sessionRef.current = nextSession; },
-        onProgress: (nextProgress) => { if (mountedRef.current) setTransfer(nextProgress); },
+        onSession: (nextSession) => {
+          if (uploadGenRef.current !== runGen) {
+            if (nextSession.uploadId) {
+              void cancelStatePackUpload(staged.packId, nextSession.uploadId, nextSession.requestId).catch(() => {});
+            }
+            return;
+          }
+          sessionRef.current = nextSession;
+          activePackIdRef.current = staged.packId;
+        },
+        onProgress: (nextProgress) => { if (mountedRef.current && uploadGenRef.current === runGen) setTransfer(nextProgress); },
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || uploadGenRef.current !== runGen) return;
       finishWithReceipt(result.receipt, result.uploadedCount, result.skippedCount);
     } catch (cause) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || uploadGenRef.current !== runGen) return;
       setTransfer(null);
       if (cause && typeof cause === "object" && "name" in cause && cause.name === "AbortError") return;
       const classified = describePackUploadError(cause instanceof Error ? cause : new Error("Could not upload State Pack."), staged.packId);
@@ -303,6 +328,7 @@ export function EvalStatePackUpload({
   /** Abort active hashing or upload and cancel any opened server staging session. */
   async function handleCancel() {
     stageGenRef.current += 1;
+    uploadGenRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
     setReadingDrop(false);
@@ -330,8 +356,8 @@ export function EvalStatePackUpload({
   /** Clear the staged folder, errors and completion banner. */
   function clearSelection() {
     if (busy) return;
-    sessionRef.current = null;
-    activePackIdRef.current = null;
+    uploadGenRef.current += 1;
+    discardStaleSession();
     setStaged(null);
     setStageError(null);
     setFailure(null);
@@ -423,9 +449,7 @@ export function EvalStatePackUpload({
                 {staged.privacy.redacted === true ? <Chip tone="ok">Redacted</Chip> : null}
                 {staged.privacy.containsDbDump ? <Chip tone="warn">Contains database dump</Chip> : null}
                 {staged.privacy.excludedCount !== undefined ? <Chip tone="neutral">Excluded: {staged.privacy.excludedCount}</Chip> : null}
-                <Chip tone="accent">Browse & pull only</Chip>
               </div>
-              <p className="text-[11.5px] text-muted">Verified locally before transfer. Uploads are stored for browsing and pulling only.</p>
             </Tile>
           </TileGrid>
 

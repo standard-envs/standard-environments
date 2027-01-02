@@ -74,8 +74,13 @@ export interface StatePackTransferProgress {
   readonly skippedFiles: number; readonly currentPath?: string;
   readonly digestStatus?: Readonly<Record<string, "reused" | "pending" | "uploading" | "uploaded">>;
 }
-/** Active direct-upload identifiers retained across retries and cancellation. */
-export interface StatePackUploadSessionRef { readonly requestId: string; readonly uploadId?: string; readonly reusedCount?: number; }
+/** Active direct-upload identifiers and progress retained across retries and cancellation. */
+export interface StatePackUploadSessionRef {
+  readonly requestId: string;
+  readonly uploadId?: string;
+  readonly reusedDigests?: readonly string[];
+  readonly uploadedDigests?: readonly string[];
+}
 /** Missing digest pair returned by open or `409 upload_incomplete`. */
 export type NeededStatePackBlob = z.infer<typeof neededBlobSchema>;
 /** Committed State Pack receipt returned by open replay, finalize, or cancel race. */
@@ -465,20 +470,19 @@ export async function putStatePackBlob(
   expected: { readonly uploadId: string; readonly sha256: string; readonly bytes: number },
   file: File,
   signal?: AbortSignal,
-): Promise<"uploaded" | "ambiguous" | "expired"> {
+): Promise<{ readonly outcome: "uploaded" | "ambiguous" | "refresh"; readonly status?: number }> {
   const headers = validateSignedPutTarget(target, expected);
-  if (Date.now() >= Date.parse(target.expires_at)) return "expired";
   let response: Response;
   try {
     response = await fetch(target.url, { method: "PUT", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", headers, body: file, signal });
   } catch (cause) {
     if (cause && typeof cause === "object" && "name" in cause && cause.name === "AbortError") throw cause;
     // Lost replies or network drops are ambiguous; finalize verifies whether the object landed.
-    return "ambiguous";
+    return { outcome: "ambiguous" };
   }
-  if (response.ok) return "uploaded";
-  if (response.status === 412) return "ambiguous";
-  if (response.status === 403 || (response.status === 400 && Date.now() >= Date.parse(target.expires_at))) return "expired";
+  if (response.ok) return { outcome: "uploaded" };
+  if (response.status === 412) return { outcome: "ambiguous" };
+  if (response.status === 403 || response.status === 400) return { outcome: "refresh", status: response.status };
   // Never disclose signed URLs or raw storage XML responses in client errors.
   throw new DatasetRequestError(`Direct storage upload failed with HTTP ${response.status}.`, response.status);
 }
@@ -536,15 +540,18 @@ function checkNeededAgainstStaged(needed: readonly NeededStatePackBlob[], staged
   });
 }
 
-/** Upload one missing blob with on-demand refresh when its signed URL expires. */
+/** Upload one missing blob, refreshing the signed target once when storage refuses with 400/403. */
 async function transferOneBlob(packId: string, uploadId: string, requestId: string, blob: StagedStatePackBlob, signal?: AbortSignal): Promise<void> {
-  let refreshedAfterExpiry = false;
+  let refreshed = false;
   while (true) {
     const target = await requestStatePackTarget(packId, uploadId, requestId, blob.sha256, signal);
-    const outcome = await putStatePackBlob(target, { uploadId, sha256: blob.sha256, bytes: blob.bytes }, blob.file, signal);
-    if (outcome === "uploaded" || outcome === "ambiguous") return;
-    if (refreshedAfterExpiry) throw new DatasetRequestError("Signed upload target expired before transfer completed.", 403);
-    refreshedAfterExpiry = true;
+    const result = await putStatePackBlob(target, { uploadId, sha256: blob.sha256, bytes: blob.bytes }, blob.file, signal);
+    if (result.outcome === "uploaded" || result.outcome === "ambiguous") return;
+    if (refreshed) {
+      const status = result.status ?? 403;
+      throw new DatasetRequestError(`Storage refused the upload target (HTTP ${status}). Retry or start a new upload.`, status);
+    }
+    refreshed = true;
   }
 }
 
@@ -556,23 +563,31 @@ export async function uploadStagedStatePack(input: {
   const { staged, signal } = input;
   const requestId = input.session?.requestId ?? crypto.randomUUID();
   let uploadId = input.session?.uploadId;
-  let skippedCount = input.session?.reusedCount ?? 0;
-  input.onSession?.({ requestId, uploadId, reusedCount: skippedCount });
+  const reusedSet = new Set(input.session?.reusedDigests ?? []);
+  const uploadedSet = new Set(input.session?.uploadedDigests ?? []);
+  const emitSession = () => input.onSession?.({ requestId, uploadId, reusedDigests: [...reusedSet], uploadedDigests: [...uploadedSet] });
+  emitSession();
 
   const digestStatus: Record<string, "reused" | "pending" | "uploading" | "uploaded"> = {};
-  for (const digest of staged.blobs.keys()) digestStatus[digest] = "reused";
-  let uploadedCount = 0;
+  for (const digest of staged.blobs.keys()) {
+    digestStatus[digest] = uploadedSet.has(digest) ? "uploaded" : reusedSet.has(digest) ? "reused" : "pending";
+  }
   let toTransfer: readonly StagedStatePackBlob[] = [];
 
   if (!uploadId) {
     input.onProgress?.({ phase: "opening", completedFiles: 0, totalFiles: 0, skippedFiles: 0, digestStatus: { ...digestStatus } });
     const opened = await openStatePackUpload(staged.packId, requestId, staged.rawManifestBytes, signal);
-    if (opened.kind === "receipt") return { receipt: opened.receipt, uploadedCount: 0, skippedCount: staged.blobs.size };
+    if (opened.kind === "receipt") return { receipt: opened.receipt, uploadedCount: uploadedSet.size, skippedCount: staged.blobs.size - uploadedSet.size };
     uploadId = opened.uploadId;
     toTransfer = checkNeededAgainstStaged(opened.needed, staged);
-    skippedCount = staged.blobs.size - toTransfer.length;
-    input.onSession?.({ requestId, uploadId, reusedCount: skippedCount });
-    for (const blob of toTransfer) digestStatus[blob.sha256] = "pending";
+    const neededSet = new Set(toTransfer.map((blob) => blob.sha256));
+    reusedSet.clear();
+    for (const digest of staged.blobs.keys()) {
+      if (!neededSet.has(digest)) { reusedSet.add(digest); digestStatus[digest] = "reused"; }
+      else digestStatus[digest] = "pending";
+    }
+    emitSession();
+    if (signal?.aborted) throw abortError();
   }
 
   /** Transfer a batch of missing blobs sequentially and report completed-file progress. */
@@ -580,12 +595,14 @@ export async function uploadStagedStatePack(input: {
     let completed = 0;
     for (const blob of batch) {
       digestStatus[blob.sha256] = "uploading";
-      input.onProgress?.({ phase: "uploading", completedFiles: completed, totalFiles: batch.length, skippedFiles: skippedCount, currentPath: blob.paths[0], digestStatus: { ...digestStatus } });
+      input.onProgress?.({ phase: "uploading", completedFiles: completed, totalFiles: batch.length, skippedFiles: reusedSet.size, currentPath: blob.paths[0], digestStatus: { ...digestStatus } });
       await transferOneBlob(staged.packId, uploadId!, requestId, blob, signal);
       digestStatus[blob.sha256] = "uploaded";
+      uploadedSet.add(blob.sha256);
+      reusedSet.delete(blob.sha256);
+      emitSession();
       completed += 1;
-      uploadedCount += 1;
-      input.onProgress?.({ phase: "uploading", completedFiles: completed, totalFiles: batch.length, skippedFiles: skippedCount, currentPath: blob.paths[0], digestStatus: { ...digestStatus } });
+      input.onProgress?.({ phase: "uploading", completedFiles: completed, totalFiles: batch.length, skippedFiles: reusedSet.size, currentPath: blob.paths[0], digestStatus: { ...digestStatus } });
     }
   };
 
@@ -593,17 +610,21 @@ export async function uploadStagedStatePack(input: {
 
   const retargeted = new Set<string>();
   while (true) {
-    input.onProgress?.({ phase: "finalizing", completedFiles: uploadedCount, totalFiles: Math.max(uploadedCount, toTransfer.length), skippedFiles: skippedCount, digestStatus: { ...digestStatus } });
+    input.onProgress?.({ phase: "finalizing", completedFiles: uploadedSet.size, totalFiles: Math.max(uploadedSet.size, toTransfer.length), skippedFiles: reusedSet.size, digestStatus: { ...digestStatus } });
     try {
       const receipt = await finalizeStatePackUpload(staged.packId, uploadId, requestId, signal);
-      return { receipt, uploadedCount, skippedCount };
+      return { receipt, uploadedCount: uploadedSet.size, skippedCount: reusedSet.size };
     } catch (cause) {
       if (cause instanceof StatePackUploadIncompleteError) {
         const missing = checkNeededAgainstStaged(cause.needed, staged);
         if (missing.length === 0 || !missing.some((blob) => !retargeted.has(blob.sha256))) throw cause;
-        for (const blob of missing) { retargeted.add(blob.sha256); digestStatus[blob.sha256] = "pending"; }
-        skippedCount = Math.max(0, staged.blobs.size - new Set([...toTransfer.map((b) => b.sha256), ...missing.map((b) => b.sha256)]).size);
-        input.onSession?.({ requestId, uploadId, reusedCount: skippedCount });
+        for (const blob of missing) {
+          retargeted.add(blob.sha256);
+          reusedSet.delete(blob.sha256);
+          uploadedSet.delete(blob.sha256);
+          digestStatus[blob.sha256] = "pending";
+        }
+        emitSession();
         await sendBatch(missing);
         continue;
       }

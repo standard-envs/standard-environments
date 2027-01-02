@@ -416,9 +416,9 @@ describe("state-pack-client signed PUT validation and direct upload protocol", (
           targetCalls += 1;
           const body = JSON.parse(String(init?.body)) as { sha256: string };
           const bytes = body.sha256 === historyDigest ? historyBytes : boardEntry.bytes;
-          // First target call returns an already-expired timestamp to exercise on-demand refresh.
+          // Also verify a skewed client clock (expires_at in the past) still attempts PUT rather than refusing locally.
           const expiresAt =
-            targetCalls === 1 ? new Date(Date.now() - 5_000).toISOString() : new Date(Date.now() + 300_000).toISOString();
+            targetCalls === 1 ? new Date(Date.now() - 60_000).toISOString() : new Date(Date.now() + 300_000).toISOString();
           return new Response(JSON.stringify(makeTarget(body.sha256, bytes, { expires_at: expiresAt })), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -426,8 +426,9 @@ describe("state-pack-client signed PUT validation and direct upload protocol", (
         }
         if (url.startsWith("https://storage.googleapis.com/")) {
           putRecords.push({ url, init: init ?? {} });
-          // First PUT returns 412 (ambiguous); second PUT (retargeted board.json) returns 200.
-          return new Response(null, { status: putRecords.length === 1 ? 412 : 200 });
+          // First PUT returns 403 -> refresh once; second PUT returns 412 (ambiguous); third PUT (retargeted board.json) returns 200.
+          const status = putRecords.length === 1 ? 403 : putRecords.length === 2 ? 412 : 200;
+          return new Response(null, { status });
         }
         if (url.endsWith(`/uploads/${UPLOAD_ID}/finalize`)) {
           finalizeCalls += 1;
@@ -453,8 +454,10 @@ describe("state-pack-client signed PUT validation and direct upload protocol", (
 
     const result = await uploadStagedStatePack({ staged, session: { requestId: REQ_ID } });
     expect(result.receipt).toEqual({ section: "state-packs", id: "demo-pack", revision: REV_ONE });
-    expect(targetCalls).toBe(3); // 1 expired + 1 fresh for history + 1 retargeted for board.json
-    expect(putRecords).toHaveLength(2);
+    expect(result.uploadedCount).toBe(2);
+    expect(result.skippedCount).toBe(3);
+    expect(targetCalls).toBe(3); // 1 initial + 1 refreshed after 403 + 1 retargeted for board.json
+    expect(putRecords).toHaveLength(3);
     for (const put of putRecords) {
       expect(put.init.method).toBe("PUT");
       expect(put.init.credentials).toBe("omit");
@@ -523,10 +526,22 @@ describe("state-pack-client signed PUT validation and direct upload protocol", (
       }),
     ).rejects.toBeInstanceOf(DatasetRequestError);
     expect(savedSession?.uploadId).toBe(UPLOAD_ID);
+    expect(savedSession?.uploadedDigests).toEqual([historyDigest]);
+    expect(savedSession?.reusedDigests).toHaveLength(4);
     expect(putCalls).toBe(1);
 
-    const recovered = await uploadStagedStatePack({ staged, session: savedSession });
+    const resumedStatuses: Record<string, string>[] = [];
+    const recovered = await uploadStagedStatePack({
+      staged,
+      session: savedSession,
+      onProgress: (p) => {
+        if (p.digestStatus) resumedStatuses.push({ ...p.digestStatus });
+      },
+    });
     expect(recovered.receipt).toEqual({ section: "state-packs", id: "demo-pack", revision: REV_ONE });
+    expect(recovered.uploadedCount).toBe(1);
+    expect(recovered.skippedCount).toBe(4);
+    expect(resumedStatuses[0]?.[historyDigest]).toBe("uploaded");
     expect(putCalls).toBe(1); // Did not re-upload already staged file.
     expect(finalizeCalls).toBe(2);
   });

@@ -1096,12 +1096,12 @@ URLs in React Query), validate exact `https://storage.googleapis.com` origin,
 `/{bucket}/state-pack-uploads/{role}/{upload_id}/{sha256}` path shape, method, size, digest and
 exact 3-header set (`Content-Type`, `x-goog-content-length-range`, `x-goog-if-generation-match`),
 and send `File` bodies with `credentials: "omit"`, `redirect: "error"`, and
-`referrerPolicy: "no-referrer"`. Expired targets refresh on demand; 412 and lost PUT replies are
+`referrerPolicy: "no-referrer"`. Targets refused with HTTP 400 or 403 refresh once on demand without refusing on local clock skew; 412 and lost PUT replies are
 treated as ambiguous for `/finalize` verification; `409 upload_incomplete` retargets only missing
 digests; `409 upload_expired` resets the session for **Start new upload**; `409 artifact_conflict`
 offers **Open existing pack**; `422` staged verification failures cancel the session and require
-a new UUID; transient or unreadable finalize replies retain `{requestId, uploadId}` for **Retry upload**;
-and **Cancel** aborts active hashing or transfers and calls `/cancel` (accepting a saved receipt
+a new UUID; transient or unreadable finalize replies retain `{requestId, uploadId, reusedDigests, uploadedDigests}` for **Retry upload**;
+and **Cancel**, **Clear**, or replacing a failed folder aborts active work and sends best-effort `/cancel` (accepting a saved receipt
 if commit won). Successful uploads invalidate owner saved-artifact queries, select
 `{section: "state-packs", id}`, and show a copyable revision-pinned `se eval pull` command.
 
