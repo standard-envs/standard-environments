@@ -1,5 +1,6 @@
 """Catalogue and REST contracts for the standalone Fullsend adapter."""
 
+import http.client
 import importlib.util
 import io
 import json
@@ -95,7 +96,9 @@ def test_launch_files():
         "GITHUB_TOKEN=",
     ]
     config = tomllib.loads((PACKAGE / "harbor.example.toml").read_text())
-    (entry,) = EnvironmentConfig.model_validate(config["environment"]).mcp_servers
+    environment = EnvironmentConfig.model_validate(config["environment"])
+    assert environment.env == {}
+    (entry,) = environment.mcp_servers
     assert (entry.transport, entry.command, entry.args) == (
         "stdio",
         "python3",
@@ -387,3 +390,46 @@ def test_seed(server, monkeypatch, tmp_path, capsys):
     }
     assert script.main(args) == 1
     assert "local-" not in str(capsys.readouterr())
+
+
+def test_task_proxy_does_not_receive_seat_requests(monkeypatch):
+    """The HTTP client connects to the service even with a task-wide proxy."""
+    monkeypatch.setenv("GITHUB_API_URL", API)
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic")
+    monkeypatch.setenv("http_proxy", "http://proxy.invalid:8080")
+    for key in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(key, raising=False)
+
+    def connect(connection):
+        """Check the destination at socket creation without making a connection."""
+        assert (connection.host, connection.port) == ("fullsend", 8000)
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", connect)
+    reply = load(SERVER).call_tool("get_repository", REPO)
+    assert "No usable answer" in str(reply)
+
+
+def test_notification_and_null_id(server):
+    """Notifications alone receive no reply, and zero is a valid request ID."""
+    message = {"jsonrpc": "2.0", "method": "ping"}
+    assert server.dispatch(message) is None
+    assert server.dispatch(message | {"id": 0})["result"] == {}
+    assert server.dispatch(message | {"id": None}) == {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": -32600, "message": "id must not be null"},
+    }
+
+
+@pytest.mark.parametrize("invalid", [False, 0, "", []])
+@pytest.mark.parametrize("field", ["params", "arguments"])
+def test_non_object_fields(server, field, invalid):
+    """Reject falsy non-object parameters even when defaults exist."""
+    message = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": invalid}
+    if field == "arguments":
+        message.update(
+            method="tools/call", params={"name": "get_repository", "arguments": invalid}
+        )
+    reply = server.dispatch(message)
+    assert reply.get("error", {}).get("code") == -32602

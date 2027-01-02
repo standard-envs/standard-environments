@@ -1,8 +1,6 @@
-[environment.env]
-GITHUB_API_URL = "http://fullsend:8000/api/v3"
-GITHUB_TOKEN = "${GITHUB_TOKEN}"
-
-# This package, copied into the image at /opt/mcps/fullsend-github.
+# For trusted agents with per-seat settings. For untrusted agents, replace
+# command and args with the trial's isolated stdio launcher (see README.md).
+# Copy this package into the image at /opt/mcps/fullsend-github.
 [[environment.mcp_servers]]
 name = "github"
 transport = "stdio"

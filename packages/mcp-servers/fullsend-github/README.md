@@ -50,18 +50,26 @@ There is no HTTP reset.
 
 ## Connect a seat
 
-Use `python3 -u server.py` with the seat's `GITHUB_TOKEN` and the private
-`GITHUB_API_URL`. See `.env.example` and `harbor.example.toml`. Ensure the harness
-passes both settings to the process or set them in a per-seat launcher.
+Run `python3 -u server.py` with the seat's `GITHUB_TOKEN` and private
+`GITHUB_API_URL` (see `.env.example`). The direct command in `harbor.example.toml`
+is for trusted agents whose launcher already supplies these settings.
+Harbor's `environment.env` applies to the whole task. Leave credentials out of it.
+
+For untrusted agents, replace `command` and `args` with a trial-supplied
+stdio launcher that relays MCP messages to an adapter in a separate service.
+Give that service the seat settings. Deny the agent access to those settings
+and to the backend. A script running as the agent cannot provide this isolation.
+If a trial needs native Git or gh, provide separate restricted access to the
+required routes. Without these controls, untrusted trials are unsupported.
+
 Discovery runs offline. A missing setting fails a call by name. The adapter
-and bootstrap refuse github.com and its subdomains and do not follow redirects.
-These checks complement the trial's network policy.
+and bootstrap refuse github.com and its subdomains, ignore environment proxies
+and do not follow redirects. The trial still needs outbound network controls.
 
 Git uses Smart HTTP at the trial origin plus `/<org>/<repo>.git` with a private
 credential helper and `GIT_TERMINAL_PROMPT=0`. For gh, map `ghemu.local` to
 Caddy on port 443 using Fullsend's Caddyfile with the same route restrictions.
-Trust its internal root CA in
-the client, set `GH_HOST=ghemu.local` and provide the seat token as
+Trust its internal root CA in the client, set `GH_HOST=ghemu.local` and provide the seat token as
 `GH_ENTERPRISE_TOKEN`. gh requires HTTPS and ignores `GITHUB_API_URL`.
 
 ## Limits at this pin
@@ -78,8 +86,10 @@ Use `merge_pull_request` with `expected_head_sha`. It requires write or admin
 permission or a site admin, compares the PR's reported head SHA, and when
 stale reviews are dismissed counts approvals at that SHA using each user's
 latest nonpending review. Fullsend handles remaining protection rules.
-Raw REST merge lacks equivalent permission and SHA checks. A push can race
-the checks and merge. Serialize writes during merge. Fullsend can fall back
+Raw REST merge lacks equivalent permission and SHA checks. Atomic merge
+with concurrent writers is unsupported. A push between the checks and the
+merge can change which revision lands. The trial must serialize writes,
+including native Git pushes, during merge. Fullsend can fall back
 to a stored head or a database-only merge when Git refs are unavailable.
 Grade independently against the actual base ref and expected tree.
 
