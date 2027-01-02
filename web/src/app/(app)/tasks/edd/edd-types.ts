@@ -35,6 +35,17 @@ export function eddUrl(search: string, boardId: string | null, view: EddView): s
   return `/tasks?${params.toString()}`;
 }
 
+/** Build a `/tasks?section=eval-library&view=artifacts` URL for one artifact section and optional ID. */
+export function evalLibraryArtifactsUrl(artifactSection: "edd" | "state-packs", artifactId?: string): string {
+  const params = new URLSearchParams({
+    section: "eval-library",
+    view: "artifacts",
+    artifactSection,
+    ...(artifactId ? { artifact: artifactId } : {}),
+  });
+  return `/tasks?${params.toString()}`;
+}
+
 /** Live-invalidated keys for board lists and stored board details only. */
 export const eddKeys = {
   /** Everything a live event re-reads. */

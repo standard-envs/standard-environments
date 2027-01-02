@@ -11,7 +11,7 @@ import { type EvalArtifactSummary, fetchEvalArtifacts, refinementKeys } from "@/
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import { EddEditorHeader, type EddSaveStatus } from "./edd-drafts";
-import { boardNodes, EDD_LABEL, eddErrorMessage, type EddNodeRecord, humanToken, SEED_STRATEGIES } from "./edd-types";
+import { boardNodes, EDD_LABEL, eddErrorMessage, type EddNodeRecord, evalLibraryArtifactsUrl, humanToken, SEED_STRATEGIES } from "./edd-types";
 
 const STATE_PACK_FILTERS = { section: "state-packs" } as const;
 
@@ -49,6 +49,12 @@ export function EddSeedView({
   const savedPacks = Array.from(
     new Map((statePacksQuery.data?.pages ?? []).flatMap((page) => page.items).map((pack) => [pack.id, pack])).values(),
   );
+  let packPickerPlaceholder = "No saved State Packs";
+  if (statePacksQuery.isPending && statePacksQuery.fetchStatus !== "idle") {
+    packPickerPlaceholder = "Loading saved State Packs…";
+  } else if (savedPacks.length > 0) {
+    packPickerPlaceholder = "Choose a saved State Pack…";
+  }
 
   return (
     <div className="grid min-w-0 gap-3">
@@ -76,7 +82,7 @@ export function EddSeedView({
       {hasStatePack && !statePacksQuery.isError && statePacksQuery.data && savedPacks.length === 0 ? (
         <p role="status" className="text-[12px] text-muted">
           No saved State Packs yet. Upload one in{" "}
-          <Link className="text-accent underline" href="/tasks?section=eval-library&view=artifacts&artifactSection=state-packs">
+          <Link className="text-accent underline" href={evalLibraryArtifactsUrl("state-packs")}>
             Eval library
           </Link>{" "}
           or enter a State Pack ID manually.
@@ -131,13 +137,7 @@ export function EddSeedView({
                       disabled={!canWrite || busy}
                       onChange={(e) => onEdit(node.id, { state_pack_id: e.target.value })}
                     >
-                      <option value="">
-                        {statePacksQuery.isPending && statePacksQuery.fetchStatus !== "idle"
-                          ? "Loading saved State Packs…"
-                          : savedPacks.length > 0
-                            ? "Choose a saved State Pack…"
-                            : "No saved State Packs"}
-                      </option>
+                      <option value="">{packPickerPlaceholder}</option>
                       {savedPacks.map((pack) => (
                         <option key={pack.id} value={pack.id}>{packOptionLabel(pack)}</option>
                       ))}
