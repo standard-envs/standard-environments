@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2158"
+  at: "2027-01-02T08:27:21.585380Z"
+  kind: reread
+  status: pass
+  method: "Read the changed workflow session paragraph against TraceSession, the migration, and the existing trace_ingest insert; other sections were outside this check."
+  details: "Documented the nullable session format column."
