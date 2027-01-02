@@ -5,7 +5,7 @@ and what the app keeps for it: credentials, databases (ADR-0092), staged setting
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
@@ -21,7 +21,10 @@ from fastapi import (
     Response,
     status,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute
 from pydantic import (
     AliasChoices,
     BaseModel,
@@ -34,6 +37,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 
 from ge_api.db.tables import RefinementRound, TraceFolder
@@ -3012,7 +3016,50 @@ class EvalRole(BaseModel):
     credential_id: UUID | None = None
 
 
-@router.put(
+class _NoStoreRoute(APIRoute):
+    """Route class that attaches ``Cache-Control: no-store`` to every outcome."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Wrap the route handler so errors and 2xx responses stay uncached."""
+        original = super().get_route_handler()
+
+        async def handler(request: Request) -> Response:
+            """Apply ``Cache-Control: no-store`` across normal and error responses."""
+            try:
+                response = await original(request)
+            except StarletteHTTPException as exc:
+                headers = dict(exc.headers or {})
+                headers.setdefault("Cache-Control", "no-store")
+                raise HTTPException(
+                    status_code=exc.status_code,
+                    detail=exc.detail,
+                    headers=headers,
+                ) from exc
+            except RequestValidationError as exc:
+                return JSONResponse(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    content={
+                        "detail": [
+                            {
+                                k: v
+                                for k, v in err.items()
+                                if k not in ("input", "ctx", "url")
+                            }
+                            for err in jsonable_encoder(exc.errors())
+                        ]
+                    },
+                    headers={"Cache-Control": "no-store"},
+                )
+            response.headers.setdefault("Cache-Control", "no-store")
+            return response
+
+        return handler
+
+
+_eval_inputs_router = APIRouter(route_class=_NoStoreRoute)
+
+
+@_eval_inputs_router.put(
     "/workflows/{workflow_id}/runs/{run_id}/eval-inputs",
     responses={
         **_WORKFLOW_NOT_FOUND,
@@ -3030,14 +3077,11 @@ async def put_run_eval_inputs(
     workflow_id: UUID,
     run_id: UUID,
     body: RunEvalInputsWrite,
-    response: Response,
     user_id: Annotated[str, Depends(_pack_uploader)],
     session: DbSession,
     refinement: Refinement,
 ) -> EvalRunInput:
     """Verify the owner's sanitized State Pack and record its repo on the run."""
-    no_store = {"Cache-Control": "no-store"}
-    response.headers["Cache-Control"] = "no-store"
     try:
         await check_bindable_run(session, user_id, workflow_id, run_id)
     except RefinementRefused as exc:
@@ -3046,28 +3090,19 @@ async def put_run_eval_inputs(
             if exc.code in ("workflow_missing", "run_missing")
             else status.HTTP_409_CONFLICT
         )
-        raise HTTPException(code, str(exc), headers=no_store) from exc
+        raise HTTPException(code, str(exc)) from exc
 
     binding = None
     if body.state_pack_id is not None:
         # Release the DB connection before fetching the State Pack manifest over HTTP.
         await session.commit()
-        try:
-            manifest = await refinement.read_artifact(
-                _own(user_id), f"/v1/eval-artifacts/state-packs/{body.state_pack_id}"
-            )
-        except HTTPException as exc:
-            raise HTTPException(
-                exc.status_code,
-                exc.detail,
-                headers={**(exc.headers or {}), **no_store},
-            ) from exc
+        manifest = await refinement.read_artifact(
+            _own(user_id), f"/v1/eval-artifacts/state-packs/{body.state_pack_id}"
+        )
         try:
             binding = parse_state_pack_eval_binding(body.state_pack_id, manifest)
         except RefinementRefused as exc:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, str(exc), headers=no_store
-            ) from exc
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
     try:
         saved = await bind_run_eval_inputs(
@@ -3084,10 +3119,13 @@ async def put_run_eval_inputs(
             if exc.code in ("workflow_missing", "run_missing")
             else status.HTTP_409_CONFLICT
         )
-        raise HTTPException(code, str(exc), headers=no_store) from exc
+        raise HTTPException(code, str(exc)) from exc
     await notify_refinement(session, workflow_id, evals_of=user_id)
     await session.commit()
     return saved
+
+
+router.include_router(_eval_inputs_router)
 
 
 class EvalStart(BaseModel):

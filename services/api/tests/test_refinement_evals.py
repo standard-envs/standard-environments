@@ -47,7 +47,7 @@ from ge_api.services import (
     refinement_service,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 
 __all__ = ["world"]
 
@@ -669,7 +669,12 @@ async def test_eval_start_forwards_saved_eval_plan_pin_and_rejects_half_pair(
 
 
 async def _put_refinement(
-    world: Presses, who: Principal, path: str, body: Any
+    world: Presses,
+    who: Principal,
+    path: str,
+    body: Any,
+    *,
+    headers: dict[str, str] | None = None,
 ) -> httpx.Response:
     """Issue a browser-authenticated PUT request against the refinement router."""
     from fastapi import FastAPI
@@ -691,7 +696,7 @@ async def _put_refinement(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        return await client.put(path, json=body)
+        return await client.put(path, json=body, headers=headers)
 
 
 async def test_owner_binds_and_clears_verified_state_pack_on_ended_run(
@@ -747,6 +752,24 @@ async def test_owner_binds_and_clears_verified_state_pack_on_ended_run(
         else httpx.Response(404, json={"error": "not_found"})
     )
     path = f"/refinement/workflows/{WORKFLOW}/runs/{run_id}/eval-inputs"
+
+    # Pre-handler 422 validation and 403 dependency failures also carry no-store.
+    bad_body = await _put_refinement(world, OWNER, path, {"state_pack_id": "BAD ID"})
+    assert bad_body.status_code == 422
+    assert bad_body.headers["cache-control"] == "no-store"
+    assert "input" not in bad_body.json()["detail"][0]
+
+    prefix = world.services.settings.identity.api_key_prefix
+    lab = Principal(user_id=OWNER.user_id, role=Role.LAB)
+    forbidden = await _put_refinement(
+        world,
+        lab,
+        path,
+        {"state_pack_id": "shop-opening"},
+        headers={"Authorization": f"Bearer {prefix}readonly"},
+    )
+    assert forbidden.status_code == 403
+    assert forbidden.headers["cache-control"] == "no-store"
 
     # Non-owner cannot bind or probe.
     other = await _put_refinement(
