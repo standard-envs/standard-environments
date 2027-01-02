@@ -126,8 +126,8 @@ export function HarnessSource({
       );
     },
     // The early tree's view is unknown until it settles and may be this view's, so wait:
-    // a tree read started sooner marks the early tree taken and reads it again.
-    enabled: (privateVersion || !catalog.isPending) && browsable && !defaultRead.isFetching,
+    // a tree read started sooner marks the early tree taken and reads it again; a selected revision bypasses it.
+    enabled: (privateVersion || !catalog.isPending) && browsable && (!defaultRead.isFetching || !!revision),
     retry: false,
     staleTime: revision && !refresh && view === (revisionView ?? defaultView) ? Infinity : 0,
     refetchOnWindowFocus: false,
@@ -156,8 +156,8 @@ export function HarnessSource({
       tree.data?.revision,
       path,
     ],
-    // Let the initial file read settle so the selected view can reuse it when it matches.
-    enabled: !!tree.data && !!path && !earlyFile.isFetching,
+    // Let the initial file settle for reuse, unless a revision was selected.
+    enabled: !!tree.data && !!path && (!earlyFile.isFetching || !!revision),
     retry: false,
     queryFn: /** Load the selected file with request cancellation; the first read after adoption takes the early file. */ ({ signal }) => {
       const offer = adopted && !early.current.fileTaken ? earlyFile.data : undefined;

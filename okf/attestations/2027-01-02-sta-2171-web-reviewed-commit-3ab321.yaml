@@ -24,3 +24,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Impact named these through harnesses guide content and docs-context test fixture; searched their Harnesses and disclosure passages, without rereading either note in full or changing guide rendering behavior."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:29:30.926080Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the changed early-read exception against source.tsx tree and file enablement and adoption predicates; other architecture claims were not reverified."
+  details: "Selected revisions can proceed while an early default tree or file remains pending."

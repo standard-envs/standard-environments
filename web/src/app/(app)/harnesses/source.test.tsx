@@ -1289,10 +1289,26 @@ it("does not adopt an early default tree after selecting a reviewed revision", /
   page.answerCatalog();
   await userEvent.click(screen.getByText("Integration details"));
   await userEvent.click(screen.getByRole("link", { name: "d".repeat(40) }));
-  await server.answer("view=default", Response.json(githubTree("original")));
   await waitFor(() => expect(server.trees().some((url) => url.includes(`revision=${"d".repeat(40)}`))).toBe(true));
+  await server.answer("view=default", Response.json(githubTree("original")));
   await server.answer(`revision=${"d".repeat(40)}`, Response.json(githubTree("original", "d".repeat(40))));
   await server.answer(`revision=${"d".repeat(40)}&path=`, new Response('print("reviewed")\n'));
   expect(await screen.findByText(/dddddddddddd/, { selector: "span" })).toBeVisible();
-  expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("reviewed")');
+  await waitFor(() => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("reviewed")'));
+});
+
+it("opens a reviewed file while the early default file is still pending", /** An obsolete preview must not hold the reviewed commit's file. */ async () => {
+  catalog.isPending = true;
+  catalog.upstreamUrl = "https://github.com/example/source";
+  const server = holdRequests();
+  const page = openSource();
+  await server.answer("view=default", Response.json(githubTree("original")));
+  await server.sent(2);
+  page.answerCatalog();
+  await userEvent.click(screen.getByText("Integration details"));
+  await userEvent.click(screen.getByRole("link", { name: "d".repeat(40) }));
+  await server.answer(`revision=${"d".repeat(40)}`, Response.json(githubTree("original", "d".repeat(40))));
+  await waitFor(() => expect(server.files().some((url) => url.includes(`revision=${"d".repeat(40)}`))).toBe(true));
+  await server.answer(`revision=${"d".repeat(40)}&path=`, new Response('print("reviewed")\n'));
+  await waitFor(() => expect(page.container.querySelector("code.harness-code")).toHaveTextContent('print("reviewed")'));
 });
