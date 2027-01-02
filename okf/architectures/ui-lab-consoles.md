@@ -640,6 +640,8 @@ from `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extension
 (`EXTRA_TASKS_SECTION_BODY`, verified at module load by `verifyTasksSectionBodies`,
 optionally gated by `audience`, and receiving raw `?tab=`). The global sidebar shows no count badges, and `TasksSurface` keeps the
 benchmark form state across section switches and renders `SelectionRun` while there are picks.
+EDD and Eval planner render in a full-height flex column with no width cap, which scrolls and does
+not shrink its children; the other sections keep the centered 1440px scrolling column.
 Only runnable versions can be ticked, at
 most the run's subset cap in total; each pick is read from the live rows when they hold
 it, so one that turned unrunnable stays ticked, to untick (by its row or its page's header),

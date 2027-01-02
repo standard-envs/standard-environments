@@ -632,6 +632,26 @@ describe("TasksSurface sidebar and category views", () => {
     expect(screen.queryByText(/authoring is disabled/)).toBeNull();
   });
 
+  it.each(["edd", "eval-planner"] as const)("gives %s a full-height, uncapped container", /** Check the height chain a canvas fills. */ (section) => {
+    renderPage({ section });
+    const heading = screen.getByRole("heading", { name: "Workspace", level: 1 });
+    expect(heading.parentElement).toHaveClass("h-full", "min-h-0", "flex", "flex-col");
+    expect(heading.parentElement).not.toHaveClass("overflow-y-auto");
+    const content = heading.nextElementSibling;
+    expect(content).toHaveClass("flex", "min-h-0", "flex-1", "flex-col", "overflow-y-auto", "*:shrink-0");
+    expect(content).not.toHaveClass("max-w-[1440px]");
+  });
+
+  it.each(["benchmarks", "tasks", "evals", "eval-library", "workflows", "refinements"] as const)(
+    "keeps %s in the capped scrolling column",
+    /** Check the layout every other section keeps. */ (section) => {
+      renderPage({ section });
+      const heading = screen.getByRole("heading", { name: "Workspace", level: 1 });
+      expect(heading.parentElement).toHaveAttribute("class", "h-full min-h-0 min-w-0 overflow-y-auto");
+      expect(heading.nextElementSibling).toHaveAttribute("class", "mx-auto max-w-[1440px] p-4 sm:p-5");
+    },
+  );
+
   it.each(["evals", "eval-library", "edd", "eval-planner", "workflows", "refinements"] as const)(
     "skips task, fork, and custom benchmark reads on cold %s loads",
     async (section) => {
