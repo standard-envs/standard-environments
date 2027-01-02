@@ -685,6 +685,36 @@ async def test_save_items_streams_as_owner(presses: Presses) -> None:
     assert presses.store.log == TOLD
 
 
+def test_direct_pack_openapi_describes_conflict_recovery() -> None:
+    """OpenAPI clients can read the digest and length needed to request a target."""
+    app = FastAPI()
+    app.include_router(refinement.router)
+    paths = app.openapi()["paths"]
+    base = f"{ROOT}/state-packs/{{pack_id}}/uploads"
+    for suffix in (
+        "",
+        "/{upload_id}/target",
+        "/{upload_id}/finalize",
+        "/{upload_id}/cancel",
+    ):
+        conflict = paths[base + suffix]["post"]["responses"]["409"]
+        assert "application/json" in conflict.get("content", {})
+        schema = conflict["content"]["application/json"]["schema"]
+        assert schema["required"] == ["detail"]
+        variants = schema["properties"]["detail"]["oneOf"]
+        assert {variant["type"] for variant in variants} == {"string", "object"}
+        recovery = next(variant for variant in variants if variant["type"] == "object")
+        assert set(recovery["required"]) == {"error", "needed"}
+        assert recovery["properties"]["error"]["const"] == "upload_incomplete"
+        needed = recovery["properties"]["needed"]
+        assert needed["type"] == "array"
+        assert set(needed["items"]["required"]) == {"sha256", "bytes"}
+        assert needed["items"]["properties"] == {
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "bytes": {"type": "integer", "minimum": 0},
+        }
+
+
 @pytest.mark.parametrize(
     ("path", "body"),
     [

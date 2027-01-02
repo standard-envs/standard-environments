@@ -1010,7 +1010,8 @@ to `POST .../uploads/{upload_id}/cancel` to stop. Use canonical lowercase
 hyphenated UUIDs and reuse both IDs after a lost reply.
 
 Look in `detail` for `request_conflict`, `artifact_conflict`, `artifact_unavailable`,
-`artifact_in_use` or `upload_expired` on 409. For `upload_incomplete`,
+`artifact_in_use` or `upload_expired` on 409. OpenAPI describes the string
+and structured `detail` forms for the four controls. For `upload_incomplete`,
 `detail.error` names the code and `detail.needed` lists the digest and size
 pairs to retarget. Use a new request ID after expiry. Oversized JSON gets 413,
 invalid input gets 422 and an unavailable service or signer gets 503. A newly

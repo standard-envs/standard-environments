@@ -1991,7 +1991,48 @@ _PACK_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {"description": "Sign-in required"},
     403: {"description": "Requires a session or personal key with push access"},
     404: {"description": "State Pack upload not found, or refinement is not set up"},
-    409: {"description": "Upload conflict, expiry or missing blobs"},
+    409: {
+        "description": "Upload conflict, expiry or missing blobs",
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "required": ["detail"],
+                    "properties": {
+                        "detail": {
+                            "oneOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "required": ["error", "needed"],
+                                    "properties": {
+                                        "error": {"const": "upload_incomplete"},
+                                        "needed": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "required": ["sha256", "bytes"],
+                                                "properties": {
+                                                    "sha256": {
+                                                        "type": "string",
+                                                        "pattern": _REVISION_PATTERN,
+                                                    },
+                                                    "bytes": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            ]
+                        }
+                    },
+                }
+            }
+        },
+    },
     413: {"description": "Upload JSON exceeds 1 MiB"},
     422: {"description": "Invalid upload request"},
     503: {"description": "Refinement or storage unavailable"},

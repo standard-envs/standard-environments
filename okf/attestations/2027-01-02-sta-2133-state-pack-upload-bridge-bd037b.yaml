@@ -46,3 +46,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for State Pack controls, live-events.md, proxy.test.ts and the bridge path. This note depends on the shared event and proxy test files. The in-app documentation persistence body was not re-read."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2133"
+  at: "2027-01-02T01:23:40.579672Z"
+  kind: reread
+  status: pass
+  method: "Compared the new OpenAPI sentence at trace-data.md:1008 with all four 409 definitions in services/api/openapi.json, the shared response map at refinement.py:1990\u20132038 and the runtime projection at refinement_service.py:538\u2013565. Other sections and deployed behavior were outside this read."

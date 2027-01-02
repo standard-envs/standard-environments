@@ -59977,6 +59977,57 @@
             "description": "State Pack upload not found, or refinement is not set up"
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "upload_incomplete"
+                            },
+                            "needed": {
+                              "items": {
+                                "properties": {
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "sha256",
+                                  "bytes"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "needed"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
             "description": "Upload conflict, expiry or missing blobs"
           },
           "413": {
@@ -60064,6 +60115,57 @@
             "description": "State Pack upload not found, or refinement is not set up"
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "upload_incomplete"
+                            },
+                            "needed": {
+                              "items": {
+                                "properties": {
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "sha256",
+                                  "bytes"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "needed"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
             "description": "Upload conflict, expiry or missing blobs"
           },
           "413": {
@@ -60151,6 +60253,57 @@
             "description": "State Pack upload not found, or refinement is not set up"
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "upload_incomplete"
+                            },
+                            "needed": {
+                              "items": {
+                                "properties": {
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "sha256",
+                                  "bytes"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "needed"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
             "description": "Upload conflict, expiry or missing blobs"
           },
           "413": {
@@ -60248,6 +60401,57 @@
             "description": "State Pack upload not found, or refinement is not set up"
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "upload_incomplete"
+                            },
+                            "needed": {
+                              "items": {
+                                "properties": {
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "sha256",
+                                  "bytes"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "needed"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
             "description": "Upload conflict, expiry or missing blobs"
           },
           "413": {
