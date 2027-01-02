@@ -32,7 +32,9 @@ it("keeps the app visible beside the right-docked light-surface reader through r
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
   expect(workspace).not.toHaveAttribute("inert");
-  fireEvent.click(screen.getByRole("button", { name: "Close documentation" }));
+  const closeButton = screen.getByRole("button", { name: "Close documentation" });
+  expect(closeButton).toHaveClass("rounded-full");
+  fireEvent.click(closeButton);
   expect(screen.getByRole("textbox", { name: "Task filter" })).toBe(input);
   expect(input).toHaveValue("unsaved selection");
   expect(screen.getByText("Docs")).toHaveFocus();

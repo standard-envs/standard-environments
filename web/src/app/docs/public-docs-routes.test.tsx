@@ -54,6 +54,9 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     expect(html).not.toContain("settings-admin");
     expect(html.indexOf("Start here")).toBeGreaterThan(-1);
     expect(html.indexOf("Start here")).toBeLessThan(html.indexOf("All guides (30)"));
+    expect(html).toContain("text-balance");
+    expect(html).toContain("text-pretty");
+    expect(html).toMatch(/<a[^>]*rounded-full[^>]*>Read Quickstart<\/a>/);
   });
 
   it("renders public layout navigation for all 30 guides, data-public-guide, and AnalyticsChoicesButton when analytics are configured", /** Check layout sidebar, data-public-guide marker, consent button, and full-load app link. */ () => {
@@ -61,6 +64,8 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     expect(html).toContain('data-public-guide=""');
     expect(html).toContain("Browse all 30 guides");
     expect(html).toContain('href="/docs/quickstart"');
+    expect(html).not.toContain("Quickstart (setup)");
+    expect(html).toMatch(/<a[^>]*rounded-full[^>]*>Open in the app<\/a>/);
     expect(html).toContain('href="/docs/billing"');
     expect(html).toContain('href="/tasks?docs="');
     expect(html).not.toContain("settings-admin");

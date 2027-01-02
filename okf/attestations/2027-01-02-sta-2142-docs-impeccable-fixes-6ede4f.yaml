@@ -1,0 +1,30 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "agent6/sta-2142-docs-impeccable-fixes"
+  at: "2027-01-02T02:45:08.903905Z"
+  kind: reread
+  status: pass
+  method: "Re-read docs-rendering.md in full against the STA-2142 diff: confirmed renderAfterTable stays top-level only in BlockList (docs-blocks.tsx), DocsDock keeps overflow-clip, public docs SSR imports only buttonVariants (cva/clsx/tailwind-merge) with no client/identity/API modules, and docs-reader/docs-code/docs-blocks changes match the rendering architecture. Other sections (Mermaid, media admission, follow-context state machine) outside this diff."
+- note: "okf/adrs/adr-0111-public-guides-from-checked-in-files.md"
+  by: "agent6/sta-2142-docs-impeccable-fixes"
+  at: "2027-01-02T02:45:18.398841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read each ADR and checked the STA-2142 diff against its decisions (public SSR manifest/projection/plain app links and data-public-guide, robots/noindex/sitemap, top-level-only renderAfterTable slot, and right-side xl DocsDock/modal focus return). None of those decisions changed; only heading rank normalization, inline color contrast, coarse-pointer comment visibility, 24px chevrons, container-sized sidebar height, neutral code lights, bold code tabs, buttonVariants pills, Quickstart link dedupe, and text-wrap changed."
+- note: "okf/adrs/adr-0117-app-search-indexing.md"
+  by: "agent6/sta-2142-docs-impeccable-fixes"
+  at: "2027-01-02T02:45:18.398841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read each ADR and checked the STA-2142 diff against its decisions (public SSR manifest/projection/plain app links and data-public-guide, robots/noindex/sitemap, top-level-only renderAfterTable slot, and right-side xl DocsDock/modal focus return). None of those decisions changed; only heading rank normalization, inline color contrast, coarse-pointer comment visibility, 24px chevrons, container-sized sidebar height, neutral code lights, bold code tabs, buttonVariants pills, Quickstart link dedupe, and text-wrap changed."
+- note: "okf/adrs/adr-0122-in-app-docs-table-extensions.md"
+  by: "agent6/sta-2142-docs-impeccable-fixes"
+  at: "2027-01-02T02:45:18.398841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read each ADR and checked the STA-2142 diff against its decisions (public SSR manifest/projection/plain app links and data-public-guide, robots/noindex/sitemap, top-level-only renderAfterTable slot, and right-side xl DocsDock/modal focus return). None of those decisions changed; only heading rank normalization, inline color contrast, coarse-pointer comment visibility, 24px chevrons, container-sized sidebar height, neutral code lights, bold code tabs, buttonVariants pills, Quickstart link dedupe, and text-wrap changed."
+- note: "okf/adrs/adr-0132-persistent-left-navigation.md"
+  by: "agent6/sta-2142-docs-impeccable-fixes"
+  at: "2027-01-02T02:45:18.398841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read each ADR and checked the STA-2142 diff against its decisions (public SSR manifest/projection/plain app links and data-public-guide, robots/noindex/sitemap, top-level-only renderAfterTable slot, and right-side xl DocsDock/modal focus return). None of those decisions changed; only heading rank normalization, inline color contrast, coarse-pointer comment visibility, 24px chevrons, container-sized sidebar height, neutral code lights, bold code tabs, buttonVariants pills, Quickstart link dedupe, and text-wrap changed."

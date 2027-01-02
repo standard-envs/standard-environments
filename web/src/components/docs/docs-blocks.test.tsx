@@ -90,7 +90,7 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(screen.getByRole("columnheader", { name: "Capacity" })).toHaveAttribute("scope", "col");
     expect(screen.getByRole("rowheader", { name: "Pro" })).toHaveAttribute("scope", "row");
     const formatted = screen.getByRole("cell", { name: "Ten runs" });
-    expect(formatted).toHaveStyle({ color: "#2874ad", backgroundColor: "#a9811624", textAlign: "right" });
+    expect(formatted).toHaveStyle({ color: "#2874ad", backgroundColor: "#85640024", textAlign: "right" });
     expect(within(formatted).getByRole("link", { name: "Ten runs" })).toHaveAttribute("href", "/benchmarks");
     expect(formatted.querySelector("em strong")).toHaveTextContent("Ten runs");
     const columns = screen.getByRole("table").querySelectorAll("col");
@@ -222,6 +222,60 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     ] } }]} />);
     expect(screen.getByRole("rowheader", { name: "Next header" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "Next data" })).toBeInTheDocument();
+  });
+
+  it("maps headings without skipping h2 regardless of minimum authored level", /** Keep h2-h4 hierarchy continuous for both level-2 and level-1 seeded guides. */ () => {
+    const view = render(<DocsBlocks blocks={[
+      { id: "s2", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Section" }], children: [
+        { id: "s3", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Nested" }] },
+      ] },
+      { id: "s3b", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Sibling sub" }] },
+    ]} />);
+    expect(view.container.querySelector("#s2 h2")).toHaveTextContent("Section");
+    expect(view.container.querySelector("#s3 h3")).toHaveTextContent("Nested");
+    expect(view.container.querySelector("#s3b h3")).toHaveTextContent("Sibling sub");
+    view.unmount();
+
+    const full = render(<DocsBlocks blocks={[
+      { id: "a1", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Top" }] },
+      { id: "a2", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Mid" }] },
+      { id: "a3", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Low" }] },
+    ]} />);
+    expect(full.container.querySelector("#a1 h2")).toHaveTextContent("Top");
+    expect(full.container.querySelector("#a2 h3")).toHaveTextContent("Mid");
+    expect(full.container.querySelector("#a3 h4")).toHaveTextContent("Low");
+    full.unmount();
+
+    const gapped = render(<DocsBlocks blocks={[
+      { id: "g1", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Overview" }] },
+      { id: "g3", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Details" }] },
+    ]} />);
+    expect(gapped.container.querySelector("#g1 h2")).toHaveTextContent("Overview");
+    expect(gapped.container.querySelector("#g3 h3")).toHaveTextContent("Details");
+  });
+
+  it("renders every inline text color at WCAG AA contrast or better on white", /** Ensure all nine Docs inline text colors pass 4.5:1 on #ffffff. */ () => {
+    /** Compute WCAG relative luminance for a CSS hex or rgb() color string. */
+    function luminance(cssColor: string): number {
+      const hex = cssColor.match(/^#([0-9a-f]{6})$/i);
+      const rgb = hex
+        ? [0, 2, 4].map(/** Parse one hex channel. */ (index) => parseInt(hex[1]!.slice(index, index + 2), 16) / 255)
+        : (cssColor.match(/\d+/g) ?? []).slice(0, 3).map(/** Normalize one RGB channel. */ (value) => Number(value) / 255);
+      const [r, g, b] = rgb.map(/** Linearize an sRGB channel. */ (channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    }
+    const names = ["gray", "brown", "red", "orange", "yellow", "green", "blue", "purple", "pink"];
+    render(<DocsBlocks blocks={[{
+      id: "colors",
+      type: "paragraph",
+      content: names.map(/** Render one inline span per supported text color. */ (name) => ({ type: "text", text: `color-${name}`, styles: { textColor: name } })),
+    }]} />);
+    for (const name of names) {
+      const span = screen.getByText(`color-${name}`);
+      const lum = luminance(getComputedStyle(span).color);
+      const contrast = (1.0 + 0.05) / (lum + 0.05);
+      expect(contrast, `${name} (${getComputedStyle(span).color})`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 

@@ -30,15 +30,7 @@
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #ff5f57;
-}
-
-.lights i:nth-child(2) {
-  background: #febc2e;
-}
-
-.lights i:nth-child(3) {
-  background: #28c840;
+  background: var(--field-border);
 }
 
 .title {
@@ -83,8 +75,10 @@
 .tab {
   flex-shrink: 0;
   padding: 0.3125rem 0.625rem;
-  border-radius: 6px;
+  border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0;
   color: var(--code-dim);
+  font-weight: 700;
 }
 
 .tab:hover {
@@ -92,6 +86,7 @@
 }
 
 .tab[aria-selected="true"] {
+  border-bottom-color: oklch(0.76 0.1 220);
   background: oklch(1 0 0 / 0.1);
   color: var(--code-text);
 }
