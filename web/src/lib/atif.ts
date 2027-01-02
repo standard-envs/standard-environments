@@ -1056,7 +1056,7 @@ function foldEvents(events: readonly AtifV2Event[]): AtifV2Step[] {
       if (said.every(([key]) => key === "metrics" || key === "stop_reason")) {
         // Usage that arrives late belongs to the last agent turn, and opens none of its own.
         // Review, shown invalid: dropping orphan usage matches SDK R9 (consolidation.py:1350-1375).
-        target = current?.fields.source === "agent" ? current : drafts.findLast((draft) => draft.fields.source === "agent");
+        target = current?.fields.source === "agent" ? current : [...drafts].reverse().find((draft) => draft.fields.source === "agent");
         if (said.length === 0 || !target) continue;
       }
     }
