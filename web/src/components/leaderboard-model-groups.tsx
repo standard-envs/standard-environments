@@ -49,7 +49,7 @@ function modelGroupAccessFailure(error: unknown): boolean {
 }
 
 /** Segmented-control button; the pressed state reads from aria-pressed. */
-const SEGMENT = "rounded-[calc(var(--radius)-3px)] px-3 py-1 text-xs font-semibold text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent aria-pressed:bg-accent aria-pressed:text-accent-fg";
+const SEGMENT = "rounded-[calc(var(--radius)-3px)] px-3 py-1 text-xs font-bold text-accent transition-colors focus-visible:outline-2 focus-visible:outline-accent aria-[pressed=false]:hover:underline aria-pressed:bg-accent aria-pressed:text-accent-fg";
 
 /** `canConvert` is true on a published benchmark, whose model-group rounds may become campaigns. */
 type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; canLaunch?: boolean; canConvert?: boolean; isAdmin?: boolean; keepComparisonFocus?: boolean };

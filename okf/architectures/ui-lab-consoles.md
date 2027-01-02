@@ -583,8 +583,8 @@ menu opens all rounds in another four-row scroll region. Individual job details 
 
 The dataset benchmark page and the custom benchmark page render their task rows
 through one component, `components/task-set-table.tsx` (`TaskSetTable`); the
-Open and Fork buttons are its `TaskRowActions`, and the task name and Open both go
-to `/tasks/{id}`. The dataset page offers Fork to a writer on every row. The custom
+Open and Fork actions are its `TaskRowActions`, both on the Action Soft fill, and
+Open is the row link itself. The task name and Open both go to `/tasks/{id}`. The dataset page offers Fork to a writer on every row. The custom
 page offers Open on every member and Fork only where the viewer can write and the
 member read's `can_run` is true, so a View grantee sees no Fork. Each page still loads its
 own rows from its own route and owns its selection, cap, launcher and extra

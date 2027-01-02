@@ -7,7 +7,7 @@ import { ForkOriginChip } from "@/components/fork-origin-chip";
 import { ForkUpdateButton } from "@/components/fork-update";
 import { StateChip } from "@/components/state-chip";
 import { TaskLabel } from "@/components/task-label";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { CorpusTask } from "@/data/dataset-client";
 import type { PersonName } from "@/data/person-names-client";
@@ -99,13 +99,13 @@ export function TaskRowActions({
 }) {
   return (
     <span className="flex gap-1.5">
-      <RowLink href={taskPageHref(task.id)}>
-        <Button size="sm">Open</Button>
+      <RowLink href={taskPageHref(task.id)} className={buttonVariants({ variant: "secondary", size: "sm" })}>
+        Open
       </RowLink>
       {canFork ? (
         <Button
           size="sm"
-          variant="ghost"
+          variant="secondary"
           aria-label={`Fork ${task.org}/${task.name}`}
           onClick={() => onFork(task)}
         >

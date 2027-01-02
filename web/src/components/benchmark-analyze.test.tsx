@@ -1912,10 +1912,10 @@ it("draws a dataset group's delete and its confirm as buttons, the removing ones
   const [, own] = DATASET_GROUPS.groups;
   await user.selectOptions(await screen.findByRole("combobox", { name: "Leaderboard group" }), own.group_id);
   const remove = screen.getByRole("button", { name: "Delete group" });
-  expect(remove).toHaveClass("border", "border-err/50", "bg-err-dim");
+  expect(remove).toHaveClass("bg-danger-soft", "text-danger-soft-foreground");
   await user.click(remove);
-  expect(screen.getByRole("button", { name: `Delete “${own.name}”` })).toHaveClass("border-err/50", "bg-err-dim");
-  expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("border", "border-border");
+  expect(screen.getByRole("button", { name: `Delete “${own.name}”` })).toHaveClass("bg-danger", "text-danger-foreground");
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("bg-transparent", "text-muted");
 });
 
 /** The lineup's chips, by the names of their Remove buttons. */
