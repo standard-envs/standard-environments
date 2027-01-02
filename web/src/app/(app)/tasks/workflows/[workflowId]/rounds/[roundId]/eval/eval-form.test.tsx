@@ -473,7 +473,7 @@ it("checks the edited member, shows its row problem and submits its typed overri
   expect(await within(row).findByText(problem.summary)).toBeVisible();
   fireEvent.change(routing, { target: { value: "*" } });
   await userEvent.click(screen.getByRole("button", { name: "Check team" }));
-  expect(await within(row).findByText("echo ready", { selector: "pre" })).toBeVisible();
+  expect((await within(row).findByText("echo ready", { selector: "pre > code" })).parentElement).toHaveAttribute("data-theme", "dark");
   fireEvent.change(screen.getByLabelText("Starting state"), { target: { value: "opening" } });
   fireEvent.click(screen.getByRole("radio", { name: "Build eval" }));
   expect(screen.queryByRole("group", { name: "Member 1" })).toBeNull();

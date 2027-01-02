@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, X } from "lucide-react";
 import { useState } from "react";
 
+import { TerminalBlock } from "@/components/ui/terminal-block";
 import { Chip } from "@/components/ui/chip";
 import { Failure } from "@/components/workflow-refinement";
 import { type EddBoard, previewEddScaffold, validateEddBoard } from "@/data/edd-client";
@@ -132,7 +133,7 @@ export function EddScaffoldModal({
               ) : null}
             </div>
             {pullCmd ? (
-              <pre className="overflow-x-auto rounded-lg bg-bg px-3 py-2 font-mono text-[12px] text-text"><code>{pullCmd}</code></pre>
+              <TerminalBlock>{pullCmd}</TerminalBlock>
             ) : board ? (
               <>
                 <p className="text-[12px] text-muted">Save this board to the Eval library first to get a revision-pinned CLI pull command.</p>

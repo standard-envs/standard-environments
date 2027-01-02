@@ -34,6 +34,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { TerminalBlock } from "@/components/ui/terminal-block";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import {
@@ -636,11 +637,11 @@ function CredentialRow({
               </summary>
               {/* Unquoted on purpose (review 2026-11-10): a placeholder left in place fails in
                   the shell instead of being sent as the key; names and URLs need no quoting. */}
-              <pre className="mt-1 overflow-x-auto rounded bg-elev p-2 font-mono text-[11px]">
+              <TerminalBlock className="mt-1 text-[11px]">
                 {Object.entries(credential.gatewayEnv)
                   .map(([name, value]) => `export ${name}=${value}`)
                   .join("\n")}
-              </pre>
+              </TerminalBlock>
               <Button size="sm" className="mt-1" data-docs-opens-guide="" onClick={onOpenGuide}>
                 How to call models
               </Button>

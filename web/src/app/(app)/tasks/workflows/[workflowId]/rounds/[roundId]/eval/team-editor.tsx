@@ -3,6 +3,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
+import { TerminalBlock } from "@/components/ui/terminal-block";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   checkEvalTeam,
@@ -286,7 +287,7 @@ function MemberRow({ member, row, problems, command, onEdit, onRemove }: {
           {command.kind === "harness" ? (
             <p>The harness supplies this command.</p>
           ) : (
-            <pre className="whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">{command.command}</pre>
+            <TerminalBlock>{command.command}</TerminalBlock>
           )}
         </div>
       ) : null}
