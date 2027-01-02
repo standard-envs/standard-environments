@@ -1,0 +1,21 @@
+- note: "okf/architectures/harness-library.md"
+  by: "agent6/sta-2168-source-inventory"
+  at: "2027-01-02T08:26:34.804921Z"
+  kind: reread
+  status: pass
+  method: "Read line 69 against packages/ge-core/src/ge_core/harbor/harness_sources.py (ORIGINAL_REPOSITORIES, SOURCE_NOTES, source_description) and packages/ge-core/src/ge_core/harbor/provider_support.py:2712-2723; the rest of the note was not re-read."
+  details: "Maps fabric to NVIDIA/NeMo-Fabric (keeping its execution blocker) and documents archived kimi-cli and nemo-agent successor notes (STA-2168)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent6/sta-2168-source-inventory"
+  at: "2027-01-02T08:26:38.526409Z"
+  kind: reread
+  status: pass
+  method: "Read lines 540-546 against okf/architectures/harbor-fork-chain.md:208 (current pin 61b1e1b2bd14ceb5e29ad49165d976e6804eb564); the rest of the note was not re-read."
+  details: "Replaces stale 'now pins cc4cacec' phrasing with historical note and link to harbor-fork-chain.md (STA-2168)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/sta-2168-source-inventory"
+  at: "2027-01-02T08:26:41.960304Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ran uncut rg over okf/architectures/docs-authoring.md for harnesses.json, fabric, kimi-cli, nemo-agent, NeMo-Fabric, NeMo-Agent-Toolkit, SOURCE_NOTES, source_description, and harnesses-source-archived (exit 1, zero matches). The rest of the note was not read."
+  details: "Dependency-only (STA-2168): added harnesses-source-archived-p block to services/api/src/ge_api/docs_seed/harnesses.json; docs-authoring.md text was not changed."

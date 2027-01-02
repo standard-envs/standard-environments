@@ -540,8 +540,8 @@ STA-377; GE's port is STA-378), moved to `463b2365` (`harbor-patches#127`,
 `1bf9a50b` (`harbor-patches#135`, muse-code on tasks with skills and an allowlist),
 `5dc6e129` (`harbor-patches#136`–`#146`; codex and opencode take Node from nvm alone on glibc),
 `a97c9a32` (`harbor-patches#148`; a folder artifact keeps its own relative symlinks),
-`224266b2` (`harbor-patches#149`; a changing file does not fail collection on the accepted tar warning), and now pins
-`cc4caceca7dcbfc393be3259daa95d1e69bd2b26` (through `harbor-patches#152`; `#150` is the sign-in bullet below). [Harbor fork pin history](harbor-fork-pin-history.md)
+`224266b2` (`harbor-patches#149`; a changing file does not fail collection on the accepted tar warning), and moved to
+`cc4caceca7dcbfc393be3259daa95d1e69bd2b26` (through `harbor-patches#152`; `#150` is the sign-in bullet below); see [Harbor fork chain](harbor-fork-chain.md) for the current pin. [Harbor fork pin history](harbor-fork-pin-history.md)
 holds the error-policy, environment, install-drift, and token-reporting changes (`aider` and
 `mcode` now emit ATIF `trajectory.json` and `AgentContext` usage; `swe-agent`, `hermes`, `vibe`,
 and `openclaw` populate token/cache metrics from `model_stats`, session totals, unified stores,

@@ -463,3 +463,52 @@ async def test_cli_guards_dispose_engine_failure_without_leaking_or_failing_publ
     ]
     assert messages == [("WARNING", "harness catalog engine close failed: OSError")]
     assert all("secret-token" not in msg and "abc" not in msg for _, msg in messages)
+
+
+async def test_rest_and_zero_catalog_parity_for_reconciled_native_harnesses() -> None:
+    """REST /agents/catalog and Zero catalog_row match for reconciled harnesses."""
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi import FastAPI
+
+    from ge_api import deps
+    from ge_api.routers import agents
+
+    app = FastAPI()
+    app.include_router(agents.router)
+    app.dependency_overrides[deps.get_current_user] = lambda: SimpleNamespace(
+        user_id="alice"
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/agents/catalog")
+
+    assert response.status_code == 200
+    rest_by_id = {item["id"]: item for item in response.json()["items"]}
+    built = catalog.harness_catalog()
+    zero_by_id = {
+        row["id"]: row
+        for row in (catalog.catalog_row(n, item) for n, item in enumerate(built.items))
+    }
+
+    for name, terms in {
+        "fabric": ("Browse and download the original project",),
+        "nemo-agent": ("archived", "fabric", "NeMo-Relay"),
+        "kimi-cli": ("archived", "kimi-code"),
+    }.items():
+        rest_item = rest_by_id[name]
+        zero_row = zero_by_id[name]
+        assert rest_item["original_unavailable"] is None
+        assert rest_item["adapter_unavailable"] is None
+        assert zero_row["original_unavailable"] is None
+        assert zero_row["adapter_unavailable"] is None
+        rest_payload = {
+            key: value
+            for key, value in rest_item.items()
+            if key not in {"original_unavailable", "adapter_unavailable"}
+        }
+        assert zero_row["item"] == rest_payload
+        for term in terms:
+            assert term in rest_item["description"], (name, term, rest_item)

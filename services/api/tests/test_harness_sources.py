@@ -89,6 +89,54 @@ def test_library_keeps_every_factory_harness_even_without_original_source():
     assert "your chosen harness" in catalog["acp"].description
 
 
+def test_fabric_maps_to_nemo_fabric_original_and_adapter():
+    """Fabric browses NVIDIA/NeMo-Fabric and keeps its adapter and execution blocker."""
+    from ge_core.harbor.provider_support import (
+        PINNED_HARNESS_PROVIDER_SUPPORT,
+        GateKind,
+    )
+
+    original = source_location("fabric", "original")
+    assert original.kind == "github"
+    assert original.repository == "https://github.com/NVIDIA/NeMo-Fabric"
+    assert original.revision is None
+    assert source_location("fabric", "adapter").kind == "harbor"
+    support = PINNED_HARNESS_PROVIDER_SUPPORT["fabric"]
+    assert support.gate_kind is GateKind.UNDETERMINED
+    assert support.gateway_blocker is not None
+    assert "fabric extra" in support.gateway_blocker
+
+
+def test_archived_native_harnesses_note_successors_and_keep_ids():
+    """Archived repos keep historical IDs and point users to successors."""
+    from ge_api.services.agent_catalog import list_agent_catalog
+    from ge_core.harbor.harness_sources import (
+        ORIGINAL_REPOSITORIES,
+        source_description,
+    )
+
+    catalog = {item.id: item for item in list_agent_catalog().items}
+    expected = {
+        "kimi-cli": (
+            "https://github.com/MoonshotAI/kimi-cli",
+            ("archived", "kimi-code"),
+        ),
+        "nemo-agent": (
+            "https://github.com/NVIDIA/NeMo-Agent-Toolkit",
+            ("archived", "fabric", "NeMo-Relay"),
+        ),
+    }
+    for name, (repository, terms) in expected.items():
+        assert name in ORIGINAL_REPOSITORIES
+        assert name in catalog
+        assert source_location(name, "original").repository == repository
+        description = source_description(name)
+        assert catalog[name].description == description
+        assert "Browse and download the original project" in description
+        for term in terms:
+            assert term in description, (name, term, description)
+
+
 @pytest.mark.parametrize(
     "name", ["pathology-json-agent", "digital-hospital-role-agent"]
 )

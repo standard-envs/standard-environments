@@ -4,7 +4,7 @@
 ORIGINAL_REPOSITORIES: dict[str, str | None] = {
     "pi": "earendil-works/pi",
     "eve": "vercel/eve",
-    "fabric": None,
+    "fabric": "NVIDIA/NeMo-Fabric",
     "opencode": "anomalyco/opencode",
     "opencode-v2": "anomalyco/opencode",
     "kiro-cli": None,
@@ -53,6 +53,14 @@ HARBOR_IMPLEMENTATIONS = frozenset({"oracle", "nop", "terminus-2", "computer-1"}
 
 SOURCE_NOTES = {
     "kiro-cli": "Kiro CLI distributes its own installer; browse the Harbor adapter.",
+    "kimi-cli": (
+        "Upstream MoonshotAI/kimi-cli is archived; keep this ID for history "
+        "and use kimi-code for new runs."
+    ),
+    "nemo-agent": (
+        "Upstream NVIDIA/NeMo-Agent-Toolkit is archived; keep this ID for history, "
+        "and see fabric as an execution alternative or NeMo-Relay for instrumentation."
+    ),
     "acp": "ACP connects to your chosen harness. Its protocol adapter is available.",
     "mcode": "MiniMax Code source is not cataloged. Its Harbor adapter is available.",
     "fx": "fx source is not cataloged here. Its Harbor adapter is available.",
@@ -64,11 +72,13 @@ def source_description(name: str) -> str:
     """Describe source availability independently of model and execution admission."""
     if name in HARBOR_IMPLEMENTATIONS:
         return "Implementation included in Harbor. Browse and download its source."
+    note = SOURCE_NOTES.get(name)
     if ORIGINAL_REPOSITORIES.get(name):
-        return (
+        base = (
             "Browse and download the original project, or inspect its Harbor adapter."
         )
-    return SOURCE_NOTES.get(
-        name,
-        "Original source is not cataloged here. The Harbor adapter is available.",
+        return f"{note} {base}" if note else base
+    return (
+        note
+        or "Original source is not cataloged here. The Harbor adapter is available."
     )
