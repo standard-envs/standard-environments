@@ -1038,3 +1038,61 @@ it("distinguishes legacy list scope when counts omit state-items without fabrica
   const stateItemsPill = within(sectionGroup).getByRole("button", { name: "State items" });
   expect(stateItemsPill).toHaveTextContent(/^State items$/);
 });
+
+it("mounts the State Pack folder upload panel on All and State packs including empty lists while preserving manual items and navigation", async () => {
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      return {
+        body: rawListPage([], {
+          counts: { "eval-plans": 0, edd: 0, "state-packs": 0, "eval-builds": 0, "state-items": 0, total: 0 },
+        }),
+      };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  const user = userEvent.setup();
+  renderLibrary("/tasks?section=eval-library&view=artifacts");
+  expect(await screen.findByText("No saved artifacts yet.")).toBeVisible();
+  expect(screen.getByRole("region", { name: "Upload state pack folder" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Upload manual state items" })).toBeVisible();
+
+  const pills = within(screen.getByRole("group", { name: "Artifact sections" }));
+  await user.click(pills.getByRole("button", { name: /^State packs/ }));
+  expect(await screen.findByText("No saved artifacts match.")).toBeVisible();
+  expect(screen.getByRole("region", { name: "Upload state pack folder" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Upload manual state items" })).not.toBeInTheDocument();
+
+  await user.click(pills.getByRole("button", { name: /^State items/ }));
+  expect(screen.queryByRole("region", { name: "Upload state pack folder" })).not.toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Upload manual state items" })).toBeVisible();
+
+  await user.click(pills.getByRole("button", { name: /^EDD/ }));
+  expect(screen.queryByRole("region", { name: "Upload state pack folder" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Upload manual state items" })).not.toBeInTheDocument();
+});
+
+it("refreshes the saved list live on SSE notices after a State Pack change", async () => {
+  let saved = false;
+  mockBackend((pathname) => {
+    if (pathname === "/refinement/eval-artifacts") {
+      const items = saved ? [rawSummary({ id: "fresh-pack", name: "Fresh Pack" })] : [];
+      return {
+        body: rawListPage(items, {
+          counts: { "eval-plans": 0, edd: 0, "state-packs": items.length, "eval-builds": 0, "state-items": 0, total: items.length },
+        }),
+      };
+    }
+    throw new Error(`unexpected path ${pathname}`);
+  });
+
+  renderLibrary("/tasks?section=eval-library&view=artifacts&artifactSection=state-packs");
+  expect(await screen.findByText("No saved artifacts match.")).toBeVisible();
+  expect(streamSubjects()).toContain(NOTICE);
+
+  saved = true;
+  act(() => {
+    emitChange([NOTICE]);
+  });
+  expect(await screen.findByRole("button", { name: "Fresh Pack" })).toBeVisible();
+});

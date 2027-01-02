@@ -92,8 +92,11 @@ sources:
   - resource: "web/src/app/(app)/tasks/evals-list.tsx"
   - resource: "web/src/app/(app)/tasks/eval-artifacts.tsx"
   - resource: "web/src/app/(app)/tasks/eval-state-items-upload.tsx"
+  - resource: "web/src/app/(app)/tasks/eval-state-pack-upload.tsx"
   - resource: "web/src/app/(app)/tasks/eval-artifact-write.ts"
   - resource: "web/src/data/state-items-client.ts"
+  - resource: "web/src/data/state-pack-client.ts"
+  - resource: "web/src/data/state-pack-hash.worker.ts"
   - resource: "web/src/data/tar-gz.ts"
   - resource: "web/src/app/(app)/tasks/edd/edd-library.tsx"
   - resource: "web/src/app/(app)/tasks/evals/[evalId]/eval-files.tsx"
@@ -148,7 +151,9 @@ covers:
   - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-compare.test.tsx"
   - "web/src/app/(app)/tasks/eval-artifacts.test.tsx"
   - "web/src/app/(app)/tasks/eval-state-items-upload.test.tsx"
+  - "web/src/app/(app)/tasks/eval-state-pack-upload.test.tsx"
   - "web/src/data/state-items-client.test.ts"
+  - "web/src/data/state-pack-client.test.ts"
   - "services/api/tests/test_refinement_status.py"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
   - "services/api/tests/test_trace_uploads.py"
@@ -1062,14 +1067,43 @@ Inside `/tasks?section=eval-library`, `EvalLibrary` (`eval-library.tsx`, STA-207
 **Tasks** as the default view and adds a URL-synced **Saved artifacts** view
 (`view=artifacts`, optional `artifactSection` and `artifact=<section>/<id>`) using two
 buttons whose pressed state identifies the current view. The view is backed by
-`EvalArtifacts` (`eval-artifacts.tsx`), `EvalStateItemsUpload` (`eval-state-items-upload.tsx`,
-STA-2132), `state-items-client.ts` and `refinement-client.ts`. Unfiltered and `All` list reads
+`EvalArtifacts` (`eval-artifacts.tsx`), `EvalStatePackUpload` (`eval-state-pack-upload.tsx`,
+STA-2135), `state-pack-client.ts`, `state-pack-hash.worker.ts`, `EvalStateItemsUpload`
+(`eval-state-items-upload.tsx`, STA-2132), `state-items-client.ts` and `refinement-client.ts`. Unfiltered and `All` list reads
 opt in with `include_sections=state-items`; when a legacy server response omits `counts["state-items"]`,
 the `All` pill renders **All (legacy)** and the **State items** pill omits a count rather than showing zero.
 Section pills show counts when the unfiltered list has data. When a valid `artifactSection` filter is active,
 `selectionForSection` drops a selected artifact from a different section when parsing the
 URL (`parseLibraryUrl`) and clears it in both view state and URL updates (`updateNav`,
 STA-2114); `All` and an invalid `artifactSection` keep the selected artifact.
+
+On **All** and **State packs** (including empty lists), `EvalStatePackUpload` renders a
+complete State Pack folder drop zone and `webkitdirectory` picker labelled **Browse & pull only**.
+Drops capture `webkitGetAsEntry()` handles synchronously and drain all `readEntries` directory
+batches before stripping only the single selected top-level folder segment. Local validation
+refuses `.tar.gz`/`.tgz` archives, ambiguous roots, missing root `state-pack.json`, manifests over
+1 MiB, invalid `schema_version` or pack IDs, `privacy.sanitized !== true`, missing required
+`initial_state/` files (`board.json`, `history.pack`, `initial-state.json`, `shallow`), unsafe or
+case-alias paths, undeclared extra files, missing declared files, inconsistent optional
+`initial_state/manifest.json`, and conflicting duplicate-digest lengths. `hashFileStreaming`
+streams each declared file one at a time via `File.stream()` through `state-pack-hash.worker.ts`
+(using exact-pinned `@noble/hashes` incremental SHA-256 with inline fallback when `Worker` is
+absent) and verifies byte counts and SHA-256 digests before displaying paths, sizes, sanitized
+review, and **Upload state pack**. Uploads post raw `state-pack.json` bytes to
+`/api/ge/refinement/eval-artifacts/state-packs/{pack_id}/uploads?request_id=<UUID>`, request
+just-in-time signed PUT targets only for server-listed `needed` digests (never caching signed
+URLs in React Query), validate exact `https://storage.googleapis.com` origin,
+`/{bucket}/state-pack-uploads/{role}/{upload_id}/{sha256}` path shape, method, size, digest and
+exact 3-header set (`Content-Type`, `x-goog-content-length-range`, `x-goog-if-generation-match`),
+and send `File` bodies with `credentials: "omit"`, `redirect: "error"`, and
+`referrerPolicy: "no-referrer"`. Expired targets refresh on demand; 412 and lost PUT replies are
+treated as ambiguous for `/finalize` verification; `409 upload_incomplete` retargets only missing
+digests; `409 upload_expired` resets the session for **Start new upload**; `409 artifact_conflict`
+offers **Open existing pack**; `422` staged verification failures cancel the session and require
+a new UUID; transient or unreadable finalize replies retain `{requestId, uploadId}` for **Retry upload**;
+and **Cancel** aborts active hashing or transfers and calls `/cancel` (accepting a saved receipt
+if commit won). Successful uploads invalidate owner saved-artifact queries, select
+`{section: "state-packs", id}`, and show a copyable revision-pinned `se eval pull` command.
 
 On **All** and **State items** (including empty lists), `EvalStateItemsUpload` renders a
 drag-and-drop and multi-file upload panel labelled **Browse & pull only** (never runnable or

@@ -30,6 +30,7 @@ import { cn, formatBytes, formatViewerDate, formatViewerTimestamp } from "@/lib/
 
 import { artifactWriteFailure } from "./eval-artifact-write";
 import { EvalStateItemsUpload } from "./eval-state-items-upload";
+import { EvalStatePackUpload } from "./eval-state-pack-upload";
 
 const SECTION_LABELS: Readonly<Record<EvalArtifactSection, string>> = {
   "eval-plans": "Eval plans",
@@ -199,8 +200,11 @@ export function EvalArtifacts({
         <SectionPills section={section} counts={counts} onChange={onSectionChange} />
       </div>
       {deleteNotice ? <p role="status" className="text-xs text-ok">Artifact deleted.</p> : null}
+      {section === undefined || section === "state-packs" ? (
+        <EvalStatePackUpload key={`pack-${userId}`} userId={userId} onSaved={onSelect} />
+      ) : null}
       {section === undefined || section === "state-items" ? (
-        <EvalStateItemsUpload key={userId} userId={userId} onSaved={onSelect} />
+        <EvalStateItemsUpload key={`items-${userId}`} userId={userId} onSaved={onSelect} />
       ) : null}
       {selected ? (
         <ArtifactDetail

@@ -11,7 +11,10 @@ sources:
   - "services/api/src/ge_api/services/refinement_service.py"
   - "services/api/tests/test_refinement_eval_artifacts.py"
   - "web/src/data/state-items-client.ts"
+  - "web/src/data/state-pack-client.ts"
+  - "web/src/data/state-pack-hash.worker.ts"
   - "web/src/app/(app)/tasks/eval-state-items-upload.tsx"
+  - "web/src/app/(app)/tasks/eval-state-pack-upload.tsx"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0121-committed-eval-reads.md"
@@ -28,6 +31,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2124"
   - "https://linear.app/standard-environments/issue/STA-2132"
   - "https://linear.app/standard-environments/issue/STA-2133"
+  - "https://linear.app/standard-environments/issue/STA-2135"
 ---
 
 # ADR-0132: Read and manage Eval library artifacts through the owner's account
@@ -88,6 +92,16 @@ non-executable `artifact.json` gzip tar in the browser, retain the frozen `reque
 and archive bytes across transient retries, and label saved manual items **Browse & pull only**
 (never runnable or automatically sanitized). Distinguish legacy list responses that omit
 `state-items` counts as **All (legacy)** without fabricating a zero count.
+
+Mount the complete State Pack folder drag-and-drop and directory picker panel on **All**
+and **State packs** (including empty states). Strip only the single selected folder root,
+validate `state-pack.json` raw bytes, `initial_state/` and `scenario/` file sets, optional
+`initial_state/manifest.json` consistency, and streaming per-file SHA-256 hashes in a
+dedicated worker before any network transfer. Open the direct upload with raw manifest
+bytes, request just-in-time signed `https://storage.googleapis.com` PUT targets only for
+missing digests without caching signed URLs in React Query, stream `File` bodies with
+`credentials: "omit"` and `redirect: "error"`, finalize and select the returned revision,
+and keep every label **Browse & pull only**.
 
 ## Consequences
 
