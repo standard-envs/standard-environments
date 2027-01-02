@@ -181,24 +181,24 @@ function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[
 
 /** Options the block list hands one block because of its neighbours. */
 type BlockPlacement = { listNumber?: number; step?: boolean; codeHeader?: ReactNode };
-type BlockContext = { onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; revealBlockId?: string; headingBase: number };
+type BlockContext = { onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; revealBlockId?: string; headingRanks: Map<number, 2 | 3 | 4> };
 
-/** Find the smallest authored heading level across a guide so rendered headings never skip h2. */
-function minHeadingLevel(blocks: DocsBlock[]): number {
-  let min = Infinity;
-  /** Walk blocks recursively to record the lowest authored heading level. */
+/** Map distinct authored heading levels to consecutive h2-h4 tags so guides never skip a rank. */
+function headingRanks(blocks: DocsBlock[]): Map<number, 2 | 3 | 4> {
+  const levels = new Set<number>();
+  /** Walk blocks recursively to collect distinct authored heading levels. */
   const walk = (list: DocsBlock[]) => {
     for (const block of list) {
       if (block.type === "heading") {
         const raw = Number(block.props?.level ?? 1);
-        const level = Number.isFinite(raw) && raw >= 1 ? raw : 1;
-        if (level < min) min = level;
+        levels.add(Number.isFinite(raw) && raw >= 1 ? raw : 1);
       }
       if (block.children?.length) walk(block.children);
     }
   };
   walk(blocks);
-  return Number.isFinite(min) ? min : 1;
+  const sorted = [...levels].sort(/** Order heading levels from outermost to deepest. */ (a, b) => a - b);
+  return new Map(sorted.map(/** Assign consecutive h2-h4 ranks. */ (level, index) => [level, Math.min(4, 2 + index) as 2 | 3 | 4]));
 }
 
 /** Read the stored source of a code block. */
@@ -221,7 +221,7 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
   if (block.type === "heading") {
     const raw = Number(block.props?.level ?? 1);
     const level = Number.isFinite(raw) && raw >= 1 ? raw : 1;
-    const tagLevel = Math.min(4, Math.max(2, 2 + (level - context.headingBase)));
+    const tagLevel = context.headingRanks.get(level) ?? 2;
     body = tagLevel === 2 ? <h2 className={styles.h2}>{content}</h2> : tagLevel === 3 ? <h3 className={styles.h3}>{content}</h3> : <h4 className={styles.h3}>{content}</h4>;
   } else if (block.type === "image") {
     const src = docsImageUrl(block.props?.url);
@@ -314,6 +314,6 @@ function BlockList({ blocks, context, renderAfterTable }: { blocks: DocsBlock[];
 
 /** Read-only rendering shared by published pages, previews, and revision history. */
 export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "", revealBlockId, renderAfterTable }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string; revealBlockId?: string; renderAfterTable?: (blockId: string) => ReactNode }) {
-  const headingBase = minHeadingLevel(blocks);
-  return <BlockList blocks={blocks} context={{ onBlockClick, selectedBlockId, idPrefix, revealBlockId, headingBase }} renderAfterTable={renderAfterTable} />;
+  const ranks = headingRanks(blocks);
+  return <BlockList blocks={blocks} context={{ onBlockClick, selectedBlockId, idPrefix, revealBlockId, headingRanks: ranks }} renderAfterTable={renderAfterTable} />;
 }

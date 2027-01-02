@@ -244,6 +244,14 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(full.container.querySelector("#a1 h2")).toHaveTextContent("Top");
     expect(full.container.querySelector("#a2 h3")).toHaveTextContent("Mid");
     expect(full.container.querySelector("#a3 h4")).toHaveTextContent("Low");
+    full.unmount();
+
+    const gapped = render(<DocsBlocks blocks={[
+      { id: "g1", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Overview" }] },
+      { id: "g3", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Details" }] },
+    ]} />);
+    expect(gapped.container.querySelector("#g1 h2")).toHaveTextContent("Overview");
+    expect(gapped.container.querySelector("#g3 h3")).toHaveTextContent("Details");
   });
 
   it("renders every inline text color at WCAG AA contrast or better on white", /** Ensure all nine Docs inline text colors pass 4.5:1 on #ffffff. */ () => {
