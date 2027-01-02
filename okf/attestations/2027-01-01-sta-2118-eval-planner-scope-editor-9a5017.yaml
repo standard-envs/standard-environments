@@ -68,3 +68,17 @@
   status: pass
   method: "Reread the Eval planner passage against the changed scope editor paragraph of the Tasks guide. Did not reread the rest of the note this time."
   details: "The passage still describes the section; no text changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-02T00:30:39.986889Z"
+  kind: reread
+  status: pass
+  method: "Reread the Eval planner passage against the scope editor paragraph of the Tasks guide after it gained the session removal sentence. Did not reread the rest of the note this time."
+  details: "The passage still describes the section; no text changed."
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-02T00:32:33.784950Z"
+  kind: reread
+  status: pass
+  method: "Reread the drag, Apply scope and one-write-at-a-time paragraphs against the Situation field after its label for a removed session changed. Did not reread the rest of the ADR this time."
+  details: "The ADR does not describe the field's labels; no text changed."

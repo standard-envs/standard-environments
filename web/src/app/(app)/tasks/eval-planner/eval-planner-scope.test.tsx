@@ -97,7 +97,6 @@ it("sends only changed fields and tells an unchanged session from a cleared one"
   expect(sent).toEqual({ request_id: expect.any(String), expected_version: 5, goal_text: "", auto_convert: true });
   expect(scopeRequest({ ...noEdits(3), session: null }, 3, "Retry billing")).toHaveProperty("session_id", null);
   expect(scopeRequest({ ...noEdits(3), session: null }, 3, "Retry billing")).not.toHaveProperty("workflow_id");
-  expect(sent).toHaveProperty("goal_text", "");
   expect(countEdits({ ...noEdits(3), goal: "", session: null, separateDb: false })).toBe(3);
 });
 

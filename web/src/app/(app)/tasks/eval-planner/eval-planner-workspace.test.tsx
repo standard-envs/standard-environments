@@ -1391,3 +1391,29 @@ it("offers to infer again only while a saved goal is unchanged", async () => {
   fireEvent.change(goal, { target: { value: "Retry billing" } });
   expect(situation).toHaveDisplayValue(/^Keep current/);
 });
+
+it("says that removing the session resets inferred tracks when no goal is saved", async () => {
+  const profile = { goal_text: "", preset: "trace_or_goal", trace: { id: "trace-0", title: "Old session", cues: [] } };
+  const catalog = { ...CATALOG, scope: { ...CATALOG.scope, presets: [
+    ...CATALOG.scope.presets, { id: "smart_default", title: "Smart Default", summary: "", capabilities: [], separate_migration_db: false },
+  ] } };
+  openScoped("plan", {
+    ["GET " + PLANS + "/shop"]: () => Response.json(scoped(3, [], profile)),
+    "GET /eval-planner/catalog": () => Response.json({ format: 1, catalog }),
+  });
+  const situation = await screen.findByLabelText("Situation");
+  await waitFor(() => expect(situation).toHaveDisplayValue("Keep current (From goal and session)"));
+  press("Remove Old session");
+  expect(situation).toHaveDisplayValue("Reset to Smart Default");
+  fireEvent.change(screen.getByLabelText("Goal"), { target: { value: "Refund twice" } });
+  expect(situation).toHaveDisplayValue("Infer from goal and session");
+});
+
+it("keeps a chosen situation when the session is removed", async () => {
+  openScoped("plan", { ["GET " + PLANS + "/shop"]: () => Response.json(
+    scoped(3, [], { goal_text: "", preset: "rex_delivery", trace: { id: "trace-0", title: "Old session", cues: [] } }),
+  ) });
+  await screen.findByRole("button", { name: "Remove Old session" });
+  press("Remove Old session");
+  await waitFor(() => expect(screen.getByLabelText("Situation")).toHaveDisplayValue("Keep current (Rex Delivery)"));
+});

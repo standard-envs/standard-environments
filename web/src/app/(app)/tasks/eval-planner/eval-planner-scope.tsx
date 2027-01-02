@@ -354,7 +354,11 @@ export function ScopeEditor({ userId, scope }: { userId: string; scope: EvalPlan
   const infers = (edits.goal !== undefined || edits.session !== undefined) && (goal.trim() !== "" || !!edits.session);
   const canInfer = !infers && goal.trim() !== "";
   const current = presets.find((preset) => preset.id === saved.preset)?.title ?? DERIVED_PRESETS.get(saved.preset) ?? saved.preset;
-  const keep = current ? `Keep current (${current})` : "Keep current";
+  let keep = current ? `Keep current (${current})` : "Keep current";
+  // Shown once no goal or session is left to infer from: the service then replaces inferred tracks with its default.
+  if (edits.session === null && saved.preset === "trace_or_goal") {
+    keep = `Reset to ${presets.find((preset) => preset.id === "smart_default")?.title ?? "default"}`;
+  }
   let picked: string = edits.preset ?? "";
   if (edits.capabilities) picked = "custom";
   else if (canInfer && edits.infer) picked = "infer";
