@@ -73,6 +73,9 @@
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
   /* HeroUI's modal and drawer read this from its base.css, which we leave out because it recolors every border. */
   --z-index-overlay: 100000;
+  /* The EDD whiteboard's sticky note: yellow paper and its edge, the same in both themes. */
+  --note-paper: #fef9c3;
+  --note-edge: #ca8a04;
 }
 
 [data-theme="dark"] {

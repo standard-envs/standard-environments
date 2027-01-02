@@ -126,13 +126,12 @@
 
 /* A sticky note is yellow paper with ink text in both themes. */
 .edd-node.kind-sticky_note {
-  --edd-kind: #ca8a04;
-  background: #fef9c3;
-  color: #18181b;
+  --edd-kind: var(--note-edge);
+  background: var(--note-paper);
 }
 
 .edd-node.kind-sticky_note:not(.selected, .wire-source) {
-  border-color: #ca8a04;
+  border-color: var(--note-edge);
 }
 
 .edd-node-bar {

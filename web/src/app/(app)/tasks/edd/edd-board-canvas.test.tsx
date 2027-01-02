@@ -46,7 +46,7 @@ describe("EDD node card", () => {
     expect(card.queryByText("Planned")).not.toBeInTheDocument();
   });
 
-  it("offers Wire and Remove only to a writer, and holds them while the board saves", () => {
+  it("hands Wire and Remove the card's node id", () => {
     const onWire = vi.fn();
     const onDelete = vi.fn();
     const card = renderCard({}, { onWire, onDelete });
@@ -68,6 +68,7 @@ describe("EDD node card", () => {
 });
 
 describe("smart wiring", () => {
+  /** A node as the wiring rule reads it, named after its kind. */
   const node = (kind: string) => ({ id: kind, kind });
   const board: EddBoard = {
     id: "b", name: "B", schema_version: 1, architecture: { agent_pattern: "react_loop", framework: "langgraph" },

@@ -29,8 +29,11 @@ export const edgeLabel = (kind: string): string => WIRE_KINDS.find((item) => ite
 export function resolveSmartEdge(
   from: { id: string; kind: string }, to: { id: string; kind: string }, requested: string,
 ): { source: string; target: string; kind: string } {
+  /** The wire as the person drew it. */
   const drawn = (kind: string) => ({ source: from.id, target: to.id, kind });
+  /** The wire turned round, from the agent to its worker or service. */
   const flipped = (kind: string) => ({ source: to.id, target: from.id, kind });
+  /** Whether a node kind is an agent or one of its workers. */
   const isAgent = (kind: string) => PRIMARY_AGENT_KINDS.has(kind) || SUBAGENT_KINDS.has(kind);
   if (requested !== "auto") return drawn(requested);
   if (SUBAGENT_KINDS.has(from.kind) && PRIMARY_AGENT_KINDS.has(to.kind)) return flipped("delegates_to");
@@ -38,6 +41,8 @@ export function resolveSmartEdge(
   if (passive && isAgent(to.kind)) return flipped(passive);
   if (from.kind === "alert_trigger") return drawn("triggers");
   if (isAgent(from.kind) && SUBAGENT_KINDS.has(to.kind)) return drawn("delegates_to");
+  // Review finding, invalid: the local planner checks the target before the note, so a note wired onto
+  // a store or blueprint takes that target's kind; this port keeps its order.
   if (to.kind === "data_store") return drawn("reads_writes");
   if (to.kind === "template_blueprint") return drawn("reuses_from");
   if (from.kind === "sticky_note" || to.kind === "sticky_note") return drawn("annotates");
