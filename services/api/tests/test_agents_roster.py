@@ -1937,6 +1937,22 @@ def test_harbors_gemini_provider_is_our_google_credential_provider() -> None:
     assert by_name["gemini-cli"].credential_provider is CredentialProvider.GOOGLE
 
 
+@pytest.mark.parametrize("name", ["copilot-sdk", "deepseek-harness", "zcode"])
+def test_a_harness_our_row_blocks_takes_no_saved_key(name: str) -> None:
+    """Harbor's default provider (zcode's is OpenAI) never opens a harness whose row
+    accepts none; one whose row accepts it keeps its own key."""
+    from ge_api.adapters.harbor_roster import (
+        credential_requirement_for_agent,
+        load_native_agent_definitions,
+    )
+
+    definitions = {item.name: item for item in load_native_agent_definitions()}
+
+    assert credential_requirement_for_agent(name, definitions=definitions) is None
+    assert definitions["gemini-cli"].credential_provider is CredentialProvider.GOOGLE
+    assert definitions["cursor-cli"].credential_provider is CredentialProvider.CURSOR
+
+
 def test_an_annotated_provider_outranks_the_default_harbor_declares() -> None:
     """Harbor 0.25 declares `gemini` for agy; ours is its own sign-in provider."""
     from ge_api.adapters import harbor_roster

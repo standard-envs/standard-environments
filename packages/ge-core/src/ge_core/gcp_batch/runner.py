@@ -754,14 +754,15 @@ def _task_direct_ar_targets(
         env_table = raw.get("environment")
         declared_env = env_table.get("env") if isinstance(env_table, Mapping) else None
         if isinstance(declared_env, Mapping) and declared_env:
-            task_env = dict(child_env)
+            task_env = {}
             for k, v in declared_env.items():
                 if not isinstance(k, str) or not k or not isinstance(v, str):
                     continue
                 resolved_val = _resolve_compose_image_interpolation(v, child_env)
                 task_env[k] = "1" if _credential_bearing(resolved_val) else resolved_val
-            # Match GuardedDockerEnvironment._compose_env_vars: service_env wins last.
-            task_env.update(overlay_env)
+            # Match GuardedDockerEnvironment._compose_process_env: Harbor's process wins
+            # over the task's own values, and service_env wins last.
+            task_env.update(default_env)
     for compose_path in compose_paths:
         if compose_path in seen_paths:
             continue

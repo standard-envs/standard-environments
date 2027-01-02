@@ -59,7 +59,8 @@ Agents, Images, Files for the grader and Keys.
 - **A key is judged where it is named.** A saved token that `[verifier.env]` names goes to
   the grader alone; one that `[environment.env]` names with no default goes into Harbor's
   own process, which Compose reads too. So one name can be saved in one place and missing
-  in another, and a Missing line says where.
+  in another, and a Missing line says where. When that process and `[environment.env]` both
+  hold a name, Compose uses the process's value (since the Harbor 0.32 pin).
 - **Key state is the reader's own.** "Saved" and "missing" come from the Credentials of the
   person asking, after checking task-secret lineage admission for declared `TASK_SECRETS`
   names (such as `HF_TOKEN`). Stored sheets (`GET /tasks/{task_id}/start-sheet` and upload

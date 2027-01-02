@@ -206,11 +206,11 @@ def _requirement_name(spec: str) -> str | None:
 
 #: The Harbor release the provider table, scaffold stamp and quality checks assume;
 #: here, not in provider_support, so the worker's workflow sandbox can import it.
-HARBOR_PINNED_VERSION = "0.28.0"
+HARBOR_PINNED_VERSION = "0.32.0"
 
 
 def pinned_harbor_version() -> str:
-    """The installed Harbor release, e.g. `"0.28.0"`, that task scaffolds and datasets
+    """The installed Harbor release, e.g. `"0.32.0"`, that task scaffolds and datasets
     stamp; raises when Harbor is absent, since a stamp nothing verified is worse."""
     try:
         return version("harbor")

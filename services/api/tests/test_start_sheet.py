@@ -634,6 +634,22 @@ async def test_a_value_the_task_sets_itself_is_not_missing_in_compose(tmp_path) 
     }
 
 
+async def test_a_saved_value_beats_the_tasks_blank_one_in_compose(
+    tmp_path, catalog
+) -> None:
+    """Harbor 0.32 keeps its process's value over the same `[environment.env]` key."""
+    compose = (
+        "services:\n  api:\n    image: a:1\n    environment:\n"
+        "      A: ${HF_TOKEN:?say}\n"
+    )
+    toml = '[environment.env]\nHUB_LOGIN = "${HF_TOKEN}"\nHF_TOKEN = ""\n'
+    catalog.saved["author"] = [_token()]
+
+    lines = await _sheet(_composed(tmp_path, compose, toml=toml))
+
+    assert _key_lines(lines) == {"Saved": "HF_TOKEN"}
+
+
 async def test_a_judge_key_is_the_runs_only_for_the_grader_and_compose(
     tmp_path,
 ) -> None:

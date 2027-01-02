@@ -377,7 +377,8 @@ def test_effort_must_match_catalog_and_cli(effort):
         ("codex", "sol", None, None),
         ("codex", "sol", "low", "low"),
         ("codex", "sol", "xhigh", "xhigh"),
-        ("codex", "sol", "ultra", None),
+        ("codex", "sol", "ultra", "ultra"),
+        ("pi", "sol", "ultra", None),
         ("codex", "sol-low", None, "low"),
         ("codex", "sol-low", "high", "high"),
         ("pi", "sol", "bogus", None),
@@ -390,6 +391,7 @@ def test_effort_must_match_catalog_and_cli(effort):
         "none named",
         "listed",
         "unlisted, taken by the CLI",
+        "listed, taken by Harbor since 0.32",
         "listed, not taken by Harbor",
         "in the name",
         "in the name and the command",
@@ -883,6 +885,7 @@ def test_the_harnesses_no_saved_credential_runs():
         *("oracle", "nop", "acp", "cortex-code", "rovodev-cli", "langgraph"),
         *("devin", "eve", "fabric", "kiro-cli", "code-puppy", "fx-dev", "strands"),
         "fx",
+        *("copilot-sdk", "deepseek-harness", "zcode"),
     }
 
 

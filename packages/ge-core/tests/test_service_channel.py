@@ -173,7 +173,9 @@ async def test_the_runner_gives_the_supervisor_the_path_and_never_the_values(
     assert _CLAUDE not in json.dumps(seen["env"])
 
 
-def _environment(tmp_path: Path, compose: str) -> GuardedDockerEnvironment:
+def _environment(
+    tmp_path: Path, compose: str, task_env: dict[str, str] | None = None
+) -> GuardedDockerEnvironment:
     """A guarded environment over an authored Compose file, as a lane builds it."""
     root = source_task(tmp_path / "task")
     directory = root / "environment"
@@ -185,7 +187,7 @@ def _environment(tmp_path: Path, compose: str) -> GuardedDockerEnvironment:
         environment_name="service-channel",
         session_id="service-channel",
         trial_paths=trial,
-        task_env_config=EnvironmentConfig(),
+        task_env_config=EnvironmentConfig(env=task_env or {}),
     )
 
 
@@ -199,9 +201,32 @@ def test_compose_env_has_the_service_channel_and_main_exec_env_does_not(
     monkeypatch.setenv(SERVICE_CHANNEL_PATH_ENV, str(channel))
 
     env = _environment(tmp_path, "services:\n  main:\n    build: .\n")
+    _, compose_env, _ = env._docker_compose_invocation(["config"])
 
-    assert env._compose_env_vars()["CLAUDE_CODE_OAUTH_TOKEN"] == _CLAUDE
+    assert compose_env["CLAUDE_CODE_OAUTH_TOKEN"] == _CLAUDE
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in env._persistent_env
+
+
+def test_the_judge_beats_a_task_value_and_stays_out_of_argv_and_the_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compose gets the run's judge from its process alone, whatever the task sets."""
+    channel = tmp_path / "service-channel.json"
+    channel.write_text(json.dumps(_payload()))
+    channel.chmod(0o600)
+    monkeypatch.setenv(SERVICE_CHANNEL_PATH_ENV, str(channel))
+
+    env = _environment(
+        tmp_path,
+        "services:\n  main:\n    build: .\n",
+        {"CLAUDE_CODE_OAUTH_TOKEN": "from-the-task", "TASK_FLAG": "on"},
+    )
+    argv, compose_env, _ = env._docker_compose_invocation(["config"])
+    env_file = Path(argv[argv.index("--env-file") + 1]).read_text()
+
+    assert compose_env["CLAUDE_CODE_OAUTH_TOKEN"] == _CLAUDE
+    assert env_file == "TASK_FLAG='on'\n"
+    assert _CLAUDE not in " ".join(argv)
 
 
 def test_no_service_channel_leaves_compose_env_as_harbor_built_it(
@@ -212,7 +237,7 @@ def test_no_service_channel_leaves_compose_env_as_harbor_built_it(
 
     env = _environment(tmp_path, "services:\n  main:\n    build: .\n")
 
-    assert env._compose_env_vars() == DockerEnvironment._compose_env_vars(env)
+    assert env._compose_process_env() == DockerEnvironment._compose_process_env(env)
 
 
 def test_a_private_judge_network_is_accepted(tmp_path: Path) -> None:

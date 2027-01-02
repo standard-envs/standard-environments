@@ -783,10 +783,12 @@ def _verifier_uses(
 
 def _compose_uses(uses: _Uses, tables: _Tables, process: Mapping[str, str]) -> None:
     """The secrets environment/docker-compose.yaml names, looked up as launch does: the
-    process, then `[environment.env]`'s keys, then the judge's names."""
-    known = dict(process)
-    for key, value in tables.environment.items():
-        known[key] = _resolve_compose_image_interpolation(value, process)
+    judge's names, then the process, then `[environment.env]`'s keys."""
+    known = {
+        key: _resolve_compose_image_interpolation(value, process)
+        for key, value in tables.environment.items()
+    }
+    known.update(process)
 
     def report(var: str, operator: str | None) -> None:
         """Place one name Compose looks up."""

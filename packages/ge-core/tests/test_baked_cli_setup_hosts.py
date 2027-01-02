@@ -107,7 +107,14 @@ def _render_job(
 def test_supports_baked_cli_skip_derives_exact_pinned_harbor_set() -> None:
     """AST inspection over pinned Harbor derives agents with an install skip guard."""
     supported = {name for name in AgentName.values() if supports_baked_cli_skip(name)}
-    assert supported == {"claude-code", "codex", "kiro-cli", "opencode", "opencode-v2"}
+    assert supported == {
+        "claude-code",
+        "codex",
+        "deepseek-harness",
+        "kiro-cli",
+        "opencode",
+        "opencode-v2",
+    }
     assert supports_baked_cli_skip("not-a-real-harness") is False
 
 

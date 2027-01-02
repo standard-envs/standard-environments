@@ -1028,7 +1028,7 @@ def test_cli_guide_gives_both_install_commands_and_keeps_checkout_setup():
     )
     check = _inline(_block("cli", "cli-install-check")["content"])
     assert "se --help" in check
-    assert "se task init" in check and "pip" in check and "Harbor 0.28.0" in check
+    assert "se task init" in check and "pip" in check and "Harbor 0.32.0" in check
     checkout = _inline(_block("cli", "cli-checkout")["content"])
     assert "checkout" in checkout and "clone" in checkout
     assert f"Python {floor}" in install

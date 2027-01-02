@@ -335,6 +335,20 @@ wheels = [
 ]
 
 [[package]]
+name = "atif"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/d2/eb43747207f40fff5862d02aeb47d658b9fa66d9a1e28f505893aea1e8df/atif-2.0.0.tar.gz", hash = "sha256:20c75b375062c4870c962161438e981ef81c2188bff2208c3bdce73d8fe2ff90", size = 418008, upload-time = "2026-12-18T17:23:35.145Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/04/07/81cbfc5d0940cb7079c12c0e0995d70fe5876d17d89549a6315b3c379e1c/atif-2.0.0-py3-none-any.whl", hash = "sha256:23a8a81d64e5ccab7b96f95e351f4314931f677e034202f04c741ba3528309e2", size = 511047, upload-time = "2026-12-18T17:23:34.09Z" },
+]
+
+[package.optional-dependencies]
+pydantic = [
+    { name = "pydantic" },
+]
+
+[[package]]
 name = "attrs"
 version = "26.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1664,8 +1678,8 @@ requires-dist = [
     { name = "google-cloud-secret-manager", specifier = "==2.34.0" },
     { name = "google-cloud-storage", specifier = "==3.18.2" },
     { name = "google-crc32c", specifier = "==1.9.1" },
-    { name = "harbor", extras = ["dspy"], git = "https://github.com/standard-envs/harbor-patches?rev=61b1e1b2bd14ceb5e29ad49165d976e6804eb564" },
-    { name = "harbor-rewardkit", git = "https://github.com/standard-envs/harbor-patches?subdirectory=packages%2Frewardkit&rev=61b1e1b2bd14ceb5e29ad49165d976e6804eb564" },
+    { name = "harbor", extras = ["dspy"], git = "https://github.com/standard-envs/harbor-patches?rev=9d35ad55e0408c1c8e9632e033050d95f2a9a240" },
+    { name = "harbor-rewardkit", git = "https://github.com/standard-envs/harbor-patches?subdirectory=packages%2Frewardkit&rev=9d35ad55e0408c1c8e9632e033050d95f2a9a240" },
     { name = "httpx", specifier = "==0.29.0" },
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "langchain-anthropic", marker = "extra == 'langgraph-runner'", specifier = "==1.9.2" },
@@ -1751,7 +1765,7 @@ requires-dist = [
     { name = "duckdb", marker = "extra == 'database'", specifier = "==1.5.5" },
     { name = "ge-core", editable = "packages/ge-core" },
     { name = "ge-criteria", extras = ["spreadsheet", "documents", "database", "structured"], marker = "extra == 'all'", editable = "packages/ge-criteria" },
-    { name = "harbor-rewardkit", git = "https://github.com/standard-envs/harbor-patches?subdirectory=packages%2Frewardkit&rev=61b1e1b2bd14ceb5e29ad49165d976e6804eb564" },
+    { name = "harbor-rewardkit", git = "https://github.com/standard-envs/harbor-patches?subdirectory=packages%2Frewardkit&rev=9d35ad55e0408c1c8e9632e033050d95f2a9a240" },
     { name = "icalendar", marker = "extra == 'structured'", specifier = "==7.3.3" },
     { name = "jsonpath-ng", marker = "extra == 'structured'", specifier = "==1.18.0" },
     { name = "jsonschema", marker = "extra == 'structured'", specifier = "==4.26.0" },
@@ -2407,9 +2421,10 @@ wheels = [
 
 [[package]]
 name = "harbor"
-version = "0.28.0"
-source = { git = "https://github.com/standard-envs/harbor-patches?rev=61b1e1b2bd14ceb5e29ad49165d976e6804eb564#61b1e1b2bd14ceb5e29ad49165d976e6804eb564" }
+version = "0.32.0"
+source = { git = "https://github.com/standard-envs/harbor-patches?rev=9d35ad55e0408c1c8e9632e033050d95f2a9a240#9d35ad55e0408c1c8e9632e033050d95f2a9a240" }
 dependencies = [
+    { name = "atif", extra = ["pydantic"] },
     { name = "certifi" },
     { name = "cryptography" },
     { name = "dirhash" },
@@ -2446,7 +2461,7 @@ dspy = [
 
 [[package]]
 name = "harbor-framework-client"
-version = "0.3.0"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -2454,9 +2469,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/66/75/9596f4dcd598c31c1e5dff8f3773b21610d12e9530cc40d577f81b3bac8f/harbor_framework_client-0.3.0.tar.gz", hash = "sha256:da4effeb230943d26725d735afeb8c83c0fdf78ea458f3031f0bb56c3277dff0", size = 258772, upload-time = "2026-11-21T01:24:22.095Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/aa/89/74fb75d6facae6061d6e88c6e71371f4db9f02a9fd595b54f615d5a432b4/harbor_framework_client-0.11.0.tar.gz", hash = "sha256:8d284b68b719ed60fdaa506cf76647962b79efcf1f83f9e7e99eac21698fd4c1", size = 313904, upload-time = "2026-12-16T01:33:37.22Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cf/be/9f1ccfd2451f3fc192b991aa0e2e08f69103b5ce5ca82318703528baef16/harbor_framework_client-0.3.0-py3-none-any.whl", hash = "sha256:c04e2b384edde07b6aba481103c02bbe138845b2a4be49dd4ad1b8fbcb4659cb", size = 396151, upload-time = "2026-11-21T01:24:20.5Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/67/da5ba21339623ccff47ecaf82c5934792e710ab99f6a9825fca226f101d3/harbor_framework_client-0.11.0-py3-none-any.whl", hash = "sha256:8689bab1fd3b334dae3e37989bdd19a4c9bd2549c7770baed991099b88e95d08", size = 527268, upload-time = "2026-12-16T01:33:35.538Z" },
 ]
 
 [package.optional-dependencies]
@@ -2467,7 +2482,7 @@ tus = [
 [[package]]
 name = "harbor-rewardkit"
 version = "0.2.4"
-source = { git = "https://github.com/standard-envs/harbor-patches?subdirectory=packages%2Frewardkit&rev=61b1e1b2bd14ceb5e29ad49165d976e6804eb564#61b1e1b2bd14ceb5e29ad49165d976e6804eb564" }
+source = { git = "https://github.com/standard-envs/harbor-patches?subdirectory=packages%2Frewardkit&rev=9d35ad55e0408c1c8e9632e033050d95f2a9a240#9d35ad55e0408c1c8e9632e033050d95f2a9a240" }
 dependencies = [
     { name = "litellm" },
 ]

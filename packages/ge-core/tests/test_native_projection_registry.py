@@ -171,6 +171,8 @@ def test_every_agent_txt_harness_projects_through_a_projector() -> None:
         ("nemo-agent", "nemo-agent-output.txt"),
         ("mcode", "mcode.jsonl"),
         ("deerflow", "deerflow.jsonl"),
+        ("deepseek-harness", "dsh-events.jsonl"),
+        ("zcode", "zcode.jsonl"),
     ],
 )
 def test_rows_name_the_log_file_the_cli_actually_writes(name: str, log_file: str):

@@ -3085,6 +3085,27 @@ def test_task_direct_ar_targets_preserves_service_channel_precedence(
     }
 
 
+def test_task_direct_ar_targets_keeps_a_host_value_over_the_tasks(
+    tmp_path: Path,
+) -> None:
+    """Harbor 0.32 hands Compose the host's value of a name `[environment.env]` sets."""
+    from ge_core.gcp_batch.runner import _task_direct_ar_refs
+
+    host_ref = "us-east1-docker.pkg.dev/p/r/host@sha256:" + "a" * 64
+    task_ref = "us-west1-docker.pkg.dev/p/r/task@sha256:" + "b" * 64
+    (tmp_path / "task.toml").write_text(
+        f'[environment.env]\nSHARED = "{task_ref}"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "environment" / "docker-compose.yaml").write_text(
+        "services:\n  sim:\n    image: ${SHARED}\n", encoding="utf-8"
+    )
+
+    assert _task_direct_ar_refs(tmp_path, env={"SHARED": host_ref}) == {host_ref}
+    assert _task_direct_ar_refs(tmp_path, env={}) == {task_ref}
+
+
 def test_task_direct_ar_targets_follows_executed_build_roles(
     tmp_path: Path,
 ) -> None:

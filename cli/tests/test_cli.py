@@ -693,7 +693,7 @@ def test_doctor_reports_module_drift_even_when_the_binary_is_absent(monkeypatch)
 
 _UNVERIFIED = (
     "ge-core is not installed, so the pinned Harbor fork's commit cannot be verified; "
-    "se supports Harbor 0.28.0, and "
+    "se supports Harbor 0.32.0, and "
 )
 _FROM_CHECKOUT = ". Run se from a checkout, whose `uv sync` installs the pinned fork"
 
@@ -702,14 +702,14 @@ _FROM_CHECKOUT = ". Run se from a checkout, whose `uv sync` installs the pinned 
     ("importable", "reported", "found"),
     [
         (
-            "0.28.0",
-            "0.28.0",
-            "se's Python environment and the binary at /bin/harbor report 0.28.0, "
+            "0.32.0",
+            "0.32.0",
+            "se's Python environment and the binary at /bin/harbor report 0.32.0, "
             "as upstream Harbor does too",
         ),
-        ("0.28.0", "0.27.0", "the binary at /bin/harbor reports 0.27.0"),
-        (None, "0.28.0", "se's Python environment has no harbor"),
-        ("0.27.0", "0.28.0", "se's Python environment has harbor 0.27.0"),
+        ("0.32.0", "0.27.0", "the binary at /bin/harbor reports 0.27.0"),
+        (None, "0.32.0", "se's Python environment has no harbor"),
+        ("0.27.0", "0.32.0", "se's Python environment has harbor 0.27.0"),
         (None, None, "se's Python environment has no harbor; no harbor is on PATH"),
     ],
 )
@@ -772,7 +772,7 @@ def test_task_init_without_harbor_says_what_to_install(
     )
 
     assert result.exit_code == 2
-    assert "install Harbor 0.28.0" in result.output
+    assert "install Harbor 0.32.0" in result.output
     assert "ge-core" not in result.output
     assert not (tmp_path / "demo").exists()
 

@@ -2770,6 +2770,50 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
         ),
         _row(
+            "copilot-sdk",
+            "harbor.agents.installed.copilot_sdk",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            _UNDETERMINED_NOTE,
+            gateway_evidence=(
+                '("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")',
+                'env["COPILOT_GITHUB_TOKEN"] = token',
+            ),
+            gateway_blocker=(
+                "New in 0.29. copilot-sdk signs in with a GitHub token only; Harbor's "
+                "adapter hands the SDK no other endpoint or key."
+            ),
+        ),
+        _row(
+            "deepseek-harness",
+            "harbor.agents.installed.deepseek_harness",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            _UNDETERMINED_NOTE,
+            gateway_evidence=(
+                'api_key_destination_names={"default": "DSH_HARBOR_API_KEY"},',
+            ),
+            gateway_blocker=(
+                "New in 0.29. deepseek-harness takes an endpoint and a key, but no "
+                "gateway trial has proven its route yet."
+            ),
+        ),
+        _row(
+            "zcode",
+            "harbor.agents.installed.zcode",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            _UNDETERMINED_NOTE,
+            gateway_evidence=(
+                '"apiKey": connection.api_key,',
+                '"baseUrl": endpoint,',
+            ),
+            gateway_blocker=(
+                "New in 0.29. zcode takes an endpoint and a key, but no gateway trial "
+                "has proven its route yet."
+            ),
+        ),
+        _row(
             "code-puppy",
             "harbor.agents.installed.code_puppy",
             GateKind.PROVIDER_MAPPING_KEYS,

@@ -32,7 +32,9 @@ _GATE_AGENTS = {"nop", "oracle"}
 #: unproven ones; refused at launch on on-demand tasks until `REVIEWED_HOSTS` has a row.
 OPAQUE = {
     "acp",
+    "copilot-sdk",
     "cortex-code",
+    "deepseek-harness",
     "devin",
     "eve",
     "fabric",
@@ -40,6 +42,7 @@ OPAQUE = {
     "langgraph",
     "rovodev-cli",
     "strands",
+    "zcode",
 }
 OFFERED = sorted(
     {name.value for name in AgentFactory._AGENT_MAP}
