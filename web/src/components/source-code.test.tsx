@@ -3,6 +3,11 @@ import { expect, it, vi } from "vitest";
 import hljs from "highlight.js/lib/core";
 import { SourceCode } from "./source-code";
 
+it("gives the named source scroller a keyboard stop", () => {
+  const { getByRole } = render(<SourceCode content="first line" path="tests/run.py" />);
+  expect(getByRole("region", { name: "Source of tests/run.py" })).toHaveAttribute("tabindex", "0");
+});
+
 it("keeps the sticky gutter on the source panel surface", () => {
   const { getByText } = render(<SourceCode content="first" path="example.txt" />);
   expect(getByText("1").parentElement).toHaveClass("sticky", "bg-panel", "border-r", "border-border");

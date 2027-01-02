@@ -31,6 +31,8 @@ describe("FileTree", () => {
 
     const [header, ...entries] = screen.getAllByRole("row");
     expect(header).toHaveClass("border-b", "border-border-soft");
+    expect(within(header).getByRole("columnheader", { name: "Size" })).toHaveClass("text-right");
+    expect(within(header).getByRole("columnheader", { name: "File" })).not.toHaveClass("text-right");
     for (const entry of entries) {
       expect(entry).toHaveClass("hover:bg-elev");
       expect(entry).not.toHaveClass("border-b");
@@ -123,7 +125,7 @@ describe("FileTree", () => {
       />,
     );
     expect(screen.getByRole("columnheader", { name: "Folder" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Action" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Action" })).toHaveClass("text-right");
     expect(screen.getByText("1 directory")).toBeInTheDocument();
     expect(screen.queryByText(/0 files/)).toBeNull();
     expect(screen.queryByText(/0 B/)).toBeNull();

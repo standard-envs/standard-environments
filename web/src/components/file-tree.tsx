@@ -114,8 +114,8 @@ export function FileTree({
       <table className="w-full border-collapse text-[12.5px]">
         <thead>
           <tr className="border-b border-border-soft text-left">
-            {(compact ? (foldersOnly ? ["Folder", "Action"] : ["File", "Size"]) : ["Path", "Mode", "Size", "Digest"]).map((heading) => (
-              <th key={heading} className="section-label px-3.5 py-2 font-semibold">
+            {(compact ? (foldersOnly ? ["Folder", "Action"] : ["File", "Size"]) : ["Path", "Mode", "Size", "Digest"]).map((heading, index) => (
+              <th key={heading} className={`section-label px-3.5 py-2 font-semibold${compact && index === 1 ? " text-right" : ""}`}>
                 {heading}
               </th>
             ))}

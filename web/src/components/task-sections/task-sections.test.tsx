@@ -307,6 +307,10 @@ describe("TaskFiles", () => {
     await waitFor(() => expect(screen.getByLabelText("Preview instruction.md")).toHaveTextContent("Reconcile every ledger entry."));
     const preview = screen.getByLabelText("Preview instruction.md");
     expect(preview.parentElement).toHaveClass("bg-panel", "border-border");
+    expect(preview).toHaveClass("lg:border-l", "border-border");
+    const rail = preview.parentElement?.querySelector("aside");
+    expect(rail).toHaveClass("border-b", "lg:border-b-0");
+    expect(rail).not.toHaveClass("lg:border-r");
     expect(within(preview).getByRole("button", { name: "Copy" }).parentElement).toHaveClass("border-b", "border-border");
     expect(within(preview).getByRole("button", { name: "Copy" })).toHaveClass("border", "border-border");
     expect(within(preview).getByRole("button", { name: "Raw / download" })).toHaveClass("border", "border-border");

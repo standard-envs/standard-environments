@@ -146,7 +146,7 @@ export const SourcePaths = memo(function SourcePaths({ tree, path, onSelect, onS
   const itemLabel = folderMode ? "folders" : "files";
   const unit = query ? `matches · ${sourceRows.length} ${itemLabel} total` : itemLabel;
   return (
-    <aside className={`max-h-[75vh] overflow-auto bg-panel ${onSelect ? "border-b border-border lg:border-b-0 lg:border-r" : ""}`}>
+    <aside className={`max-h-[75vh] overflow-auto bg-panel ${onSelect ? "border-b border-border lg:border-b-0" : "rounded-md"}`}>
       <div className="space-y-2 border-b border-border p-3 text-xs">
         <input type="search" aria-label="Search source paths" placeholder="Search source paths…"
           value={query} onChange={/** Restart at the first page when the path filter changes. */ (event) => { setQuery(event.target.value); setPage(0); }}
@@ -222,7 +222,7 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
   return (
     <div className="grid overflow-hidden rounded-lg border border-border bg-panel lg:grid-cols-[300px_minmax(0,1fr)]">
       <SourcePaths tree={tree} path={path} onSelect={onSelect} />
-      <section className="min-w-0" aria-label={path ? `Preview ${path}` : undefined}>
+      <section className="min-w-0 border-border lg:border-l" aria-label={path ? `Preview ${path}` : undefined}>
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-xs">
           <span className="mr-auto break-all font-mono">{path}</span>
           {details}
