@@ -267,3 +267,24 @@ def test_a_tool_call_with_non_object_params_gets_the_servers_error(tmp_path):
     code, r = session(rec, tmp_path / "run1", init() + [bad, tool(2, "incr")])
     assert code == 0 and r[1]["error"]["code"] == -32602 and text(r[2]) == "1"
     assert Recording(rec).events[0].request == ["incr"]
+
+
+def test_a_closed_proxy_records_no_late_reply(tmp_path):
+    """A reply that arrives after close(), as from a server's surviving child, is
+    neither recorded nor passed on."""
+    rec = Recording(tmp_path / "fake.jsonl")
+    out = io.BytesIO()
+    state = tmp_path / "state"
+    state.mkdir()
+    proxy = StdioProxy(
+        rec, [sys.executable, str(SERVER), str(state)], io.BytesIO(), out
+    )
+    try:
+        proxy.close()
+        call = tool(1, "incr")
+        reply = {"jsonrpc": "2.0", "id": 1, "result": {"content": []}}
+        proxy._finish_call(call, reply, json.dumps(reply).encode() + b"\n")
+    finally:
+        proxy.server.kill()
+        proxy.server.wait()
+    assert Recording(rec.path).events == [] and out.getvalue() == b""

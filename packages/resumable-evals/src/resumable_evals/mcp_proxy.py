@@ -104,6 +104,8 @@ class StdioProxy:
         self._stop = threading.Event()
         self._client_lock = threading.Lock()
         self._server_lock = threading.Lock()
+        self._record_lock = threading.RLock()  # held while a reply is recorded
+        self._closed = False  # set by close(): nothing is recorded after it
 
     @property
     def diverged_path(self) -> Path:
@@ -236,22 +238,38 @@ class StdioProxy:
     ) -> None:
         """Record a live tool result, or check a replayed one, then answer the
         client."""
-        request = tool_request(call.get("params"))
-        response = tool_response(reply)
-        if self.cursor.next_tool_call() is not None:
-            try:
-                self.cursor.check_tool(request, response)
-            except Diverged as d:
-                self._diverge(call, d, response)
+        with self._record_lock:
+            if self._closed:
                 return
-        else:
-            step = self.step() if self.step else self._tool_count
-            self.recording.append(step, "tool", request, response)
-            self._tool_count += 1
-        self._to_client(line)
+            request = tool_request(call.get("params"))
+            response = tool_response(reply)
+            if self.cursor.next_tool_call() is not None:
+                try:
+                    self.cursor.check_tool(request, response)
+                except Diverged as d:
+                    self._diverge(call, d, response)
+                    return
+            else:
+                step = self.step() if self.step else self._tool_count
+                self.recording.append(step, "tool", request, response)
+                self._tool_count += 1
+            self._to_client(line)
+
+    def close(self) -> None:
+        """Record nothing more, even from a server whose child outlived it."""
+        with self._record_lock:
+            self._closed = True
 
     def _diverge(self, call: dict[str, Any], d: Diverged, response: Any = None) -> None:
         """Save the divergence report, fail the call and stop the proxy."""
+        with self._record_lock:
+            if not self._closed:
+                self._save_divergence(call, d, response)
+
+    def _save_divergence(
+        self, call: dict[str, Any], d: Diverged, response: Any
+    ) -> None:
+        """Write the divergence report, answer the call with it and stop the proxy."""
         self.diverged = d
         report = {
             "seq": d.event.seq,
@@ -376,6 +394,8 @@ class McpListener:
             if self._serving.is_alive() and self.proxy is not None:
                 self.proxy.server.kill()
                 self._serving.join(15)
+        if self.proxy is not None:  # a server's child may still hold its output open
+            self.proxy.close()
 
 
 def main(argv: list[str] | None = None) -> int:
