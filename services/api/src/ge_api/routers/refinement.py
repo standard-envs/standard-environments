@@ -1728,7 +1728,9 @@ async def get_refinement_eval_variation(
     )
 
 
-ArtifactSection = Literal["eval-plans", "edd", "state-packs", "eval-builds"]
+ArtifactSection = Literal[
+    "eval-plans", "edd", "state-packs", "eval-builds", "state-items"
+]
 ArtifactId = Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9._-]*$")]
 _REVISION_PATTERN = r"^[0-9a-f]{64}$"
 ArtifactRevision = Annotated[str, Query(pattern=_REVISION_PATTERN)]
@@ -1758,9 +1760,10 @@ async def list_eval_artifacts(
     q: ArtifactText | None = None,
     before: str | None = None,
     limit: Annotated[int | None, Query(ge=1)] = None,
+    include_sections: Annotated[list[str] | None, Query()] = None,
 ) -> dict[str, Any]:
     """List the caller's saved artifacts, with counts and the next page cursor."""
-    params: dict[str, str | int] = {}
+    params: dict[str, str | int | list[str]] = {}
     if section is not None:
         params["section"] = section
     if q is not None:
@@ -1769,6 +1772,8 @@ async def list_eval_artifacts(
         params["before"] = before
     if limit is not None:
         params["limit"] = limit
+    if include_sections is not None:
+        params["include_sections"] = include_sections
     return await refinement.read_artifact(owner, "/v1/eval-artifacts", params)
 
 
@@ -1947,8 +1952,17 @@ async def _artifact_press(
 
 # STA-2092 (2027-01-01): the service rejected a 16,783,290-byte gzip
 # with 413 in a local test. Reject it before forwarding the excess.
-_PACK_BYTES = 16 * 1024**2
+_STATE_ARCHIVE_BYTES = 16 * 1024**2
 _PACK_TOO_LARGE = "Compressed State Packs cannot exceed 16 MiB"
+_ITEMS_TOO_LARGE = "Compressed State Items archives cannot exceed 16 MiB"
+_STATE_ARCHIVE_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/gzip": {"schema": {"type": "string", "format": "binary"}}
+        },
+    }
+}
 
 
 async def _pack_uploader(
@@ -1966,17 +1980,19 @@ async def _pack_uploader(
     return principal.user_id
 
 
-async def _pack_chunks(request: Request) -> AsyncIterator[bytes]:
+async def _pack_chunks(
+    request: Request, label: str, too_large: str
+) -> AsyncIterator[bytes]:
     """Count the bytes received even when the sender omits Content-Length."""
     size = 0
     try:
         async for chunk in request.stream():
             size += len(chunk)
-            if size > _PACK_BYTES:
-                raise HTTPException(413, _PACK_TOO_LARGE)
+            if size > _STATE_ARCHIVE_BYTES:
+                raise HTTPException(413, too_large)
             yield chunk
     except ClientDisconnect:
-        raise HTTPException(422, "State Pack upload interrupted") from None
+        raise HTTPException(422, f"{label} upload interrupted") from None
 
 
 @router.post(
@@ -1986,14 +2002,7 @@ async def _pack_chunks(request: Request) -> AsyncIterator[bytes]:
         403: {"description": "Requires a session or personal key with push access"},
         413: {"description": _PACK_TOO_LARGE},
     },
-    openapi_extra={
-        "requestBody": {
-            "required": True,
-            "content": {
-                "application/gzip": {"schema": {"type": "string", "format": "binary"}}
-            },
-        }
-    },
+    openapi_extra=_STATE_ARCHIVE_BODY,
 )
 async def save_state_pack_artifact(
     request: Request,
@@ -2004,24 +2013,77 @@ async def save_state_pack_artifact(
     request_id: UUID,
 ) -> dict[str, Any]:
     """Stream a gzip tar to the caller's State Pack library."""
+    return await _save_state_archive(
+        request,
+        user_id,
+        session,
+        refinement,
+        f"state-packs/{pack_id}/save?request_id={request_id}",
+        label="State Pack",
+        too_large=_PACK_TOO_LARGE,
+    )
+
+
+@router.post(
+    "/eval-artifacts/state-items/{item_id}/save",
+    responses={
+        **_ARTIFACT_WRITE_RESPONSES,
+        413: {"description": _ITEMS_TOO_LARGE},
+    },
+    openapi_extra=_STATE_ARCHIVE_BODY,
+)
+async def save_state_items_artifact(
+    request: Request,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+    item_id: ArtifactId,
+    request_id: UUID,
+) -> dict[str, Any]:
+    """Stream a gzip tar of manual fixtures to the caller's library."""
+    return await _save_state_archive(
+        request,
+        principal.user_id,
+        session,
+        refinement,
+        f"state-items/{item_id}/save?request_id={request_id}",
+        label="State Items archive",
+        too_large=_ITEMS_TOO_LARGE,
+    )
+
+
+async def _save_state_archive(
+    request: Request,
+    user_id: str,
+    session: DbSession,
+    refinement: Refinement,
+    path: str,
+    *,
+    label: str,
+    too_large: str,
+) -> dict[str, Any]:
+    """Validate the gzip request and stream it under the owner's claim."""
     media = request.headers.get("content-type", "").partition(";")[0].strip()
     if media.lower() != "application/gzip":
-        raise HTTPException(422, "Send a State Pack as application/gzip")
+        raise HTTPException(422, f"Send a {label} as application/gzip")
     declared = request.headers.get("content-length")
     if declared is not None:
         if not declared.isdecimal():
             raise HTTPException(422, "Invalid Content-Length")
         digits = declared.lstrip("0")
-        if len(digits) > len(str(_PACK_BYTES)) or int(digits or "0") > _PACK_BYTES:
-            raise HTTPException(413, _PACK_TOO_LARGE)
+        if (
+            len(digits) > len(str(_STATE_ARCHIVE_BYTES))
+            or int(digits or "0") > _STATE_ARCHIVE_BYTES
+        ):
+            raise HTTPException(413, too_large)
     return await _eval_press(
         user_id,
         session,
         refinement,
-        f"/v1/eval-artifacts/state-packs/{pack_id}/save?request_id={request_id}",
+        f"/v1/eval-artifacts/{path}",
         "artifact",
         missing=NO_SUCH_ARTIFACT,
-        gzip_body=_pack_chunks(request),
+        gzip_body=_pack_chunks(request, label, too_large),
     )
 
 

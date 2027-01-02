@@ -962,10 +962,13 @@ with the same sentence as the other refinement reads.
 
 **Saved Eval library artifacts** ([ADR-0132](../adrs/adr-0132-eval-library-artifacts.md)).
 For every lane, `GET /refinement/eval-artifacts` signs the caller as owner with no
-workflows. It forwards supplied `section`, `q`, `before` and positive `limit` values.
-The service accepts up to 500 items per page and defaults to 50. Send
-`next` back as `before` with the same filters. The section is `eval-plans`, `edd`,
-`state-packs` or `eval-builds`. Append `/{section}/{id}` to read the manifest.
+workflows. It forwards supplied `section`, `q`, `before`, positive `limit` and repeated
+`include_sections` values. The service accepts up to 500 items per page and defaults
+to 50. Send `next` back as `before` with the same filters. The section is `eval-plans`,
+`edd`, `state-packs`, `eval-builds` or `state-items`. The service includes manual
+fixtures and their count when you request `section=state-items` or opt in with
+`include_sections=state-items`. The default omits the section from both fields.
+Append `/{section}/{id}` to read the manifest.
 The app checks IDs against `^[a-z0-9][a-z0-9._-]*$`. The service enforces the
 96-character maximum. Append `/file` with `path` for a preview or
 `/archive` for a streamed gzip tar. Both require the manifest's `revision` as 64
@@ -985,6 +988,15 @@ Workflow keys get 403. The app signs the caller as acting owner with no
 workflows. Send a query UUID `request_id` and a raw `application/gzip` tar.
 The bridge and API stop uploads over 16 MiB with 413. Invalid IDs, UUIDs or
 media types give 422. Retry with the same UUID and bytes after a lost response.
+
+`POST /refinement/eval-artifacts/state-items/{item_id}/save` takes the same UUID
+query, media type and 16 MiB compressed limit. It requires a signed-in browser
+session and returns 403 to API keys. The app uses the acting owner claim and
+streams to the service for archive and fixture validation. Use
+`se eval ls --section state-items` to find the ID and
+`se eval pull state-items <id> --revision <revision>` to verify its `artifact.json`
+and files before publishing them locally. Confirmed deletion uses the normal
+artifact delete API with the saved revision.
 
 `se eval push state-packs <source_dir> [--id ID] [--json]` checks the manifest ID
 against the folder name or supplied ID and requires `privacy.sanitized` to be

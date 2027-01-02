@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
+import io
 import json
+import tarfile
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -44,6 +47,7 @@ __all__ = ["presses", "world"]
 ROOT = "/refinement/eval-artifacts"
 REV = "b" * 64
 PACK = f"{ROOT}/state-packs/pack.v1"
+ITEM = f"{ROOT}/state-items/fixtures.v1"
 ARCHIVE = f"{PACK}/archive?revision={REV}"
 
 
@@ -82,6 +86,46 @@ async def test_owner_page_forwards_only_artifact_filters(world: World) -> None:
         [],
         True,
     )
+
+
+async def test_owner_list_opts_into_state_items(world: World) -> None:
+    """Targeted and expanded lists use the upstream's state-items count."""
+    item = {"section": "state-items", "id": "fixtures.v1", "revision": REV}
+    counts = dict.fromkeys(
+        ("eval-plans", "edd", "state-packs", "eval-builds", "total"), 0
+    )
+
+    def list_items(call: httpx.Request) -> httpx.Response:
+        """Expose the manual item only when the signed request opts in."""
+        query = call.url.params
+        included = query.get_list("include_sections")
+        show = query.get("section") == "state-items" or "state-items" in included
+        return httpx.Response(
+            200,
+            json={
+                "format": 1,
+                "items": [item] if show else [],
+                "counts": {**counts, "state-items": 1, "total": 1} if show else counts,
+                "next": None,
+            },
+        )
+
+    world.answer = list_items
+    default = await world.get(OWNER, ROOT)
+    assert (default.status_code, default.json()["items"], default.json()["counts"]) == (
+        200,
+        [],
+        counts,
+    )
+    for query in (
+        "section=state-items",
+        "include_sections=state-items",
+        "include_sections=state-items&include_sections=state-items",
+    ):
+        reply = await world.get(OWNER, f"{ROOT}?{query}")
+        assert (reply.status_code, reply.json()["items"]) == (200, [item])
+        assert reply.json()["counts"] == {**counts, "state-items": 1, "total": 1}
+        assert world.calls[-1].url.query.decode() == query
 
 
 async def test_pack_manifest_and_preview_keep_both_tables_and_file_path(
@@ -538,6 +582,7 @@ def test_write_clients_accept_conflicts_and_both_validation_forms() -> None:
 
 
 SAVE_PACK = f"{PACK}/save?request_id={REQUEST['request_id']}"
+SAVE_ITEMS = f"{ITEM}/save?request_id={REQUEST['request_id']}"
 RECEIPT = {"section": "state-packs", "id": "pack.v1", "revision": REV}
 
 
@@ -573,6 +618,53 @@ async def test_save_pack_streams_as_owner(presses: Presses) -> None:
     assert call.headers["content-type"] == "application/gzip"
     assert call.headers["transfer-encoding"] == "chunked"
     assert call.content == data
+    claim = _claim(call)
+    assert (claim["sub"], claim["owner"], claim["may_act"], claim["workflows"]) == (
+        OWNER.user_id,
+        OWNER.user_id,
+        True,
+        [],
+    )
+    assert presses.store.log == TOLD
+
+
+async def test_save_items_streams_as_owner(presses: Presses) -> None:
+    """A manual fixture save forwards the gzip and signs for the session owner."""
+    path = "items/rows.csv"
+    rows = b"id,name\n1,fixture\n"
+    manifest = {
+        "schema_version": 1,
+        "section": "state-items",
+        "id": "fixtures.v1",
+        "privacy": {"redacted": True},
+        "files": {
+            path: {"bytes": len(rows), "sha256": hashlib.sha256(rows).hexdigest()}
+        },
+    }
+    body = io.BytesIO()
+    with tarfile.open(fileobj=body, mode="w:gz") as archive:
+        for name, data in [
+            ("artifact.json", json.dumps(manifest).encode()),
+            (path, rows),
+        ]:
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    receipt = {"section": "state-items", "id": "fixtures.v1", "revision": REV}
+    presses.answer = lambda _: httpx.Response(
+        200, json=receipt, headers={"X-Refinement-Changed": "evals"}
+    )
+    async with _upload_client(presses) as client:
+        reply = await client.post(SAVE_ITEMS + "&owner=other", content=body.getvalue())
+    assert (reply.status_code, reply.json()) == (200, receipt)
+    (call,) = presses.calls
+    assert (call.method, str(call.url)) == (
+        "POST",
+        SERVICE_URL + SAVE_ITEMS.replace("/refinement/", "/v1/"),
+    )
+    assert call.headers["content-type"] == "application/gzip"
+    assert call.headers["transfer-encoding"] == "chunked"
+    assert call.content == body.getvalue()
     claim = _claim(call)
     assert (claim["sub"], claim["owner"], claim["may_act"], claim["workflows"]) == (
         OWNER.user_id,
@@ -620,6 +712,9 @@ async def test_pack_upload_requires_personal_write_key_or_session(
             SAVE_PACK, headers=key, content=gzip.compress(b"pack")
         )
         assert reply.status_code == 200
+        assert (
+            await client.post(SAVE_ITEMS, headers=key, content=gzip.compress(b"items"))
+        ).status_code == 403
         # A revoked key stays unusable after its workflow mapping is cleared.
         scoped.workflow_id, scoped.revoked_at = None, NOW
         assert (await client.post(SAVE_PACK, headers=mapped)).status_code == 403
@@ -629,8 +724,11 @@ async def test_pack_upload_requires_personal_write_key_or_session(
     assert presses.store.log.count(TOLD[1]) == 1
 
 
-async def test_pack_upload_checks_headers_and_counts_the_stream(
+@pytest.mark.parametrize(("base", "save"), [(PACK, SAVE_PACK), (ITEM, SAVE_ITEMS)])
+async def test_state_upload_checks_headers_and_counts_the_stream(
     presses: Presses,
+    base: str,
+    save: str,
 ) -> None:
     """Reject bad selectors and headers, then stop on the first excess byte."""
     limit = 16 * 1024**2
@@ -650,22 +748,22 @@ async def test_pack_upload_checks_headers_and_counts_the_stream(
 
     async with _upload_client(presses) as client:
         for path in [
-            f"{PACK}/save",
-            f"{PACK}/save?request_id=no",
-            SAVE_PACK.replace("pack.v1", "BAD"),
+            f"{base}/save",
+            f"{base}/save?request_id=no",
+            save.replace(base, f"{base.rsplit('/', 1)[0]}/BAD"),
         ]:
             assert (await client.post(path)).status_code == 422
         assert (
-            await client.post(SAVE_PACK, headers={"content-type": "application/json"})
+            await client.post(save, headers={"content-type": "application/json"})
         ).status_code == 422
         assert (
-            await client.post(SAVE_PACK, headers={"content-length": str(limit + 1)})
+            await client.post(save, headers={"content-length": str(limit + 1)})
         ).status_code == 413
-        assert (await client.post(SAVE_PACK, content=chunks())).status_code == 413
-        assert (await client.post(SAVE_PACK, content=interrupted())).status_code == 422
+        assert (await client.post(save, content=chunks())).status_code == 413
+        assert (await client.post(save, content=interrupted())).status_code == 422
         assert presses.calls == []
         presses.answer = lambda _: httpx.Response(200, json=RECEIPT)
-        assert (await client.post(SAVE_PACK, content=bytes(limit))).status_code == 200
+        assert (await client.post(save, content=bytes(limit))).status_code == 200
 
 
 async def test_pack_upload_refusals_and_unreadable_receipt(presses: Presses) -> None:

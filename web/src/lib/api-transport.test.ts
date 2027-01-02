@@ -523,6 +523,49 @@ describe("authenticated API bridge", () => {
     expect(sent).toBeLessThan(258 + 2);
   });
 
+  it.each([forwardAuthenticatedRequest, forwardDevHeaderRequest])("streams same-origin State Items saves up to 16 MiB with %p", async (forward) => {
+    const path = ["refinement", "eval-artifacts", "state-items", "demo.v1", "save"];
+    const url = `https://ge.test/api/ge/${path.join("/")}?request_id=92869790-1d58-4e0b-aa69-8b696977a42c`;
+    const limit = 16 * 1024 ** 2;
+    const chunk = new Uint8Array(1024 ** 2);
+    const fetcher = vi.fn<typeof fetch>(async (target, init) => {
+      expect(String(target)).toBe(url.replace("https://ge.test/api/ge", configuration.upstream));
+      expect(new Headers(init?.headers).get("content-type")).toBe("application/gzip");
+      let size = 0;
+      const reader = (init?.body as ReadableStream<Uint8Array>).getReader();
+      for (let part = await reader.read(); !part.done; part = await reader.read()) {
+        size += part.value.byteLength;
+      }
+      return Response.json({ size });
+    });
+    /** Send a declared-length request or a stream of 16 chunks and an optional excess byte. */
+    const send = (origin: string, declared?: number, excess = false) => {
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>({
+        /** Supply each chunk as the bridge reads it. */
+        pull(controller) {
+          if (sent < 16) controller.enqueue(chunk);
+          else if (sent === 16 && excess) controller.enqueue(new Uint8Array(1));
+          else controller.close();
+          sent += 1;
+        },
+      });
+      const request = new Request(url, {
+        method: "POST", duplex: "half", body,
+        headers: { origin, "content-type": "application/gzip", ...(declared === undefined ? {} : { "content-length": String(declared) }) },
+      } as RequestInit);
+      return forward(request, path, configuration, "test-identity", fetcher);
+    };
+
+    expect((await send("https://other.test")).status).toBe(403);
+    expect((await send(configuration.origin, limit + 1)).status).toBe(413);
+    expect(fetcher).not.toHaveBeenCalled();
+    const accepted = await send(configuration.origin);
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ size: limit });
+    expect((await send(configuration.origin, undefined, true)).status).toBe(413);
+  }, 3000);
+
   it("forwards a task bundle or an analysis of any size, which the API limits by what it unpacks to", async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 202 }));
     const paths = [["bundles"], ["bundles", "start-sheet"], ["analyses"], ["rounds", "r1", "analyses"]];

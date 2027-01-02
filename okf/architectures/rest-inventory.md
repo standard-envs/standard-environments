@@ -114,6 +114,8 @@ STA-2093 calls those three POSTs from `web/src/data/refinement-client.ts` (`save
 STA-2092 adds one `write` POST there to upload a State Pack.
 STA-2104 adds `POST /refinement/eval-artifacts/edd/{board_id}/save` as a `write`
 called by `saveEddArtifact` in `web/src/data/refinement-client.ts`.
+STA-2124 adds `POST /refinement/eval-artifacts/state-items/{item_id}/save` as a
+`write` and adds the optional `include_sections` query to the saved-artifact list.
 
 STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as a `refinement` page read from `web/src/data/refinement-client.ts` (`page-read`).
 

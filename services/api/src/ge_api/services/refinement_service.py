@@ -341,7 +341,7 @@ class RefinementService:
         self,
         owner: OwnedWorkflows,
         path: str,
-        params: dict[str, str | int] | None = None,
+        params: dict[str, str | int | list[str]] | None = None,
     ) -> dict[str, Any]:
         """Read an owner's saved artifacts, a manifest or a file preview."""
         try:

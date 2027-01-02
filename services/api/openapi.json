@@ -59264,7 +59264,8 @@
                     "eval-plans",
                     "edd",
                     "state-packs",
-                    "eval-builds"
+                    "eval-builds",
+                    "state-items"
                   ],
                   "type": "string"
                 },
@@ -59323,6 +59324,25 @@
                 }
               ],
               "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_sections",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Include Sections"
             }
           }
         ],
@@ -59666,6 +59686,122 @@
         ]
       }
     },
+    "/refinement/eval-artifacts/state-items/{item_id}/save": {
+      "post": {
+        "description": "Stream a gzip tar of manual fixtures to the caller's library.",
+        "operationId": "saveStateItemsArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Savestateitemsartifact",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "A signed-in browser session is required"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "newer_version"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "summary",
+                            "version"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A newer draft, a refusal sentence or request_conflict, artifact_unavailable, artifact_in_use, revision_changed"
+          },
+          "413": {
+            "description": "Compressed State Items archives cannot exceed 16 MiB"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Save State Items Artifact",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/eval-artifacts/state-packs/{pack_id}/save": {
       "post": {
         "description": "Stream a gzip tar to the caller's State Pack library.",
@@ -59796,7 +59932,8 @@
                 "eval-plans",
                 "edd",
                 "state-packs",
-                "eval-builds"
+                "eval-builds",
+                "state-items"
               ],
               "title": "Section",
               "type": "string"
@@ -59862,7 +59999,8 @@
                 "eval-plans",
                 "edd",
                 "state-packs",
-                "eval-builds"
+                "eval-builds",
+                "state-items"
               ],
               "title": "Section",
               "type": "string"
@@ -59937,7 +60075,8 @@
                 "eval-plans",
                 "edd",
                 "state-packs",
-                "eval-builds"
+                "eval-builds",
+                "state-items"
               ],
               "title": "Section",
               "type": "string"
@@ -60054,7 +60193,8 @@
                 "eval-plans",
                 "edd",
                 "state-packs",
-                "eval-builds"
+                "eval-builds",
+                "state-items"
               ],
               "title": "Section",
               "type": "string"

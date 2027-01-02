@@ -340,6 +340,9 @@ failed preview refresh, retry of the requested next page, and pinned `se eval pu
 from a matching manifest with a valid revision,
 live list and manifest refresh, and the owner GET routes.
 The CLI and Tasks guides cover sanitized State Pack uploads (STA-2092).
+The Tasks guide covers the browser-session save API, archive and fixture checks,
+and explicit listing of manual State Items. Both guides show the revision-pinned
+`se eval pull state-items` command (STA-2124).
 The next paragraphs cover session-only plan and build saves, request IDs, pack selection and
 confirmation of the exact revision to delete (STA-2084).
 The EDD save paragraph covers the optional artifact ID, scaffold and port base (STA-2104).

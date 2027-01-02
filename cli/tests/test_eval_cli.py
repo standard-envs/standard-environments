@@ -199,6 +199,64 @@ def test_each_section_round_trips(
         assert (out / "scenario/run.sh").stat().st_mode & 0o777 == 0o755
 
 
+def test_lists_and_pulls_pinned_state_items(
+    signed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """List the manual section and verify a fixture at its requested revision."""
+    revision = "a" * 64
+    path = "items/fixtures.csv"
+    data = b"id,kind\n1,example\n"
+    manifest = {
+        "schema_version": 1,
+        "section": "state-items",
+        "id": "art-1",
+        "name": "Alpha",
+        "description": "",
+        "revision": revision,
+        "privacy": {"redacted": True},
+        "source": {"kind": "manual_upload"},
+        "files": {path: _entry(data)},
+        "file_count": 1,
+        "total_bytes": len(data),
+        "created_at": "2026-12-31T00:00:00Z",
+        "saved_at": "2026-12-31T00:00:00Z",
+        "updated_at": "2026-12-31T00:00:00Z",
+    }
+    archive = _tar_gz(
+        [("artifact.json", json.dumps(manifest).encode(), 0o644), (path, data, 0o644)]
+    )
+    root = "/refinement/eval-artifacts"
+    base = f"{root}/state-items/art-1"
+    responses = {
+        f"{root}?section=state-items": httpx.Response(200, json={"items": [manifest]}),
+        base: httpx.Response(200, json=manifest),
+        f"{base}/archive?revision={revision}": httpx.Response(
+            200, stream=httpx.ByteStream(archive)
+        ),
+    }
+
+    def answer(call: httpx.Request) -> httpx.Response:
+        """Serve the manifest and require the exact section and revision queries."""
+        return responses.get(call.url.raw_path.decode(), httpx.Response(404))
+
+    login = _push.Login(url="https://ge.test", key=LOGIN_KEY)
+    monkeypatch.setattr(_push, "load_login", lambda: login)
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer))
+    )
+    runner = CliRunner()
+    listing = runner.invoke(app, ["eval", "ls", "--section", "state-items"])
+    assert listing.exit_code == 0, listing.output
+    assert f"state-items  art-1  Alpha  {revision}" in listing.output
+    result = runner.invoke(
+        app, ["eval", "pull", "state-items", "art-1", "--revision", revision]
+    )
+    assert result.exit_code == 0, result.output
+    out = signed / "state-items-art-1"
+    assert (out / path).read_bytes() == data
+    assert json.loads((out / "artifact.json").read_text())["revision"] == revision
+
+
 def test_corrupt_hash_refuses(signed: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A file whose bytes differ from its declared hash is refused."""
     manifest, archive = _artifact("edd", {"board.md": b"ok"})
