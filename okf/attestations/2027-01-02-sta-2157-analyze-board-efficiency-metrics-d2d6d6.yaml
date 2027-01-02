@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-2157-analyze-board-efficiency-metrics"
+  at: "2027-01-02T07:45:56.789039Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1175-1220 and 3970-4030 and checked the new STA-2157 sentence against board-cards.tsx (USAGE, EFFICIENCY, c-efficiency), board-model.ts (INFO), metric_registry.py (lines 36-42, 567-606), and analyze-board.tsx (line 695 hasCard). The rest of the note was not re-read."
+  details: "Added c-efficiency (Efficiency) wide sectorRanking card and cache_write_tokens in frontend USAGE; backend USAGE_KEYS unchanged and c-cost-source deferred to AN-03."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-2157-analyze-board-efficiency-metrics"
+  at: "2027-01-02T07:46:01.137680Z"
+  kind: reread
+  status: pass
+  method: "Read lines 160-185 and 600-630 and checked the new STA-2157 sentence against services/api/src/ge_api/docs_seed/analyze.json analyze-cost-p (line 40). The rest of the note was not re-read."
+  details: "analyze-cost-p now documents the Efficiency card (Cache write tokens, Uncached input tokens, Cache hit rate, Thinking share)."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "antigravity/sta-2157-analyze-board-efficiency-metrics"
+  at: "2027-01-02T07:46:05.447158Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because board-model.ts changed; searched git diff for first_view, later, and task_values (none changed). Only four INFO tooltip entries were added in board-model.ts; lines 1-160 were read for context on foldedAxis/sectorRanking and lines 161-179 were not read."
+  details: "No change to first_view, task_values, or later-part loading."
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/sta-2157-analyze-board-efficiency-metrics"
+  at: "2027-01-02T07:48:30.649518Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/analyze-board.md changed; searched okf/architectures/campaigns.md for c-round, c-retried, c-efficiency, cache_write, uncached_input, cache_hit_rate, thinking_share, Efficiency and cost, and USAGE_KEYS (no matches). The note was not otherwise read."
+  details: "No change to campaign behavior; analyze-board.md gained a sentence covering c-efficiency and frontend USAGE."

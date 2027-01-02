@@ -1400,6 +1400,44 @@ it("explains what one round sums in Per round's (i), not what cost is", async ()
   expect(text).toMatch(/Retried attempts are left out/);
 });
 
+it("renders the Efficiency card inside Cost and tokens when populated and hides it on older boards", async () => {
+  const keys = ["cache_write_tokens", "uncached_input_tokens", "cache_hit_rate", "thinking_share"] as const;
+  const rowOf = (key: string, config: string, value: number) =>
+    ({ key, config, n: 3, attempts: 3, value, mean: value, median: value, lo: value, hi: value, q1: value, q3: value, sd: 0, ci_low: value, ci_high: value });
+  const cellOf = (key: string, config: string, task: string, mean: number) => ({ key, config, task, n: 1, mean, lo: mean, hi: mean, sd: null });
+  const baseConfigs = stored.configs.filter((entry) => !keys.includes(entry.key as (typeof keys)[number]));
+  const baseCells = stored.cells.filter((entry) => !keys.includes(entry.key as (typeof keys)[number]));
+  const [task] = stored.tasks;
+  serve({ board: { ...stored,
+    configs: [
+      ...baseConfigs,
+      rowOf("cache_write_tokens", "c0", 120), rowOf("cache_write_tokens", "c1", 340),
+      rowOf("uncached_input_tokens", "c0", 400), rowOf("uncached_input_tokens", "c1", 800),
+      rowOf("cache_hit_rate", "c0", 0.65), rowOf("cache_hit_rate", "c1", 0.25),
+      rowOf("thinking_share", "c0", 0.4), rowOf("thinking_share", "c1", 0.1),
+    ],
+    cells: [
+      ...baseCells,
+      cellOf("cache_write_tokens", "c0", task.task, 120), cellOf("cache_write_tokens", "c1", task.task, 340),
+      cellOf("uncached_input_tokens", "c0", task.task, 400), cellOf("uncached_input_tokens", "c1", task.task, 800),
+      cellOf("cache_hit_rate", "c0", task.task, 0.65), cellOf("cache_hit_rate", "c1", task.task, 0.25),
+      cellOf("thinking_share", "c0", task.task, 0.4), cellOf("thinking_share", "c1", task.task, 0.1),
+    ] } });
+  mount([]);
+  const section = await screen.findByRole("region", { name: "Cost and tokens" });
+  const card = within(section).getByRole("heading", { name: /^Efficiency/ }).closest("article")!;
+  for (const label of ["Cache write tokens", "Uncached input tokens", "Cache hit rate", "Thinking share"]) {
+    expect(within(card).getByRole("button", { name: label })).toBeTruthy();
+  }
+  const about = within(card).getByRole("button", { name: "About Cache write tokens" });
+  expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/Why it matters/);
+  cleanup();
+  serve({ board: { ...stored, configs: baseConfigs, cells: baseCells } });
+  mount([]);
+  const older = await screen.findByRole("region", { name: "Cost and tokens" });
+  expect(within(older).queryByRole("heading", { name: /^Efficiency/ })).toBeNull();
+});
+
 
 it("collapses the lineup without losing its picker, actions, selection or chart settings", async () => {
   const fetchMock = serve(), select = vi.fn();

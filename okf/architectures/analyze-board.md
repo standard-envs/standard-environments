@@ -3996,6 +3996,7 @@ were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. A bar of a
 gives its Highest/Upper quartile/Lower quartile/Lowest task on hover (`metricRows`). Per round
 still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
 and Retries and relaunches per round (`c-retried`, titled Retries per round until STA-1518) still shows only when some run group had one (`retried_tasks > 0`) in a round that covers half of its scored tasks.
+Since 2027-01-02 (STA-2157), frontend `USAGE` also includes `cache_write_tokens` so `c-round` and `c-retried` offer it when a board's `usage.rounds` carries it for at least half of a run group's scored tasks (backend `USAGE_KEYS` does not yet emit it), and Cost and tokens adds a wide `c-efficiency` (`Efficiency`) `sectorRanking` card over `cache_write_tokens`, `uncached_input_tokens`, `cache_hit_rate` and `thinking_share` (hidden when none is stored on older boards; `c-cost-source` is deferred to AN-03).
 Since 2026-12-22 (STA-1235) it draws only the run groups that had one, a recorded $0 included, and counts the rest under the chart ("9 run groups had no retry or relaunch.").
 By task's chart draws upright bars from 0 on a linear axis, as the public page's By task does
 (2026-12-01, STA-109); its table still compares by ratio where `logScale` holds over the values it shows (`taskGaps`). Where the time goes draws each part as
