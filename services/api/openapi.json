@@ -12538,8 +12538,150 @@
         "title": "EvalRole",
         "type": "object"
       },
+      "EvalRunInput": {
+        "description": "Verified identity, UTC run times, and optional historical refs for one run.",
+        "properties": {
+          "board_snapshot_ref": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Snapshot Ref"
+          },
+          "captured_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "title": "Ended At",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "initial_checkout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Checkout"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "sanitized_state_pack_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sanitized State Pack Id"
+          },
+          "sanitized_state_pack_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sanitized State Pack Revision"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "work_repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Repo"
+          },
+          "work_repository_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Repository Id"
+          }
+        },
+        "required": [
+          "run_id",
+          "lane",
+          "folder",
+          "started_at",
+          "ended_at"
+        ],
+        "title": "EvalRunInput",
+        "type": "object"
+      },
       "EvalStart": {
         "additionalProperties": false,
+        "anyOf": [
+          {
+            "properties": {
+              "eval_plan_id": {
+                "type": "null"
+              },
+              "eval_plan_revision": {
+                "type": "null"
+              }
+            }
+          },
+          {
+            "properties": {
+              "eval_plan_id": {
+                "type": "string"
+              },
+              "eval_plan_revision": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "eval_plan_id",
+              "eval_plan_revision"
+            ]
+          }
+        ],
         "description": "The eval form as it is sent. `id` is the page's own, the same however often this\nform is sent; `values` holds the form's other fields by name.",
         "properties": {
           "base": {
@@ -12558,6 +12700,30 @@
             "pattern": "^[^\\x00]+$",
             "title": "Commit",
             "type": "string"
+          },
+          "eval_plan_id": {
+            "anyOf": [
+              {
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Plan Id"
+          },
+          "eval_plan_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Plan Revision"
           },
           "folder": {
             "pattern": "^[^\\x00]+$",
@@ -28248,6 +28414,42 @@
           }
         },
         "title": "RunContinuationRead",
+        "type": "object"
+      },
+      "RunEvalInputsWrite": {
+        "additionalProperties": false,
+        "description": "Owner request binding or clearing a sanitized State Pack on one ended run.",
+        "properties": {
+          "board_snapshot_ref": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Snapshot Ref"
+          },
+          "state_pack_id": {
+            "anyOf": [
+              {
+                "maxLength": 96,
+                "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Pack Id"
+          }
+        },
+        "required": [
+          "state_pack_id"
+        ],
+        "title": "RunEvalInputsWrite",
         "type": "object"
       },
       "RunGroupAdditionalGradingRead": {
@@ -65386,6 +65588,82 @@
           }
         },
         "summary": "Check a team eval draft and preview its member commands",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/runs/{run_id}/eval-inputs": {
+      "put": {
+        "description": "Verify the owner's sanitized State Pack and record its repo on the run.",
+        "operationId": "putRunEvalInputs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunEvalInputsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRunInput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Requires a session or personal key with push access"
+          },
+          "404": {
+            "description": "Workflow not found"
+          },
+          "409": {
+            "description": "Run is active, lane is deleting, pack is unsanitized or repo is not connected"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Bind or clear a sanitized State Pack on an ended workflow run",
         "tags": [
           "refinement"
         ]

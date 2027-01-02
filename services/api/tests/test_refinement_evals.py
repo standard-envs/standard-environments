@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -32,7 +32,13 @@ from test_refinement_routes import (
     _workflow,
 )
 
-from ge_api.db.tables import DataRemoval, TraceFolderShare, UserCredential
+from ge_api.db.tables import (
+    DataRemoval,
+    RepoSource,
+    TraceFolderShare,
+    TraceRun,
+    UserCredential,
+)
 from ge_api.routers import refinement
 from ge_api.services import (
     credentials,
@@ -633,6 +639,168 @@ async def test_team_map_keeps_the_round_commit_and_selected_starting_state(
         "plugins/shop",
     )
     assert (body["state_pack"], body["base"]) == ("opening", "rex-agent-teams")
+
+
+async def test_eval_start_forwards_saved_eval_plan_pin_and_rejects_half_pair(
+    form: Presses,
+) -> None:
+    """Forward eval_plan_id and eval_plan_revision together and strip forged values."""
+    rev = "a" * 64
+    sent = _sent(builder=_role("codex")) | {
+        "eval_plan_id": "checkout-saved",
+        "eval_plan_revision": rev,
+        "values": {
+            "eval_plan_id": "forged-plan",
+            "eval_plan_revision": "b" * 64,
+        },
+    }
+    answer = await form.press(OWNER, START, sent)
+    assert answer.status_code == 200, answer.text
+    (call,) = form.calls
+    body = json.loads(call.content)
+    assert (body["eval_plan_id"], body["eval_plan_revision"]) == (
+        "checkout-saved",
+        rev,
+    )
+
+    partial = _sent(builder=_role("codex")) | {"eval_plan_id": "checkout-saved"}
+    refused = await form.press(OWNER, START, partial)
+    assert refused.status_code == 422
+
+
+async def _put_refinement(
+    world: Presses, who: Principal, path: str, body: Any
+) -> httpx.Response:
+    """Issue a browser-authenticated PUT request against the refinement router."""
+    from fastapi import FastAPI
+
+    from ge_api import deps
+    from ge_api.services.refinement_service import RefinementService
+    from ge_api.settings import ApiSettings
+
+    settings = ApiSettings(_env_file=None, **world.settings)
+    app = FastAPI()
+    app.include_router(refinement.router)
+    app.state.api_settings = settings
+    app.state.refinement_service = RefinementService(
+        settings, httpx.MockTransport(world._service)
+    )
+    app.dependency_overrides[deps.get_current_user] = lambda: who
+    app.dependency_overrides[deps.get_session] = lambda: world.store
+    app.state.services = world.services
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        return await client.put(path, json=body)
+
+
+async def test_owner_binds_and_clears_verified_state_pack_on_ended_run(
+    world: Presses,
+) -> None:
+    """Verify pack manifest and connected repo before recording run eval inputs."""
+    run_id = uuid4()
+    sha = "d" * 40
+    captured = "2026-12-20T10:00:00Z"
+    run = TraceRun(
+        run_id=run_id,
+        workflow_id=WORKFLOW,
+        lane="web",
+        name="run-1",
+        folder="2026-12-20-100000-abcdef12",
+        started_at=NOW,
+        last_event_at=NOW,
+        ended_at=NOW,
+    )
+    stale_source = RepoSource(
+        source_id=uuid4(),
+        owner_id=OWNER.user_id,
+        installation_id=10,
+        github_repo_id=555,
+        full_name="Acme/Shop",
+        default_branch="main",
+        github_user_id=99,
+        created_at=NOW - timedelta(days=1),
+    )
+    source = RepoSource(
+        source_id=uuid4(),
+        owner_id=OWNER.user_id,
+        installation_id=10,
+        github_repo_id=777,
+        full_name="Acme/Shop",
+        default_branch="main",
+        github_user_id=99,
+        created_at=NOW,
+    )
+    world.store.rows.extend([run, stale_source, source])
+    revision = "d" * 64
+    pack_manifest = {
+        "section": "state-packs",
+        "id": "shop-opening",
+        "revision": revision,
+        "privacy": {"sanitized": True, "tier": "shared"},
+        "repo": {"work_repo": "acme/shop", "base_sha": sha.upper()},
+        "captured_at": captured,
+    }
+    world.answer = lambda req: (
+        httpx.Response(200, json=pack_manifest)
+        if req.url.path == "/v1/eval-artifacts/state-packs/shop-opening"
+        else httpx.Response(404, json={"error": "not_found"})
+    )
+    path = f"/refinement/workflows/{WORKFLOW}/runs/{run_id}/eval-inputs"
+
+    # Non-owner cannot bind or probe.
+    other = await _put_refinement(
+        world, SHAREE, path, {"state_pack_id": "shop-opening"}
+    )
+    assert other.status_code == 404
+    assert other.headers["cache-control"] == "no-store"
+
+    # Owner binds verified sanitized pack; numeric repo ID comes from RepoSource.
+    bound = await _put_refinement(world, OWNER, path, {"state_pack_id": "shop-opening"})
+    assert bound.status_code == 200, bound.text
+    assert bound.headers["cache-control"] == "no-store"
+    assert bound.json()["work_repository_id"] == 777
+    assert bound.json()["work_repo"] == "Acme/Shop"
+    assert bound.json()["initial_checkout"] == sha
+    assert bound.json()["sanitized_state_pack_id"] == "shop-opening"
+    assert bound.json()["sanitized_state_pack_revision"] == revision
+    assert run.eval_inputs is not None
+    assert run.eval_inputs["work_repository_id"] == 777
+    assert run.eval_inputs["sanitized_state_pack_revision"] == revision
+
+    # Missing or malformed manifest revision is refused with 409.
+    pack_manifest["revision"] = "not-a-sha256"
+    bad_revision = await _put_refinement(
+        world, OWNER, path, {"state_pack_id": "shop-opening"}
+    )
+    assert bad_revision.status_code == 409
+    assert run.eval_inputs["sanitized_state_pack_revision"] == revision
+    pack_manifest["revision"] = revision
+
+    # Unsanitized pack is refused with 409 without overwriting existing binding.
+    pack_manifest["privacy"] = {"sanitized": False, "tier": "local_only"}
+    unsanitized = await _put_refinement(
+        world, OWNER, path, {"state_pack_id": "shop-opening"}
+    )
+    assert unsanitized.status_code == 409
+    assert unsanitized.headers["cache-control"] == "no-store"
+    assert run.eval_inputs["sanitized_state_pack_id"] == "shop-opening"
+
+    # Disconnected repository is refused with 409.
+    pack_manifest["privacy"] = {"sanitized": True, "tier": "shared"}
+    pack_manifest["repo"] = {"work_repo": "other/missing", "base_sha": sha}
+    disconnected = await _put_refinement(
+        world, OWNER, path, {"state_pack_id": "shop-opening"}
+    )
+    assert disconnected.status_code == 409
+
+    # Null clears the binding cleanly.
+    cleared = await _put_refinement(world, OWNER, path, {"state_pack_id": None})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["sanitized_state_pack_id"] is None
+    assert cleared.json()["sanitized_state_pack_revision"] is None
+    assert cleared.json()["work_repository_id"] is None
+    assert run.eval_inputs is None
 
 
 async def test_a_team_s_start_asks_to_map_it_with_the_builder_alone(

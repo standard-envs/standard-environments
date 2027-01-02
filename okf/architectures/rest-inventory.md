@@ -154,6 +154,8 @@ STA-1401 (2026-12-23) adds three operations tagged `refinement`, called from `we
 
 STA-1399 (2026-12-24) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/workflows/{workflow_id}/rounds/{round_id}/eval-form` (`page-read`) and `POST /refinement/workflows/{workflow_id}/rounds/{round_id}/evals` (`write`).
 
+STA-2130 (2027-01-01) adds `PUT /refinement/workflows/{workflow_id}/runs/{run_id}/eval-inputs` (`write`, tagged `refinement`) to bind or clear a verified sanitized State Pack on an ended workflow run, and extends the existing eval-form and eval-start schemas with optional saved `eval_plan_id` support.
+
 STA-1887 adds `POST /refinement/workflows/{workflow_id}/rounds/{round_id}/team-check`
 under `refinement`. The route mark classifies the draft check as a read, and
 `web/src/data/refinement-client.ts` calls it, giving it the `page-read` kind.

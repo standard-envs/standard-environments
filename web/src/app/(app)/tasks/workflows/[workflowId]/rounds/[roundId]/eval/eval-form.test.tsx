@@ -365,6 +365,60 @@ it.each(["cleared", "withdrawn", "skill"])("omits the starting state and base af
   expect(made.sent[0]).not.toHaveProperty("base");
 });
 
+const savedPlan = {
+  id: "checkout-saved", name: "Checkout scope plan", revision: "a".repeat(64),
+  base_gym: "rex-agent-teams", state_pack_id: "opening", in_scope_count: 3, gap_count: 1, updated_at: AT,
+};
+
+it("restores a selected saved eval plan, submits its id and revision, and clears on Start over", async () => {
+  const doc = formDoc();
+  Object.assign(doc.form, { eval_plans: [savedPlan] });
+  const made = app(doc);
+  const first = renderForm();
+  const picker = await screen.findByLabelText("Saved eval plan");
+  expect(picker).toHaveDisplayValue("No saved eval plan");
+  fireEvent.change(picker, { target: { value: "checkout-saved" } });
+  first.unmount();
+  renderForm();
+  expect(await screen.findByLabelText("Saved eval plan")).toHaveValue("checkout-saved");
+  for (const text of ["Saved eval plan Checkout scope plan", "aaaaaaaaaaaa", "Base gym rex-agent-teams", "3 in-scope components · 1 gap"]) {
+    expect(document.body).toHaveTextContent(text);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+  expect(screen.getByLabelText("Saved eval plan")).toHaveValue("");
+
+  fireEvent.change(screen.getByLabelText("Saved eval plan"), { target: { value: "checkout-saved" } });
+  await chooseJudge();
+  fireEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).toMatchObject({
+    eval_plan_id: "checkout-saved",
+    eval_plan_revision: "a".repeat(64),
+  });
+});
+
+it.each(["cleared", "withdrawn"])("omits saved eval plan fields when %s", async (change) => {
+  const doc = formDoc();
+  const offers = [savedPlan];
+  Object.assign(doc.form, { eval_plans: offers });
+  const made = app(doc);
+  const first = renderForm();
+  fireEvent.change(await screen.findByLabelText("Saved eval plan"), { target: { value: "checkout-saved" } });
+  if (change === "cleared") {
+    fireEvent.change(screen.getByLabelText("Saved eval plan"), { target: { value: "" } });
+  } else {
+    first.unmount();
+    offers.pop();
+    renderForm();
+    await screen.findByLabelText("Scenarios");
+  }
+  await chooseJudge();
+  fireEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).not.toHaveProperty("eval_plan_id");
+  expect(made.sent[0]).not.toHaveProperty("eval_plan_revision");
+});
+
 it("checks the edited member, shows its row problem and submits its typed override for the map", async () => {
   const doc = buildDoc();
   doc.form.folders = [];

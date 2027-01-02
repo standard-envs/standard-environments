@@ -32,6 +32,7 @@ from pydantic import (
     StrictStr,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 from starlette.requests import ClientDisconnect
 
@@ -69,9 +70,14 @@ from ge_api.services.refinement_credentials import (
     save_eval_choices,
 )
 from ge_api.services.refinement_jobs import (
+    EvalRunInput,
     NamedRun,
+    RunEvalInputsWrite,
+    bind_run_eval_inputs,
+    check_bindable_run,
     linked_repository,
     named_run,
+    parse_state_pack_eval_binding,
     run_names,
 )
 from ge_api.services.refinement_pull_request import PullState, pull_request_state
@@ -3006,11 +3012,108 @@ class EvalRole(BaseModel):
     credential_id: UUID | None = None
 
 
+@router.put(
+    "/workflows/{workflow_id}/runs/{run_id}/eval-inputs",
+    responses={
+        **_WORKFLOW_NOT_FOUND,
+        403: {"description": "Requires a session or personal key with push access"},
+        409: {
+            "description": (
+                "Run is active, lane is deleting, pack is unsanitized or repo is"
+                " not connected"
+            )
+        },
+    },
+    summary="Bind or clear a sanitized State Pack on an ended workflow run",
+)
+async def put_run_eval_inputs(
+    workflow_id: UUID,
+    run_id: UUID,
+    body: RunEvalInputsWrite,
+    response: Response,
+    user_id: Annotated[str, Depends(_pack_uploader)],
+    session: DbSession,
+    refinement: Refinement,
+) -> EvalRunInput:
+    """Verify the owner's sanitized State Pack and record its repo on the run."""
+    no_store = {"Cache-Control": "no-store"}
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        await check_bindable_run(session, user_id, workflow_id, run_id)
+    except RefinementRefused as exc:
+        code = (
+            status.HTTP_404_NOT_FOUND
+            if exc.code in ("workflow_missing", "run_missing")
+            else status.HTTP_409_CONFLICT
+        )
+        raise HTTPException(code, str(exc), headers=no_store) from exc
+
+    binding = None
+    if body.state_pack_id is not None:
+        # Release the DB connection before fetching the State Pack manifest over HTTP.
+        await session.commit()
+        try:
+            manifest = await refinement.read_artifact(
+                _own(user_id), f"/v1/eval-artifacts/state-packs/{body.state_pack_id}"
+            )
+        except HTTPException as exc:
+            raise HTTPException(
+                exc.status_code,
+                exc.detail,
+                headers={**(exc.headers or {}), **no_store},
+            ) from exc
+        try:
+            binding = parse_state_pack_eval_binding(body.state_pack_id, manifest)
+        except RefinementRefused as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, str(exc), headers=no_store
+            ) from exc
+
+    try:
+        saved = await bind_run_eval_inputs(
+            session,
+            user_id,
+            workflow_id,
+            run_id,
+            binding=binding,
+            board_snapshot_ref=body.board_snapshot_ref,
+        )
+    except RefinementRefused as exc:
+        code = (
+            status.HTTP_404_NOT_FOUND
+            if exc.code in ("workflow_missing", "run_missing")
+            else status.HTTP_409_CONFLICT
+        )
+        raise HTTPException(code, str(exc), headers=no_store) from exc
+    await notify_refinement(session, workflow_id, evals_of=user_id)
+    await session.commit()
+    return saved
+
+
 class EvalStart(BaseModel):
     """The eval form as it is sent. `id` is the page's own, the same however often this
     form is sent; `values` holds the form's other fields by name."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "anyOf": [
+                {
+                    "properties": {
+                        "eval_plan_id": {"type": "null"},
+                        "eval_plan_revision": {"type": "null"},
+                    },
+                },
+                {
+                    "required": ["eval_plan_id", "eval_plan_revision"],
+                    "properties": {
+                        "eval_plan_id": {"type": "string"},
+                        "eval_plan_revision": {"type": "string"},
+                    },
+                },
+            ]
+        },
+    )
 
     id: UUID
     commit: Text
@@ -3023,8 +3126,19 @@ class EvalStart(BaseModel):
     map_only: StrictBool | None = None
     state_pack: Text | None = None
     base: Text | None = None
+    eval_plan_id: Text | None = None
+    eval_plan_revision: Text | None = None
     team_overrides: EvalTeamOverrides | None = None
     values: dict[str, StrictBool | StrictInt | StrictStr | None] = {}
+
+    @model_validator(mode="after")
+    def eval_plan_pair(self) -> EvalStart:
+        """Require saved eval plan id and revision together when either is supplied."""
+        if (self.eval_plan_id is None) != (self.eval_plan_revision is None):
+            raise ValueError(
+                "eval_plan_id and eval_plan_revision must be supplied together"
+            )
+        return self
 
 
 @router.post(
@@ -3088,7 +3202,13 @@ async def start_refinement_eval(
         **{
             key: value
             for key, value in sent.values.items()
-            if key not in ("variation_of", "team_overrides")
+            if key
+            not in (
+                "variation_of",
+                "team_overrides",
+                "eval_plan_id",
+                "eval_plan_revision",
+            )
         },
         **(
             {"variation_of": sent.variation_of} if sent.variation_of is not None else {}
@@ -3103,7 +3223,10 @@ async def start_refinement_eval(
         },
         "use_refinement_rubric": sent.use_refinement_rubric,
         **({} if sent.map_only is None else {"map_only": sent.map_only}),
-        **sent.model_dump(include={"state_pack", "base"}, exclude_none=True),
+        **sent.model_dump(
+            include={"state_pack", "base", "eval_plan_id", "eval_plan_revision"},
+            exclude_none=True,
+        ),
     }
     if sent.team_overrides is not None:
         form["team_overrides"] = sent.team_overrides.model_dump(

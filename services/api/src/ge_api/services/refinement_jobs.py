@@ -6,8 +6,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -194,6 +195,7 @@ class EvalRunInput(BaseModel):
     captured_at: datetime | None = None
     board_snapshot_ref: UUID | None = None
     sanitized_state_pack_id: str | None = None
+    sanitized_state_pack_revision: str | None = None
 
 
 class EvalInputs(BaseModel):
@@ -202,6 +204,34 @@ class EvalInputs(BaseModel):
     owner_id: str
     workflow_id: UUID
     runs: list[EvalRunInput]
+
+
+_STATE_PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,95}$")
+_REVISION_RE = re.compile(r"^[0-9a-f]{64}$")
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+
+
+class RunEvalInputsWrite(BaseModel):
+    """Owner request binding or clearing a sanitized State Pack on one ended run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    state_pack_id: (
+        Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]*$", max_length=96)] | None
+    )
+    board_snapshot_ref: UUID | None = None
+
+
+@dataclass(frozen=True)
+class StatePackBinding:
+    """Verified metadata extracted from one owner's sanitized State Pack manifest."""
+
+    state_pack_id: str
+    state_pack_revision: str
+    work_repo: str
+    initial_checkout: str
+    captured_at: datetime
 
 
 class RepositoryExpectation(BaseModel):
@@ -1104,6 +1134,198 @@ def _utc(moment: datetime) -> datetime:
     return moment.astimezone(UTC)
 
 
+def _parse_utc_iso(raw: Any) -> datetime | None:
+    """Parse one timezone-aware ISO 8601 timestamp into UTC, or None when invalid."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def _recorded_eval_inputs(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Read explicitly recorded, well-typed historical fields from `eval_inputs`."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, Any] = {}
+    repo_id = raw.get("work_repository_id")
+    if isinstance(repo_id, int) and not isinstance(repo_id, bool) and repo_id > 0:
+        out["work_repository_id"] = repo_id
+    work_repo = raw.get("work_repo")
+    if isinstance(work_repo, str) and work_repo.strip():
+        out["work_repo"] = work_repo.strip()
+    checkout = raw.get("initial_checkout")
+    if isinstance(checkout, str) and _COMMIT_SHA_RE.fullmatch(checkout):
+        out["initial_checkout"] = checkout
+    captured = _parse_utc_iso(raw.get("captured_at"))
+    if captured is not None:
+        out["captured_at"] = captured
+    board_ref = raw.get("board_snapshot_ref")
+    if isinstance(board_ref, str):
+        with suppress(ValueError):
+            out["board_snapshot_ref"] = UUID(board_ref)
+    pack_id = raw.get("sanitized_state_pack_id")
+    if isinstance(pack_id, str) and _STATE_PACK_ID_RE.fullmatch(pack_id):
+        out["sanitized_state_pack_id"] = pack_id
+    pack_rev = raw.get("sanitized_state_pack_revision")
+    if isinstance(pack_rev, str) and _REVISION_RE.fullmatch(pack_rev):
+        out["sanitized_state_pack_revision"] = pack_rev
+    return out
+
+
+def _eval_run_input(row: TraceRun, ended_at: datetime) -> EvalRunInput:
+    """Build one verified run-inputs record from a run row and its recorded metadata."""
+    recorded = _recorded_eval_inputs(row.eval_inputs)
+    return EvalRunInput(
+        run_id=row.run_id,
+        lane=row.lane,
+        folder=row.folder,
+        started_at=_utc(row.started_at),
+        ended_at=_utc(ended_at),
+        **recorded,
+    )
+
+
+def parse_state_pack_eval_binding(
+    pack_id: str, manifest: dict[str, Any]
+) -> StatePackBinding:
+    """Validate an owner's State Pack manifest and extract verified run binding data."""
+    if manifest.get("section") != "state-packs" or manifest.get("id") != pack_id:
+        raise RefinementRefused(
+            "pack_invalid", "State pack manifest does not match the requested pack."
+        )
+    privacy = manifest.get("privacy")
+    if (
+        not isinstance(privacy, dict)
+        or privacy.get("sanitized") is not True
+        or privacy.get("tier") == "local_only"
+    ):
+        raise RefinementRefused(
+            "pack_not_sanitized",
+            "State pack must be sanitized before binding to a run.",
+        )
+    repo = manifest.get("repo")
+    work_repo = repo.get("work_repo") if isinstance(repo, dict) else None
+    base_sha = repo.get("base_sha") if isinstance(repo, dict) else None
+    if (
+        not isinstance(work_repo, str)
+        or not work_repo.strip()
+        or not isinstance(base_sha, str)
+        or not _HEX_SHA_RE.fullmatch(base_sha)
+    ):
+        raise RefinementRefused(
+            "pack_incomplete",
+            "State pack is missing work repository or base commit metadata.",
+        )
+    revision = manifest.get("revision")
+    if not isinstance(revision, str) or not _REVISION_RE.fullmatch(revision):
+        raise RefinementRefused(
+            "pack_incomplete",
+            "State pack is missing a valid manifest revision.",
+        )
+    captured_at = _parse_utc_iso(manifest.get("captured_at"))
+    if captured_at is None:
+        raise RefinementRefused(
+            "pack_incomplete",
+            "State pack is missing capture time metadata.",
+        )
+    return StatePackBinding(
+        state_pack_id=pack_id,
+        state_pack_revision=revision,
+        work_repo=work_repo.strip(),
+        initial_checkout=base_sha.lower(),
+        captured_at=captured_at,
+    )
+
+
+async def _owned_ended_run(
+    session: AsyncSession, owner_id: str, workflow_id: UUID, run_id: UUID
+) -> tuple[TraceRun, datetime]:
+    """Lock the owner's workflow and return one ended, non-collected run."""
+    await _check_owned(session, workflow_id, owner_id)
+    row = await session.scalar(
+        sa.select(TraceRun).where(
+            TraceRun.workflow_id == workflow_id,
+            TraceRun.run_id == run_id,
+            TraceRun.source_workflow_id.is_(None),
+        )
+    )
+    if row is None:
+        raise RefinementRefused("run_missing", "this workflow has no such run")
+    if await has_blocking_lane_removal(session, workflow_id, {row.lane}):
+        raise RefinementRefused("lane_deleting", "this lane is being deleted")
+    if row.ended_at is None:
+        raise RefinementRefused("run_not_ended", "this run has not ended yet")
+    return row, row.ended_at
+
+
+async def check_bindable_run(
+    session: AsyncSession, owner_id: str, workflow_id: UUID, run_id: UUID
+) -> None:
+    """Confirm the caller owns *workflow_id* and *run_id* is ended and mutable."""
+    await _owned_ended_run(session, owner_id, workflow_id, run_id)
+
+
+async def bind_run_eval_inputs(
+    session: AsyncSession,
+    owner_id: str,
+    workflow_id: UUID,
+    run_id: UUID,
+    *,
+    binding: StatePackBinding | None,
+    board_snapshot_ref: UUID | None,
+) -> EvalRunInput:
+    """Record or clear verified eval inputs on one owned ended run."""
+    row, ended_at = await _owned_ended_run(session, owner_id, workflow_id, run_id)
+    if binding is None:
+        row.eval_inputs = (
+            {"board_snapshot_ref": str(board_snapshot_ref)}
+            if board_snapshot_ref is not None
+            else None
+        )
+        return _eval_run_input(row, ended_at)
+    sources = list(
+        await session.scalars(
+            sa.select(RepoSource)
+            .where(RepoSource.owner_id == owner_id)
+            .order_by(RepoSource.created_at.desc(), RepoSource.source_id.desc())
+        )
+    )
+    wanted = binding.work_repo.casefold()
+    matched = [src for src in sources if src.full_name.casefold() == wanted]
+    if not matched:
+        raise RefinementRefused(
+            "repository_not_connected",
+            (
+                f"Connect {binding.work_repo} in Settings -> Repositories before"
+                " binding this state pack."
+            ),
+        )
+    source = max(
+        matched,
+        key=lambda src: (
+            src.created_at or datetime.min.replace(tzinfo=UTC),
+            str(src.source_id),
+        ),
+    )
+    recorded: dict[str, Any] = {
+        "work_repository_id": source.github_repo_id,
+        "work_repo": source.full_name,
+        "initial_checkout": binding.initial_checkout,
+        "captured_at": binding.captured_at.isoformat().replace("+00:00", "Z"),
+        "sanitized_state_pack_id": binding.state_pack_id,
+        "sanitized_state_pack_revision": binding.state_pack_revision,
+    }
+    if board_snapshot_ref is not None:
+        recorded["board_snapshot_ref"] = str(board_snapshot_ref)
+    row.eval_inputs = recorded
+    return _eval_run_input(row, ended_at)
+
+
 async def job_eval_inputs(
     session: AsyncSession, job_id: UUID, key: str | None, asked: EvalInputsAsk
 ) -> EvalInputs:
@@ -1156,16 +1378,7 @@ async def job_eval_inputs(
     return EvalInputs(
         owner_id=owner_id,
         workflow_id=workflow_id,
-        runs=[
-            EvalRunInput(
-                run_id=row.run_id,
-                lane=row.lane,
-                folder=row.folder,
-                started_at=_utc(row.started_at),
-                ended_at=_utc(ended_at),
-            )
-            for row, ended_at in verified
-        ],
+        runs=[_eval_run_input(row, ended_at) for row, ended_at in verified],
     )
 
 

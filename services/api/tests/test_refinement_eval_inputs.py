@@ -146,7 +146,7 @@ def _selector(
 async def test_eval_job_reads_verified_run_metadata_with_six_null_historical_fields(
     store: Store, call: Any
 ) -> None:
-    """Return owner, workflow, UTC run instants, and six explicit nulls."""
+    """Return owner, workflow, UTC run instants, and explicit null historical fields."""
     _seed_job(store, lane=LANE, roles=("builder",))
     start_a = datetime(2026, 12, 20, 14, 0, 0, tzinfo=OFFSET_PLUS_2)
     end_a = datetime(2026, 12, 20, 15, 0, 0, tzinfo=OFFSET_PLUS_2)
@@ -178,6 +178,7 @@ async def test_eval_job_reads_verified_run_metadata_with_six_null_historical_fie
                 "captured_at": None,
                 "board_snapshot_ref": None,
                 "sanitized_state_pack_id": None,
+                "sanitized_state_pack_revision": None,
             },
             {
                 "run_id": str(RUN_B),
@@ -191,9 +192,42 @@ async def test_eval_job_reads_verified_run_metadata_with_six_null_historical_fie
                 "captured_at": None,
                 "board_snapshot_ref": None,
                 "sanitized_state_pack_id": None,
+                "sanitized_state_pack_revision": None,
             },
         ],
     }
+
+
+async def test_eval_job_returns_explicitly_recorded_run_eval_inputs(
+    store: Store, call: Any
+) -> None:
+    """Return recorded repo, commit, capture time and state pack from the run."""
+    _seed_job(store, lane=LANE, roles=("builder",))
+    captured = datetime(2026, 12, 20, 13, 30, 0, tzinfo=OFFSET_PLUS_2)
+    board_ref = UUID(int=777)
+    run = _seed_run(RUN_A, folder=FOLDER_A)
+    run.eval_inputs = {
+        "work_repository_id": 42,
+        "work_repo": "acme/shop",
+        "initial_checkout": "c" * 40,
+        "captured_at": captured.isoformat(),
+        "board_snapshot_ref": str(board_ref),
+        "sanitized_state_pack_id": "shop-opening",
+        "sanitized_state_pack_revision": "d" * 64,
+    }
+    store.rows.append(run)
+    answer = await call(
+        PATH, {"runs": [_selector(RUN_A, LANE, FOLDER_A)]}, account=JOB, key=KEY
+    )
+    assert answer.status_code == 200
+    (returned,) = answer.json()["runs"]
+    assert returned["work_repository_id"] == 42
+    assert returned["work_repo"] == "acme/shop"
+    assert returned["initial_checkout"] == "c" * 40
+    assert returned["captured_at"] == _iso_utc(captured)
+    assert returned["board_snapshot_ref"] == str(board_ref)
+    assert returned["sanitized_state_pack_id"] == "shop-opening"
+    assert returned["sanitized_state_pack_revision"] == "d" * 64
 
 
 async def test_full_eval_and_master_eval_jobs_read_common_lane_runs(
