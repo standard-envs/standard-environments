@@ -52,7 +52,7 @@
 .terminal :global(.prose) hr { margin-block: 1em; border: 0; border-top: 1px solid var(--border-soft); }
 .terminal :global(.prose) a { color: var(--accent-soft-foreground); text-decoration: underline; text-underline-offset: 3px; }
 .terminal :global(.prose) code { padding: 1px 4px; border-radius: 3px; background: var(--elev); }
-.terminal :global(.prose) pre { overflow-x: auto; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 4px; background: var(--elev); }
+.terminal :global(.prose) pre:not([data-theme="dark"]) { overflow-x: auto; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 4px; background: var(--elev); }
 .terminal :global(.prose) pre code { padding: 0; background: none; }
 .terminal :global(.prose) table { display: block; overflow-x: auto; max-width: 100%; border-collapse: collapse; }
 .terminal :global(.prose) :is(th, td) { padding: 3px 16px 3px 0; border-bottom: 1px solid var(--border-soft); text-align: left; vertical-align: top; }

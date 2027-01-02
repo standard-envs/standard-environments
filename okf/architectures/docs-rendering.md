@@ -24,6 +24,7 @@ covers:
   - "web/src/lib/robots-policy.ts"
   - "web/src/components/docs/docs-code.tsx"
   - "web/src/lib/code-languages.ts"
+  - "web/src/lib/code-language-metadata.ts"
   - "web/src/components/docs/docs-diagram.tsx"
   - "web/src/components/docs/docs-editor-image.ts"
   - "web/src/components/docs/docs-reader.tsx"
@@ -68,8 +69,8 @@ preview shows its name as a button that reveals the player, as images do. A vide
 any other URL shows "Video unavailable". That notice, "Image unavailable" for a bad image URL,
 and the image retry notice share one component in the error status color.
 
-Code blocks render through `docs-code.tsx`, with names and grammars from the registry in
-`web/src/lib/code-languages.ts` that the editor and `source-code.tsx` also read. An untitled `bash`, `sh`,
+Code blocks render through `docs-code.tsx`; language names and window kinds come from
+`web/src/lib/code-language-metadata.ts`, while `code-languages.ts` attaches grammars for the editor and `source-code.tsx`. An untitled `bash`, `sh`,
 `shell`, `zsh` or `console` block is a terminal window whose `$ ` lines are commands, and Copy
 takes those commands without their prompts. `docsCopyText` builds that paste, and
 `docs-code.test.ts` runs every guide `docs_seed.json` lists through it: a block pastes every custom

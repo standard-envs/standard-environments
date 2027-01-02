@@ -5,6 +5,7 @@ import { Check, Copy, X } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, useRef, useState } from "react";
 
+import { TerminalBlock } from "@/components/ui/terminal-block";
 import { Failure } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import type { EddBoard } from "@/data/edd-client";
@@ -135,7 +136,7 @@ export function EddSaveModal({ board, library, repoBusy, onSave, onClose }: {
                 {copied === command ? "Copied" : "Copy command"}
               </button>
             </div>
-            <pre className="overflow-x-auto rounded-lg bg-bg px-3 py-2 font-mono text-[12px] text-text"><code>{command}</code></pre>
+            <TerminalBlock>{command}</TerminalBlock>
           </section>
         ) : null}
       </div>

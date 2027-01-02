@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { TerminalBlock } from "@/components/ui/terminal-block";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { ModelSamplingForm } from "@/components/model-sampling-form";
 import { ModelSettingsForm } from "@/components/model-settings-form";
@@ -1060,11 +1061,11 @@ function ConnectorPanel({
         <li>
           <b className="font-medium text-text">4. Run it</b> while the server is
           up:
-          <ul className="mt-1 grid gap-0.5">
+          <ul className="mt-1 grid gap-1.5">
             {Object.entries(connector.runCommands).map(([platform, command]) => (
-              <li key={platform} className="flex items-center gap-2 font-mono text-[10.5px]">
-                <span className="w-16 shrink-0 text-faint">{platform}</span>
-                <code className="truncate">{command}</code>
+              <li key={platform} className="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)_auto] items-center gap-2 font-mono text-[10.5px]">
+                <span className="text-faint">{platform}</span>
+                <TerminalBlock className="text-[10.5px]">{command}</TerminalBlock>
                 <button
                   type="button"
                   className="shrink-0 text-faint hover:text-text"

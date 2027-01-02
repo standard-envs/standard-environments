@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
+import { TerminalBlock } from "@/components/ui/terminal-block";
 import type { useApiKeys } from "@/data/api-keys-hooks";
 import type { TraceFolder } from "@/data/traces-client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -299,12 +300,7 @@ export function WorkflowSetupPanel({
           </span>
           <CopyButton text={terminalCommands} label="Copy commands" />
         </div>
-        <pre
-          aria-label="Your terminal commands"
-          className="whitespace-pre-wrap break-all rounded bg-panel p-2 font-mono text-xs tabular-nums"
-        >
-          {terminalCommands}
-        </pre>
+        <TerminalBlock label="Your terminal commands" wrap>{terminalCommands}</TerminalBlock>
       </div>
 
       <div className="space-y-2 border-t border-border-soft pt-2.5">

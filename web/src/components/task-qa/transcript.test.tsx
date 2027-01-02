@@ -40,3 +40,20 @@ describe("restored failed turns", () => {
     },
   );
 });
+
+describe("transcript code fences", () => {
+  it("styles console fences as terminals and keeps file fences unchanged", () => {
+    render(<MarkdownText text={"```console\nse auth\n```\n\n```json\n{}\n```"} />);
+    expect(screen.getByText("se auth").closest("pre")).toHaveAttribute("data-theme", "dark");
+    expect(screen.getByText("{}").closest("pre")).not.toHaveAttribute("data-theme");
+  });
+});
+
+describe("streaming transcript", () => {
+  it("preserves the code block when text updates", () => {
+    const { container, rerender } = render(<MarkdownText text={"```sh\necho hello\n```"} />);
+    const pre = container.querySelector("pre");
+    rerender(<MarkdownText text={"```sh\necho hello\n```\n\nMore text."} />);
+    expect(container.querySelector("pre")).toBe(pre);
+  });
+});

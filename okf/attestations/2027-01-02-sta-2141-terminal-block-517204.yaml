@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-2141-terminal-block"
+  at: "2027-01-02T03:29:58.619275Z"
+  kind: reread
+  status: pass
+  method: "Scoped: read the EDD saved-copy and preview passages, team command preview, trace setup panel, Task QA conversation, credential gateway lines and connector steps against their changed renderers; remaining note content and backend behavior not re-read."
+  details: "Command displays now use a dark terminal block; source commands, copy handlers, config fields and the conversation chrome are retained."
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2141-terminal-block"
+  at: "2027-01-02T03:29:58.619275Z"
+  kind: reread
+  status: pass
+  method: "Scoped: read the EDD saved-copy and preview passages, team command preview, trace setup panel, Task QA conversation, credential gateway lines and connector steps against their changed renderers; remaining note content and backend behavior not re-read."
+  details: "Command displays now use a dark terminal block; source commands, copy handlers, config fields and the conversation chrome are retained."
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "codex/sta-2141-terminal-block"
+  at: "2027-01-02T03:29:58.619275Z"
+  kind: reread
+  status: pass
+  method: "Scoped: read the EDD saved-copy and preview passages, team command preview, trace setup panel, Task QA conversation, credential gateway lines and connector steps against their changed renderers; remaining note content and backend behavior not re-read."
+  details: "Command displays now use a dark terminal block; source commands, copy handlers, config fields and the conversation chrome are retained."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-2141-terminal-block"
+  at: "2027-01-02T03:29:58.619275Z"
+  kind: reread
+  status: pass
+  method: "Scoped: read the EDD saved-copy and preview passages, team command preview, trace setup panel, Task QA conversation, credential gateway lines and connector steps against their changed renderers; remaining note content and backend behavior not re-read."
+  details: "Command displays now use a dark terminal block; source commands, copy handlers, config fields and the conversation chrome are retained."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-2141-terminal-block"
+  at: "2027-01-02T03:29:58.619275Z"
+  kind: reread
+  status: pass
+  method: "Scoped: read the EDD saved-copy and preview passages, team command preview, trace setup panel, Task QA conversation, credential gateway lines and connector steps against their changed renderers; remaining note content and backend behavior not re-read."
+  details: "Command displays now use a dark terminal block; source commands, copy handlers, config fields and the conversation chrome are retained."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/sta-2141-terminal-block"
+  at: "2027-01-02T03:29:58.619275Z"
+  kind: reread
+  status: pass
+  method: "Scoped: read the EDD saved-copy and preview passages, team command preview, trace setup panel, Task QA conversation, credential gateway lines and connector steps against their changed renderers; remaining note content and backend behavior not re-read."
+  details: "Command displays now use a dark terminal block; source commands, copy handlers, config fields and the conversation chrome are retained."
+- note: "okf/runbooks/connect-self-hosted-server.md"
+  by: "codex/sta-2141-terminal-block"
+  at: "2027-01-02T03:29:58.619275Z"
+  kind: reread
+  status: pass
+  method: "Scoped: read the EDD saved-copy and preview passages, team command preview, trace setup panel, Task QA conversation, credential gateway lines and connector steps against their changed renderers; remaining note content and backend behavior not re-read."
+  details: "Command displays now use a dark terminal block; source commands, copy handlers, config fields and the conversation chrome are retained."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2141-terminal-block"
+  at: "2027-01-02T03:30:07.996430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the EDD guide passage and docs-rendering dependency for the changed command-display and language-registry terms; the rest of docs-authoring was not read."
+  details: "The dependency names language metadata separately from syntax grammars; guide behavior is unchanged."
