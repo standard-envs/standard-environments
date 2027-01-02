@@ -1028,7 +1028,7 @@ it("opens a collapsed details disclosure when revealing harnesses-integration an
     return (
       <div>
         <button onClick={/** Reveal the integration details disclosure. */ () => docs.showInApp("harnesses-integration")}>Reveal integration</button>
-        <SourceIntegration />
+        <SourceIntegration onSelectRevision={/** This disclosure fixture has no harness revision. */ () => {}} />
       </div>
     );
   }

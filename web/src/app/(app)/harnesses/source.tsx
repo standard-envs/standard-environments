@@ -83,6 +83,8 @@ export function HarnessSource({
   const [chosen, setView] = useState<HarnessView | undefined>(initialView);
   const view = chosen ?? defaultView;
   const [refresh, setRefresh] = useState(false);
+  const [revision, setRevision] = useState(initialRevision);
+  const [revisionView, setRevisionView] = useState(initialView);
   const [selected, setSelected] = useState<string | null>(initialPath);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -93,7 +95,7 @@ export function HarnessSource({
   const unavailable = privateVersion || external ? null : reason ?? null;
   const browsable = !external && !unavailable;
   // The early tree counts only once the catalog itself opens this harness on that same browsable view.
-  const possible = !!harness && browsable && !refresh;
+  const possible = !!harness && browsable && !refresh && !revision;
   const confirmed = possible && earlyTree?.view === view;
   // The first catalog answer decides for good, waiting for the early read only while it could still match.
   const [adopted, setAdopted] = useState<boolean>();
@@ -108,18 +110,18 @@ export function HarnessSource({
       name,
       view,
       refresh,
-      initialRevision,
+      revision,
       browsable,
     ],
     // Review finding (an unqualified revision should mean original) does not hold: the page
     // writes `view` beside every `revision` (selectFile, since #946), and a harness that opens
     // on its adapter never showed an original tree, so no link pairs it with an original revision.
     queryFn: /** Load the selected source tree with request cancellation; the first read takes an adopted early tree. */ ({ signal }) => {
-      const offer = adopted && !early.current.treeTaken && view === earlyTree?.view && !refresh ? earlyTree : undefined;
+      const offer = adopted && !early.current.treeTaken && view === earlyTree?.view && !refresh && !revision ? earlyTree : undefined;
       early.current.treeTaken = true;
       if (offer) return Promise.resolve(offer);
       return harnessRequest(
-        `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === (initialView ?? defaultView) ? { revision: initialRevision } : {}) })}`,
+        `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(revision && !refresh && view === (revisionView ?? defaultView) ? { revision } : {}) })}`,
         harnessTreeSchema, { signal },
       );
     },
@@ -127,7 +129,7 @@ export function HarnessSource({
     // a tree read started sooner marks the early tree taken and reads it again.
     enabled: (privateVersion || !catalog.isPending) && browsable && !defaultRead.isFetching,
     retry: false,
-    staleTime: Infinity,
+    staleTime: revision && !refresh && view === (revisionView ?? defaultView) ? Infinity : 0,
     refetchOnWindowFocus: false,
   });
   const path = useMemo(/** Prefer the selected file, then an entrypoint, README, or first path. */ () =>
@@ -138,7 +140,7 @@ export function HarnessSource({
     queryFn: /** Read the early tree's selected file with request cancellation. */ ({ signal }) =>
       harnessText(harnessFileUrl(name, earlyTree!.view as HarnessView, earlyTree!.revision, earlyPath!), signal),
     // Only until the catalog decides, and not once a tab or Refresh rules the early tree out.
-    enabled: eligible && adopted === undefined && !!earlyPath && !refresh && (chosen ?? earlyTree?.view) === earlyTree?.view,
+    enabled: eligible && adopted === undefined && !!earlyPath && !refresh && !revision && (chosen ?? earlyTree?.view) === earlyTree?.view,
     retry: false,
     staleTime: Infinity,
     gcTime: 0,
@@ -288,6 +290,7 @@ export function HarnessSource({
                   setView(tab);
                   setSelected(null);
                   setRefresh(false);
+                  setRevision("");
                   setBaseline(null);
                   window.history.replaceState(null, "", `?view=${tab}`);
                 }}
@@ -347,11 +350,6 @@ export function HarnessSource({
               <span className="font-mono">
                 {displayedTree.repository} · {displayedTree.revision.slice(0, 12)}
               </span>
-              {refresh && !installedSource && (
-                <span>
-                  Latest upstream preview · existing runs keep their version
-                </span>
-              )}
             </div>
             <SourceBrowser
               key={`${name}-${view}-${displayedTree.revision}`}
@@ -365,7 +363,14 @@ export function HarnessSource({
             />
           </>
         )}
-        {!privateVersion && <SourceIntegration harness={harness} />}
+        {!privateVersion && <SourceIntegration harness={harness} onSelectRevision={/** Open the reviewed original even when the address already names it. */ (selectedRevision) => {
+          setView("original");
+          setSelected(null);
+          setRefresh(false);
+          setBaseline(null);
+          setRevision(selectedRevision);
+          setRevisionView("original");
+        }} />}
       </div>
     </div>
   );

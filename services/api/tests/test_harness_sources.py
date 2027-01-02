@@ -447,3 +447,64 @@ async def test_pinned_github_location_lists_named_revision(
     assert listing is not None
     assert listing.args[2:] == ("scaleapi/mcp-atlas", revision)
     assert listing.kwargs == {"store": store, "keep": None}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("archived", [False, True], ids=["reviewed", "head"])
+async def test_ale_claw_entrypoints_resolve_both_reviewed_and_head(
+    monkeypatch, pinned_source_catalog, archived
+):
+    """Both historical and moved catalog paths identify the actual ALE entrypoints."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services import harness_sources
+
+    prefix = "archive/v1.1/" if archived else ""
+    paths = [
+        prefix + "ale_run/agents/ale_claw/harness/agent_loop.py",
+        prefix + "ale_run/agents/ale_claw/harness/model/unified_loop.py",
+    ]
+    monkeypatch.setattr(
+        harness_sources.harness_upstream,
+        "tree_sizes",
+        AsyncMock(return_value={path: 10 for path in paths} | {"README.md": 5}),
+    )
+    async with httpx.AsyncClient() as client:
+        tree = await harness_sources.source_tree(
+            AsyncMock(spec=AsyncSession),
+            client,
+            "ale-claw",
+            "original",
+            requested_revision="a" * 40,
+        )
+    assert tree.entrypoints == sorted(paths)
+
+
+@pytest.mark.anyio
+async def test_atlas_head_without_historical_paths_has_no_entrypoint(
+    monkeypatch, pinned_source_catalog
+):
+    """Missing Atlas Python paths do not select unrelated source as an entrypoint."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services import harness_sources
+
+    monkeypatch.setattr(
+        harness_sources.harness_upstream,
+        "tree_sizes",
+        AsyncMock(return_value={"README.md": 5, "policy.ts": 10}),
+    )
+    async with httpx.AsyncClient() as client:
+        tree = await harness_sources.source_tree(
+            AsyncMock(spec=AsyncSession),
+            client,
+            "mcp-atlas-lhaw-python",
+            "original",
+            requested_revision="a" * 40,
+        )
+    assert tree.entrypoints == []
+    assert tree.paths == ["README.md", "policy.ts"]

@@ -20,7 +20,7 @@ function evidenceHref(value: string): string | null {
 }
 
 /** Preserve runtime and provenance metadata behind a closed source-page disclosure. */
-export function SourceIntegration({ harness }: { harness?: AgentCatalogEntry }) {
+export function SourceIntegration({ harness, onSelectRevision }: { harness?: AgentCatalogEntry; onSelectRevision: (revision: string) => void }) {
   const status = harness ? STATUS[harness.status] : null;
   const fields = harness ? [
     ["Catalog identifier", harness.id],
@@ -38,6 +38,8 @@ export function SourceIntegration({ harness }: { harness?: AgentCatalogEntry }) 
     ["Runtime requirements", harness.runtimeRequirements],
   ] : [];
   const upstream = harness?.upstreamUrl ? evidenceHref(harness.upstreamUrl) : null;
+  const reviewed = harness?.origin === "benchmark_native" && harness.upstreamRevision && upstream
+    && new URL(upstream).hostname === "github.com" ? harness.upstreamRevision : null;
   return (
     <details data-docs-target="harnesses-integration" tabIndex={-1} className="text-sm">
       <summary className="cursor-pointer text-muted">Integration details</summary>
@@ -53,7 +55,11 @@ export function SourceIntegration({ harness }: { harness?: AgentCatalogEntry }) 
           {fields.map(/** Render recorded scalar catalog metadata without adding empty rows. */ ([label, value]) => value ? (
             <div key={label}>
               <dt className="font-medium text-text">{label}</dt>
-              <dd className="break-all">{value}</dd>
+              <dd className="break-all">{label === "Reviewed revision" && reviewed
+                ? <Link href={`?${new URLSearchParams({ view: "original", revision: reviewed })}`} onClick={/** Reset the source view for an ordinary in-page navigation. */ (event) => {
+                  if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onSelectRevision(reviewed);
+                }} className="text-accent underline">{value}</Link>
+                : value}</dd>
             </div>
           ) : null)}
           {harness.upstreamUrl && <div>

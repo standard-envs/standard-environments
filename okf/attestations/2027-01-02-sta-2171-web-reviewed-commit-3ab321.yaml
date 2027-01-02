@@ -1,0 +1,26 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:05:55.275138Z"
+  kind: reread
+  status: pass
+  method: "Read both notes and compared changed source-browsing and catalog-path passages with source.tsx, source-integration.tsx, harness_sources.py and catalog.json; unrelated implementation paths were not reverified."
+  details: "Reviewed revision navigation, unnamed tree revalidation and ALE/Atlas source paths."
+- note: "okf/agents/README.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:05:55.275138Z"
+  kind: reread
+  status: pass
+  method: "Read both notes and compared changed source-browsing and catalog-path passages with source.tsx, source-integration.tsx, harness_sources.py and catalog.json; unrelated implementation paths were not reverified."
+  details: "Reviewed revision navigation, unnamed tree revalidation and ALE/Atlas source paths."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:06:04.301164Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these through harnesses guide content and docs-context test fixture; searched their Harnesses and disclosure passages, without rereading either note in full or changing guide rendering behavior."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-2171"
+  at: "2027-01-02T10:06:04.301164Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these through harnesses guide content and docs-context test fixture; searched their Harnesses and disclosure passages, without rereading either note in full or changing guide rendering behavior."
