@@ -293,8 +293,8 @@ def check_reviews(repo: str, pull: str, pr: Schema) -> None:
         raise AdapterError("Insufficient approvals for the current head SHA")
 
 
-def merge(repo: str, path: str, params: Schema) -> Any:
-    """Check access, revision and current approvals before merging."""
+def require_write(repo: str) -> None:
+    """Check the current seat's repository permission before any tool writes."""
     user = request("GET", "/user")
     login = segment(user["login"])
     access = request("GET", f"{repo}/collaborators/{login}/permission")
@@ -302,7 +302,11 @@ def merge(repo: str, path: str, params: Schema) -> Any:
         "admin",
         "write",
     }:
-        raise AdapterError("Merge requires write permission")
+        raise AdapterError("This tool requires write permission")
+
+
+def merge(repo: str, path: str, params: Schema) -> Any:
+    """Check revision and current approvals before merging."""
     pull = path.removesuffix("/merge")
     pr = request("GET", pull)
     expected = params.pop("expected_head_sha")
@@ -327,6 +331,8 @@ def forward(tool: Tool, params: Schema) -> Any:
     path = repo + route.format(
         **{k: segment(params.pop(k)) for k in re.findall(r"{(\w+)}", route)}
     )
+    if method != "GET":
+        require_write(repo)
     if tool.name == "merge_pull_request":
         return merge(repo, path, params)
     query = "?" + urlencode(params) if method == "GET" and params else ""

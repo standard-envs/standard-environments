@@ -433,3 +433,51 @@ def test_non_object_fields(server, field, invalid):
         )
     reply = server.dispatch(message)
     assert reply.get("error", {}).get("code") == -32602
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("create_branch", REPO | {"branch": "topic", "sha": HEAD}),
+        (
+            "create_or_update_file",
+            REPO | {"path": "a", "message": "add", "content": "YQ=="},
+        ),
+        ("create_issue", REPO | {"title": "Task"}),
+        ("update_issue", REPO | {"issue_number": 3, "state": "closed"}),
+        ("add_issue_comment", REPO | {"issue_number": 3, "body": "Note"}),
+        (
+            "create_pull_request",
+            REPO | {"head": "topic", "base": "main", "title": "PR"},
+        ),
+        ("create_pull_request_review_comment", PULL | {"path": "a", "body": "Note"}),
+        ("create_pull_request_review", PULL | {"event": "APPROVE"}),
+        ("update_pull_request", PULL | {"state": "closed"}),
+        ("update_pull_request", PULL | {"base": "release"}),
+        ("dismiss_pull_request_review", PULL | {"review_id": 3, "message": "Resolved"}),
+        ("create_check_run", REPO | {"head_sha": HEAD, "name": "build"}),
+        ("create_commit_status", REPO | {"sha": HEAD, "state": "success"}),
+    ],
+)
+def test_repository_write_access(server, service, monkeypatch, tool, arguments):
+    """A reader can inspect the PR, and promotion to writer enables changes."""
+    read = service.route
+    changes = []
+
+    def route(method, path, body):
+        """Model Fullsend accepting an authenticated change without a role check."""
+        if method == "GET":
+            return read(method, path, body)
+        changes.append(body)
+        return {"id": 3}
+
+    monkeypatch.setattr(service, "route", route)
+    service.permission = "read"
+    result = server.call_tool("get_pull_request", PULL)
+    assert json.loads(result["content"][0]["text"])["head"]["sha"] == HEAD
+    denied = server.call_tool(tool, arguments)
+    assert denied["isError"] and "write permission" in str(denied)
+    assert not changes
+    service.permission = "write"
+    assert not server.call_tool(tool, arguments)["isError"]
+    assert len(changes) == 1

@@ -44,7 +44,15 @@ Repeat `--writer` or optionally `--reader` for each seat. This creates a public
 repository inside the isolated service with an initial commit on `main`,
 one required current approval and admin enforcement. Supply any authorized
 starting tree separately. The operator gets a private JSON login-to-token map.
-Give each agent its own token only. After a failed seed or between trials,
+Give each agent its own token only.
+
+The adapter treats `--reader` seats as strictly read-only, including issues,
+comments and reviews. Discovery lists the same tools for every seat. Before
+each write the adapter checks for repository write or admin permission or
+site admin status. This policy applies to MCP calls. Restrict direct access
+to Fullsend separately.
+
+After a failed seed or between trials,
 stop Fullsend and start with a new data directory and new token file.
 There is no HTTP reset.
 
@@ -82,10 +90,10 @@ Trust its internal root CA in the client, set `GH_HOST=ghemu.local` and provide 
 | REST reviews | Self-approval returns 422. Use the current `commit_id` on approval. Code-owner reviews, actor restrictions, conversation resolution, signatures, merge queues and branch locking are unsupported. |
 | CI | The checks tool reads one page of check runs (`page`, `per_page`) and combined commit status at the PR head. Publishing results does not run a CI worker. Supply isolated workers and dependencies separately. |
 
-Use `merge_pull_request` with `expected_head_sha`. It requires write or admin
-permission or a site admin, compares the PR's reported head SHA, and when
-stale reviews are dismissed counts approvals at that SHA using each user's
-latest nonpending review. Fullsend handles remaining protection rules.
+Use `merge_pull_request` with `expected_head_sha`. After the permission
+check, the adapter compares the supplied SHA with the PR's reported head.
+When stale dismissal is enabled, it counts approvals at that SHA using each
+user's latest nonpending review. Fullsend handles remaining protection rules.
 Raw REST merge lacks equivalent permission and SHA checks. Atomic merge
 with concurrent writers is unsupported. A push between the checks and the
 merge can change which revision lands. The trial must serialize writes,
