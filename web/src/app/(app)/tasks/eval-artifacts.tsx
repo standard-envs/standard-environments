@@ -640,14 +640,14 @@ function FileList({
   onSelect: (path: string) => void;
 }) {
   return (
-    <section aria-label={label} className="min-w-0 overflow-hidden rounded-lg border border-border-soft">
+    <section aria-label={label} className="min-w-0 overflow-hidden rounded-lg border border-border-soft bg-panel">
       <h3 className="border-b border-border-soft bg-elev px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-faint">
         {label}
       </h3>
       {entries.length === 0 ? (
         <p className="px-3 py-2 font-mono text-[11px] text-faint">No files.</p>
       ) : (
-        <ul className="divide-y divide-border-soft">
+        <ul>
           {entries.map((entry) => {
             const active = entry.path === activePath;
             return (
@@ -713,7 +713,7 @@ function FilePreview({
     return (
       <section
         aria-label="Preview"
-        className="grid min-w-0 place-items-center rounded-lg border border-border-soft p-6"
+        className="grid min-w-0 place-items-center rounded-lg border border-border-soft bg-panel p-6"
       >
         <p className="font-mono text-[11px] text-faint">Select a file to preview.</p>
       </section>
@@ -794,7 +794,7 @@ function FilePreview({
   return (
     <section
       aria-label={`Preview ${entry.path}`}
-      className="min-w-0 overflow-hidden rounded-lg border border-border-soft"
+      className="min-w-0 overflow-hidden rounded-lg border border-border-soft bg-panel"
     >
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-elev px-3 py-1.5">
         <span className="min-w-0 break-all font-mono text-[11.5px] text-text">{entry.path}</span>

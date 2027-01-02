@@ -356,6 +356,11 @@ it("shows separate files and scenario_files tables, previews text/binary/truncat
 
   const filesSection = await screen.findByRole("region", { name: "Files" });
   const scenarioSection = screen.getByRole("region", { name: "Scenario files" });
+  for (const section of [filesSection, scenarioSection]) {
+    expect(section).toHaveClass("bg-panel");
+    expect(within(section).getByRole("heading")).toHaveClass("border-b", "border-border-soft");
+    expect(within(section).getByRole("list")).not.toHaveClass("divide-y");
+  }
   expect(within(filesSection).getByText("initial_state/board.json")).toBeVisible();
   expect(within(scenarioSection).getByText("scenario/advance.sh")).toBeVisible();
   expect(within(scenarioSection).getByText("executable")).toBeVisible();
@@ -382,6 +387,8 @@ it("shows separate files and scenario_files tables, previews text/binary/truncat
 
   await user.click(within(filesSection).getByRole("button", { name: /initial_state\/board\.json/ }));
   const preview = await screen.findByRole("region", { name: /Preview/ });
+  expect(preview).toHaveClass("bg-panel");
+  expect(within(preview).getByText("initial_state/board.json").parentElement).toHaveClass("border-b", "border-border-soft");
   expect(within(preview).getByText(longText)).toBeVisible();
   expect(screen.queryByText(/limited to 10,000/i)).not.toBeInTheDocument();
 

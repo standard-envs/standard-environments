@@ -1152,6 +1152,8 @@ previews render API-returned text or `binary`/`truncated`/`withheld`
 states with **Reload manifest** when an initial preview returns 409 or 404. A failed
 manifest reload leaves the preview as it was. A successful reload with the same revision
 retries the selected preview.
+The file lists and preview use the theme's panel fill. File lists keep a divider
+under the heading and omit dividers between files.
 A failed Show more request retries its page cursor. The pull command requires a matching
 manifest section and ID and a 64-digit lowercase hexadecimal revision. It quotes each
 selector as a shell argument.

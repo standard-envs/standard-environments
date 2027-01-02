@@ -142,6 +142,8 @@ Since STA-892, the MCP guide describes opening files or downloading an archive w
 another source read is in progress. The Harnesses guide describes browsing in another
 tab while a repository import runs, and that disconnecting the repository before the
 import finishes saves nothing but still counts toward the storage limits.
+The Workbench, Harnesses and MCP guides describe choosing a file for its numbered
+preview, which sits below the tree on narrow screens.
 Both benchmark guides describe Download training data. The public guide requires write access. The custom guide limits the action to owners of editable benchmarks. Both cover task scope, reuse rights, exclusions, SFT and DPO records, review and local downloads.
 
 The Custom benchmarks guide explains how Community search and filters narrow published cards.

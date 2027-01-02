@@ -11,9 +11,12 @@ import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { FileTree } from "@/components/file-tree";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { SourceCode } from "@/components/source-code";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 500;
 const MAX_TREE_ENTRIES = 2000;
+const actionClassName = "border border-border bg-panel";
 
 /** Build only one page's ancestors; unusually deep paths use the flat list. */
 function pageEntries(paths: string[], sizes: Record<string, number>): ManifestEntry[] | null {
@@ -85,8 +88,8 @@ function PageSteps({ page, total, unit, previous, next, onPage }: {
     <>
       <p>{total ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, total)} of {total} {unit}</p>
       <div className="flex justify-between gap-3">
-        <button type="button" disabled={page === 0} onClick={/** Show the rows before these. */ () => onPage(page - 1)} className={actionButtonClass}>{previous}</button>
-        <button type="button" disabled={start + PAGE_SIZE >= total} onClick={/** Show the rows after these. */ () => onPage(page + 1)} className={actionButtonClass}>{next}</button>
+        <Button type="button" variant="secondary" size="sm" disabled={page === 0} onClick={/** Show the rows before these. */ () => onPage(page - 1)} className={actionClassName}>{previous}</Button>
+        <Button type="button" variant="secondary" size="sm" disabled={start + PAGE_SIZE >= total} onClick={/** Show the rows after these. */ () => onPage(page + 1)} className={actionClassName}>{next}</Button>
       </div>
     </>
   );
@@ -143,7 +146,7 @@ export const SourcePaths = memo(function SourcePaths({ tree, path, onSelect, onS
   const itemLabel = folderMode ? "folders" : "files";
   const unit = query ? `matches · ${sourceRows.length} ${itemLabel} total` : itemLabel;
   return (
-    <aside className={`max-h-[75vh] overflow-auto ${onSelect ? "border-b border-border lg:border-b-0 lg:border-r" : ""}`}>
+    <aside className={`max-h-[75vh] overflow-auto bg-panel ${onSelect ? "border-b border-border lg:border-b-0" : "rounded-md"}`}>
       <div className="space-y-2 border-b border-border p-3 text-xs">
         <input type="search" aria-label="Search source paths" placeholder="Search source paths…"
           value={query} onChange={/** Restart at the first page when the path filter changes. */ (event) => { setQuery(event.target.value); setPage(0); }}
@@ -164,9 +167,6 @@ export const SourcePaths = memo(function SourcePaths({ tree, path, onSelect, onS
     </aside>
   );
 });
-
-const actionButtonClass =
-  "inline-flex items-center rounded-md border border-border bg-panel px-2.5 py-1 text-xs font-medium text-accent hover:border-accent/60 disabled:opacity-50";
 
 /** Allow only public HTTPS URLs without embedded credentials. */
 export function safeHttpsUrl(
@@ -220,23 +220,32 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
   const [downloadError, setDownloadError] = useScopedDownloadError(rawUrl);
   const fallbackFilename = path?.split("/").at(-1) || "source";
   return (
-    <div className="grid overflow-hidden rounded-lg border border-border lg:grid-cols-[300px_minmax(0,1fr)]">
+    <div className="grid overflow-hidden rounded-lg border border-border bg-panel lg:grid-cols-[300px_minmax(0,1fr)]">
       <SourcePaths tree={tree} path={path} onSelect={onSelect} />
-      <section className="min-w-0" aria-label={path ? `Preview ${path}` : undefined}>
+      <section className="min-w-0 border-border lg:border-l" aria-label={path ? `Preview ${path}` : undefined}>
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-xs">
           <span className="mr-auto break-all font-mono">{path}</span>
           {details}
-          {content !== undefined && <button type="button" onClick={/** Copy the full source text. */ () => void onCopy(content)} className={actionButtonClass}>{copied ? "Copied" : "Copy"}</button>}
+          {content !== undefined && (
+            <Button type="button" variant="secondary" size="sm" className={actionClassName}
+              onClick={/** Copy the full source text. */ () => void onCopy(content)}>
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          )}
           {rawUrl ? (
             <PaidDownloadLink
               href={rawUrl}
               fallbackFilename={fallbackFilename}
-              className={actionButtonClass}
+              className={cn(buttonVariants({ variant: "secondary", size: "sm" }), actionClassName)}
               onError={setDownloadError}
             >
               Raw / download
             </PaidDownloadLink>
-          ) : onDownload ? <button type="button" onClick={onDownload} className={actionButtonClass}>Raw / download</button> : null}
+          ) : onDownload ? (
+            <Button type="button" variant="secondary" size="sm" className={actionClassName} onClick={onDownload}>
+              Raw / download
+            </Button>
+          ) : null}
         </div>
         {downloadError ? <p role="alert" className="border-b border-border px-4 py-2 text-xs text-err"><CreditRefusalText text={downloadError} /></p> : null}
         {loading ? <p className="p-5 text-muted">Loading file…</p>

@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-2140-ide-source-browser"
+  at: "2027-01-02T03:02:23.559344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched ADR-0072 for Saved artifacts, file lists and preview presentation. Compared the URL selection and delete decisions at lines 67\u201369 with EvalLibrary URL parsing and updates and EvalArtifacts delete handlers. The diff changes file list and preview classes; it does not change those navigation decisions. The rest of the ADR was not reread."

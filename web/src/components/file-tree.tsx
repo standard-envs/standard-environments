@@ -24,8 +24,10 @@ function ordered(entries: readonly ManifestEntry[]): readonly ManifestEntry[] {
   return [...entries].sort((a, b) => collator.compare(a.path, b.path));
 }
 
-function depthOf(path: string): number {
-  return path.split("/").length - 1;
+/** Inset every label by 4px, then indent each directory level by 14px. */
+function pathPadding(path: string): string {
+  const depth = path.split("/").length - 1;
+  return `calc(4px + ${depth * 14}px)`;
 }
 
 function basename(path: string): string {
@@ -112,8 +114,8 @@ export function FileTree({
       <table className="w-full border-collapse text-[12.5px]">
         <thead>
           <tr className="border-b border-border-soft text-left">
-            {(compact ? (foldersOnly ? ["Folder", "Action"] : ["File", "Size"]) : ["Path", "Mode", "Size", "Digest"]).map((heading) => (
-              <th key={heading} className="section-label px-3.5 py-2 font-semibold">
+            {(compact ? (foldersOnly ? ["Folder", "Action"] : ["File", "Size"]) : ["Path", "Mode", "Size", "Digest"]).map((heading, index) => (
+              <th key={heading} className={`section-label px-3.5 py-2 font-semibold${compact && index === 1 ? " text-right" : ""}`}>
                 {heading}
               </th>
             ))}
@@ -123,7 +125,7 @@ export function FileTree({
           {visible.map((entry) => (
             <tr
               key={entry.path}
-              className="border-b border-border-soft hover:bg-elev"
+              className={compact ? "hover:bg-elev" : "border-b border-border-soft hover:bg-elev"}
             >
               <td className="px-3.5 py-1.5">
                 {entry.directory ? (
@@ -132,7 +134,7 @@ export function FileTree({
                     aria-expanded={open.has(entry.path)}
                     onClick={() => toggle(entry.path)}
                     className="block w-full text-left font-mono text-[12px]"
-                    style={{ paddingLeft: `${depthOf(entry.path) * 14}px` }}
+                    style={{ paddingLeft: pathPadding(entry.path) }}
                     title={entry.path}
                   >
                     <span className="mr-1.5 text-faint">
@@ -148,7 +150,7 @@ export function FileTree({
                     aria-current={selectedPath === entry.path ? "true" : undefined}
                     onClick={() => onSelectFile(entry)}
                     className={`block w-full rounded px-1 py-0.5 text-left font-mono text-[12px] transition-colors ${selectedPath === entry.path ? "bg-accent-dim text-accent" : "hover:text-accent"}`}
-                    style={{ paddingLeft: `${depthOf(entry.path) * 14}px` }}
+                    style={{ paddingLeft: pathPadding(entry.path) }}
                     title={entry.path}
                   >
                     <span className="mr-1.5 text-faint">·</span>
@@ -157,7 +159,7 @@ export function FileTree({
                 ) : (
                   <span
                     className="font-mono text-[12px]"
-                    style={{ paddingLeft: `${depthOf(entry.path) * 14}px` }}
+                    style={{ paddingLeft: pathPadding(entry.path) }}
                     title={entry.path}
                   >
                     <span className="mr-1.5 text-faint">·</span>

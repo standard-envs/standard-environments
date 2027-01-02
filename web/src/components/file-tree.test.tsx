@@ -26,6 +26,40 @@ const ENTRIES: readonly ManifestEntry[] = [
 ];
 
 describe("FileTree", () => {
+  it("retains the header rule and omits compact body rules", () => {
+    const { rerender } = render(<FileTree entries={ENTRIES} compact />);
+
+    const [header, ...entries] = screen.getAllByRole("row");
+    expect(header).toHaveClass("border-b", "border-border-soft");
+    expect(within(header).getByRole("columnheader", { name: "Size" })).toHaveClass("text-right");
+    expect(within(header).getByRole("columnheader", { name: "File" })).not.toHaveClass("text-right");
+    for (const entry of entries) {
+      expect(entry).toHaveClass("hover:bg-elev");
+      expect(entry).not.toHaveClass("border-b");
+    }
+
+    rerender(<FileTree entries={ENTRIES} />);
+    for (const entry of screen.getAllByRole("row").slice(1)) {
+      expect(entry).toHaveClass("border-b", "border-border-soft");
+    }
+  });
+
+  it("insets root paths and adds one indentation step for nested files", () => {
+    const { rerender } = render(
+      <FileTree entries={ENTRIES} onSelectFile={vi.fn()} selectedPath="tests/run.py" compact revealSelected />,
+    );
+
+    expect(screen.getByTitle("task.toml")).toHaveStyle({ "padding-left": "4px" });
+    expect(screen.getByTitle("tests")).toHaveStyle({ "padding-left": "4px" });
+    const selected = screen.getByTitle("tests/run.py");
+    expect(selected).toHaveStyle({ "padding-left": "18px" });
+    expect(selected).toHaveClass("bg-accent-dim", "text-accent");
+
+    rerender(<FileTree entries={ENTRIES} />);
+    expect(screen.getByTitle("task.toml")).toHaveStyle({ "padding-left": "4px" });
+    expect(screen.getByTitle("tests/run.py")).toHaveStyle({ "padding-left": "18px" });
+  });
+
   it("starts collapsed and expands a directory on click", async () => {
     const user = userEvent.setup();
     render(<FileTree entries={ENTRIES} />);
@@ -91,7 +125,7 @@ describe("FileTree", () => {
       />,
     );
     expect(screen.getByRole("columnheader", { name: "Folder" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Action" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Action" })).toHaveClass("text-right");
     expect(screen.getByText("1 directory")).toBeInTheDocument();
     expect(screen.queryByText(/0 files/)).toBeNull();
     expect(screen.queryByText(/0 B/)).toBeNull();

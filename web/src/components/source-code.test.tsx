@@ -3,6 +3,28 @@ import { expect, it, vi } from "vitest";
 import hljs from "highlight.js/lib/core";
 import { SourceCode } from "./source-code";
 
+it("gives the named source scroller a keyboard stop", () => {
+  const { getByRole } = render(<SourceCode content="first line" path="tests/run.py" />);
+  expect(getByRole("region", { name: "Source of tests/run.py" })).toHaveAttribute("tabindex", "0");
+});
+
+it("keeps the sticky gutter on the source panel surface", () => {
+  const { getByText } = render(<SourceCode content="first" path="example.txt" />);
+  expect(getByText("1").parentElement).toHaveClass("sticky", "bg-panel", "border-r", "border-border");
+});
+
+it("shows line numbers without keyboard stops or fragment IDs in either preview", () => {
+  const { container, getAllByText } = render(
+    <>
+      <SourceCode content={"first\nsecond"} path="example.txt" />
+      <SourceCode content={"const a = 1;\nconst b = 2;"} path="example.js" />
+    </>,
+  );
+
+  expect(getAllByText("2", { selector: '[aria-hidden="true"] > *' })).toHaveLength(2);
+  expect(container.querySelector('[aria-hidden="true"] :is(a, button, [tabindex], [id])')).toBeNull();
+});
+
 it("preserves Python source and multiline strings without interpreting HTML",
   /** Verify Python highlighting escapes HTML and retains multiline strings. */
   () => {
@@ -14,7 +36,7 @@ it("preserves Python source and multiline strings without interpreting HTML",
     expect(container.querySelector(".hljs-string")?.textContent).toContain(
       "first\n<script>",
     );
-    expect(container.querySelector("#L5")).not.toBeNull();
+    expect(container.querySelector('[aria-hidden="true"] > :last-child')).toHaveTextContent(/^5$/);
   },
 );
 
@@ -54,13 +76,13 @@ it("renders shell scripts with shell syntax and preserves indentation",
 );
 
 it.each(["main.py", "README.custom"])("bounds newline-heavy previews in %s",
-  /** Verify both renderers cap line anchors and disclose preview truncation. */
+  /** Verify both renderers cap line numbers and disclose preview truncation. */
   (path) => {
     const content = "\n".repeat(2000) + "hidden tail";
     const { container, getByRole } = render(<SourceCode content={content} path={path} />);
-    expect(container.querySelectorAll('a[href^="#L"]')).toHaveLength(2000);
-    expect(container.querySelector("#L2000")).not.toBeNull();
-    expect(container.querySelector("#L2001")).toBeNull();
+    const numbers = container.querySelectorAll('[aria-hidden="true"] > *');
+    expect(numbers).toHaveLength(2000);
+    expect(numbers[1999]).toHaveTextContent(/^2000$/);
     expect(container.querySelector("code")?.textContent).not.toContain("hidden tail");
     expect(getByRole("status")).toHaveTextContent(
       "Preview limited to the first 2,000 lines. Use Raw / download for the full file.",
@@ -78,7 +100,7 @@ it.each(["main.js", "README.custom"])("bounds a single long line before highligh
       const { container, getByRole } = render(<SourceCode content={content} path={path} />);
       expect(container.querySelector("code")?.textContent).toHaveLength(10_000);
       expect(container.querySelector("code")?.textContent).toBe(content.slice(0, 10_000));
-      expect(container.querySelectorAll('a[href^="#L"]')).toHaveLength(1);
+      expect(container.querySelectorAll('[aria-hidden="true"] > *')).toHaveLength(1);
       expect(getByRole("status")).toHaveTextContent("10,000 characters");
       if (path.endsWith(".js")) {
         expect(highlight).toHaveBeenCalledWith(content.slice(0, 10_000), expect.any(Object));

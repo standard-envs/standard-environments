@@ -41,20 +41,18 @@ export function SourceCode({
           {download ? " Use Raw / download for the full file." : null}
         </p>
       )}
-      <div className="flex max-h-[75vh] overflow-auto font-mono text-[13px] leading-6">
+      <div
+        role="region"
+        aria-label={`Source of ${path}`}
+        tabIndex={0}
+        className="flex max-h-[75vh] overflow-auto font-mono text-[13px] leading-6"
+      >
         <div
           aria-hidden="true"
-          className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-bg py-4 pr-3 pl-4 text-right text-faint"
+          className="sticky left-0 z-10 shrink-0 self-start select-none border-r border-border bg-panel py-4 pr-3 pl-4 text-right text-faint"
         >
-          {lines.slice(0, MAX_PREVIEW_LINES).map(/** Render a line anchor for each visible source line. */ (_, index) => (
-            <a
-              id={`L${index + 1}`}
-              key={index}
-              href={`#L${index + 1}`}
-              className="block"
-            >
-              {index + 1}
-            </a>
+          {lines.slice(0, MAX_PREVIEW_LINES).map(/** Number each visible source line. */ (_, index) => (
+            <span key={index} className="block">{index + 1}</span>
           ))}
         </div>
         <pre className="m-0 min-w-max p-4">
