@@ -626,9 +626,9 @@ describe("TasksSurface sidebar and category views", () => {
     renderPage({ section: "eval-planner" });
     const pane = screen.getByRole("region", { name: "Eval planner" });
     expect(pane).toHaveAttribute("data-docs-target", "tasks-eval-planner");
-    expect(await within(pane).findByRole("button", { name: "Save to library" })).toBeEnabled();
-    expect(within(pane).getByRole("button", { name: "Delete draft" })).toBeEnabled();
-    expect(within(pane).getByRole("button", { name: "New draft" })).toBeEnabled();
+    expect(await within(pane).findByRole("button", { name: "Save to Evals" })).toBeEnabled();
+    expect(within(pane).getByRole("button", { name: "Delete plan" })).toBeEnabled();
+    expect(within(pane).getByRole("button", { name: "New plan" })).toBeEnabled();
     expect(screen.queryByText(/authoring is disabled/)).toBeNull();
   });
 

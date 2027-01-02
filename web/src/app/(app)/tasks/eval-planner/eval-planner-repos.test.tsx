@@ -29,7 +29,7 @@ function detail(version = 3, sources: unknown[] = [saved]) {
 }
 
 /** Drive the real workspace, query cache and HTTP client with controlled responses. */
-async function open(initial: ReturnType<typeof detail> | null = detail()) {
+async function open(initial: ReturnType<typeof detail> | null = detail(), view = "plan") {
   const writes: { path: string; body: Record<string, unknown> }[] = [];
   const api = {
     read: initial ?? detail(1),
@@ -45,14 +45,16 @@ async function open(initial: ReturnType<typeof detail> | null = detail()) {
     if (path === base) return Response.json({ format: 1, plans: [plan, { id: "other", name: "Other" }] });
     if (path === base + "/shop") return api.reload ?? Response.json(api.read);
     if (path === base + "/other") return Response.json({ ...detail(), plan: { ...detail().plan, id: "other", name: "Other" } });
+    if (path.endsWith("/trace-folders")) return Response.json([]);
     if (path.endsWith("/status")) return Response.json({ configured: true });
     if (path.endsWith("/catalog")) return Response.json({ format: 1, catalog: {} });
     throw new Error(path);
   });
-  history.replaceState({}, "", "/tasks?section=eval-planner&view=plan" + (initial ? "&plan=shop" : ""));
+  history.replaceState({}, "", `/tasks?section=eval-planner&view=${view}` + (initial ? "&plan=shop" : ""));
   const { Wrapper, client } = liveWrapper();
   const { rerender } = render(<EvalPlannerWorkspace userId={owner} />, { wrapper: Wrapper });
   const refresh = (userId = owner) => rerender(<EvalPlannerWorkspace userId={userId} />);
+  fireEvent.click(await screen.findByRole("button", { name: initial ? /^Sources/ : "New plan" }));
   await screen.findByRole("region", { name: "Repositories" });
   return { api, writes, refresh, client };
 }
@@ -60,6 +62,14 @@ async function open(initial: ReturnType<typeof detail> | null = detail()) {
 /** Find one button by its accessible name. */
 function button(name: string) {
   return screen.getByRole("button", { name });
+}
+
+/** Wait until this plan is selected and its own actions are on screen. */
+async function opened(name: string) {
+  await waitFor(() => {
+    expect(screen.getByLabelText("Eval plan")).toHaveValue(name);
+    expect(button("Delete plan")).toBeVisible();
+  });
 }
 
 /** Change the named input as the owner would. */
@@ -92,7 +102,7 @@ it("reviews the ordered selectors, omits blanks and locks blank creation until t
   const { api, writes, refresh } = await open(null);
   const reply = Promise.withResolvers<Response>();
   api.send = () => reply.promise;
-  fill("Draft name", " Shop ");
+  fill("Plan name", " Shop ");
   fill("Role", " service ");
   add(" services/pay ments ", " topic/ui ");
   add();
@@ -103,17 +113,17 @@ it("reviews the ordered selectors, omits blanks and locks blank creation until t
   expect(modal).toHaveTextContent("Default branch · Repository root");
   const confirm = button("Confirm scan");
   act(() => { confirm.click(); confirm.click(); });
-  expect(button("Create draft")).toBeDisabled();
+  expect(button("Create plan")).toBeDisabled();
   expect(screen.getByText("Scanning repositories…")).toBeVisible();
   expect(writes).toEqual([{ path: base, body: {
     name: "Shop", auto_convert: true, request_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
     sources: [{ repo_source_id: id, folder: "services/pay ments", ref: "topic/ui", role: "service" }, { repo_source_id: id }],
   } }]);
-  fill("Draft", "other");
+  fill("Eval plan", "other");
   refresh();
   await act(async () => reply.resolve(Response.json(detail(1))));
   expect(location.search).toContain("plan=other");
-  expect(await screen.findByRole("heading", { name: "Other" })).toBeVisible();
+  await opened("other");
 }, 2000);
 
 it("preserves unpaired and invalid rows until removal and reviews replacements with the actual version", async () => {
@@ -138,9 +148,10 @@ it("preserves unpaired and invalid rows until removal and reviews replacements w
   expect(modal).toHaveTextContent("Remove legacy");
   expect(modal).toHaveTextContent("Version 6");
   fireEvent.click(button("Confirm scan"));
-  expect(await screen.findByText("Scan complete.")).toBeVisible();
-  expect(screen.getByText(/Saved · old\/store/)).toHaveTextContent("b".repeat(40));
+  expect(await screen.findByText(/^Scanned 1 repository into “Shop”/)).toBeVisible();
   expect(screen.getByText("No database detected")).toBeVisible();
+  fireEvent.click(button("Sources (1)"));
+  expect(screen.getByText(/Saved · old\/store/)).toHaveTextContent("b".repeat(40));
   expect(writes).toEqual([{ path: base + "/shop/rescan", body: {
     request_id: expect.any(String), expected_version: 6, auto_convert: true,
     sources: [{ repo_source_id: id, ref: "release", role: "web" }],
@@ -198,12 +209,14 @@ it("holds every draft action and keeps a newer live draft when the receipt is ol
   const reply = Promise.withResolvers<Response>();
   api.send = () => reply.promise;
   submit();
-  for (const name of [rescan, "Save to library", "Delete draft", "Apply scope"]) expect(button(name)).toBeDisabled();
+  for (const name of [rescan, "Save to Evals", "Delete plan", "Apply scope"]) expect(button(name)).toBeDisabled();
   api.read = detail(5, [{ ...saved, role: "new role" }]);
   act(() => emitChange([`refinement_evals:${owner}`]));
   await screen.findByText("Version 5");
   await act(async () => reply.resolve(Response.json(detail(4))));
   expect(screen.getByText("Version 5")).toBeVisible();
+  expect(screen.queryByText(/^Scanned/)).toBeNull();
+  fireEvent.click(button("Sources (1)"));
   expect(screen.getByText(/Saved · old\/store/)).toHaveTextContent("new role");
 }, 2000);
 
@@ -246,11 +259,11 @@ it("replays a lost response exactly and requires reconciliation after a moved br
 it("keeps the same name's blank create separate from an uncertain scan", async () => {
   const { api, writes } = await open(null);
   api.send = async () => Response.json({}, { status: 503 });
-  fill("Draft name", "Shop");
+  fill("Plan name", "Shop");
   add();
   submit(create);
   await screen.findByRole("button", { name: "Retry scan" });
-  fireEvent.click(button("Create draft"));
+  fireEvent.click(button("Create plan"));
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1].body).toEqual({ name: "Shop", request_id: expect.any(String) });
   expect(writes[1].body.request_id).not.toEqual(writes[0].body.request_id);
@@ -268,7 +281,7 @@ it("allows 100 distinct folders but blocks the next selection", async () => {
 });
 
 it("counts a default selection separately from explicit branches and shares lookups across folders", async () => {
-  await open();
+  await open(detail(), "canvas");
   for (let i = 1; i <= 19; i++) add(`dir-${i}`, `branch-${i}`);
   add("again", "branch-1");
   expect(button(rescan)).toBeEnabled();
@@ -317,7 +330,7 @@ it("pins an uncertain rescan to the original version even when refresh sees a ne
   expect(screen.getByRole("dialog")).toHaveTextContent("The current draft is version 4. Retry still uses version 3.");
   fireEvent.click(button("Confirm scan"));
   expect(writes[1]).toEqual(writes[0]);
-  expect(await screen.findByText("Scan complete.")).toBeVisible();
+  expect(await screen.findByText(/^Scanned 1 repository into “Shop”/)).toBeVisible();
 });
 
 it("keeps staged edits on a newer_version conflict until Reload latest", async () => {
@@ -343,15 +356,16 @@ it("drops the old owner's create inputs and ignores its late receipt", async () 
   const { api, client, refresh } = await open(null);
   const reply = Promise.withResolvers<Response>();
   api.send = () => reply.promise;
-  fill("Draft name", "Shop");
+  fill("Plan name", "Shop");
   add();
   submit(create);
   refresh("other-user");
-  await act(async () => reply.resolve(Response.json(detail(1))));
-  expect(location.search).not.toContain("plan=shop");
-  expect(await screen.findByLabelText("Draft name")).toHaveValue("");
+  await act(async () => reply.resolve(Response.json({ ...detail(1), plan: { ...detail(1).plan, id: "made" } })));
+  expect(location.search).not.toContain("plan=made");
+  fireEvent.click(await screen.findByRole("button", { name: "New plan" }));
+  expect(screen.getByLabelText("Plan name")).toHaveValue("");
   expect(screen.queryByText("Default branch")).toBeNull();
-  expect(client.getQueryData(["eval-planner", owner, "draft", "shop"])).toBeUndefined();
+  expect(client.getQueryData(["eval-planner", owner, "draft", "made"])).toBeUndefined();
 }, 2000);
 
 it("reloads untouched saved metadata while retaining an edited branch and a removal", async () => {
@@ -389,10 +403,10 @@ it("treats an incomplete scan receipt as uncertain without erasing the saved dra
 
 it("keeps stale edits on the original draft when a reload switches to a cached draft", async () => {
   const { api, refresh } = await open(detail(2));
-  fill("Draft", "other");
+  fill("Eval plan", "other");
   refresh();
-  await screen.findByRole("heading", { name: "Other" });
-  fill("Draft", "shop");
+  await opened("other");
+  fill("Eval plan", "shop");
   refresh();
   add("frontend");
   api.read = detail(3, [{ ...saved, role: "service" }]);
@@ -401,12 +415,12 @@ it("keeps stale edits on the original draft when a reload switches to a cached d
   const reply = Promise.withResolvers<Response>();
   api.reload = reply.promise;
   fireEvent.click(button("Reload latest"));
-  fill("Draft", "other");
+  fill("Eval plan", "other");
   refresh();
   await act(async () => reply.resolve(Response.json(api.read)));
   api.reload = undefined;
-  await screen.findByRole("heading", { name: "Other" });
-  fill("Draft", "shop");
+  await opened("other");
+  fill("Eval plan", "shop");
   refresh();
   expect(screen.getByText(/frontend/)).toBeVisible();
   expect(button(rescan)).toBeDisabled();
