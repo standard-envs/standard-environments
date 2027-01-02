@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "agy/sta-2188-planner-ui-6-scope"
+  at: "2027-01-02T12:07:11.227629Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/app/(app)/tasks/eval-planner/eval-planner-scope-input.ts changed; read ADR-0134 lines 1-180 at origin/main (47b6e4526) and searched for buildScopeRequest, nodeFidelity, fidelityHint, READY_COLLECTOR_STATUSES, and InlineTracePicker (none referenced). This split PR adds helper exports and InlineTracePicker only without changing the deferred-tray workspace flow documented in ADR-0134; immediate-apply ScopeEditor and ADR-0134 updates are deferred to stacked STA-2205. Lines 181+ of ADR-0134 were not re-read."
+  details: "Split STA-2188 helpers and InlineTracePicker; no workspace behavior changed."
