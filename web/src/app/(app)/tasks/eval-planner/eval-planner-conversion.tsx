@@ -277,7 +277,7 @@ function FidelityChip({ item, onSetFidelity, disabled }: {
             onClick={() => onSetFidelity(item.node_id, nextFid)} title={`Switch ${item.label} to ${nextFid}`}>
             Switch to {nextFid}
           </Button>
-          <Button type="button" variant="danger-soft" size="sm" disabled={disabled}
+          <Button type="button" variant="ghost" size="sm" disabled={disabled}
             onClick={() => onSetFidelity(item.node_id, "off")} title={`Exclude ${item.label} from this eval`}>
             <Ban size={10} /> Off
           </Button>
