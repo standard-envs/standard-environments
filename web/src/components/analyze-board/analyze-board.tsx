@@ -27,18 +27,8 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useReportFallback } from "@/lib/page-reads";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
-/** The current theme's chart colours, re-read when the app switches theme. */
-function useTheme(): Theme | null {
-  const [theme, setTheme] = useState<Theme | null>(null);
-  useEffect(() => {
-    const read = () => setTheme(readTheme());
-    read();
-    const observer = new MutationObserver(read);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
-    return () => observer.disconnect();
-  }, []);
-  return theme;
-}
+/** Charts stay on light paper in both app themes. */
+const PAPER = "paper rounded-xl p-5";
 
 /** Below the desktop width the cards stack, and an open lineup pinned over them covers most of a phone. */
 const BELOW_DESKTOP = "(max-width: 1279px)";
@@ -82,10 +72,34 @@ function useCollapsedLineup(userId: string) {
 /** A small (i) that shows what a chart's metric is and why it matters; none when there is no text. */
 function Info({ m, infoKey, detail }: { m: Model; infoKey: string; detail?: string }) {
   const w = whatWhy(m, infoKey), tip = useId(), note = detail ? say(m, detail) : "";
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const open = hovered || focused;
+  const anchor = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    /** Dismiss until the next hover, focus or activation. */
+    const dismiss = () => { setHovered(false); setFocused(false); };
+    /** Escape also dismisses help opened by hovering while focus is elsewhere. */
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") dismiss(); };
+    /** Handle touch presses even when the browser sends no click. */
+    const outside = (event: MouseEvent) => { if (!anchor.current?.contains(event.target as Node)) dismiss(); };
+    document.addEventListener("keydown", escape);
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("click", outside, true);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("click", outside, true);
+    };
+  }, [open]);
   if (!w.what && !w.why && !note) return null;
-  return <span className="group relative ml-1.5 inline-block align-middle max-sm:static">
-    <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip} className="h-4 w-4 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
-    <span id={tip} role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible max-sm:inset-x-0 max-sm:top-full max-sm:w-auto">
+  return <span ref={anchor} className="relative ml-1.5 inline-block align-middle max-sm:static"
+    onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+    <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip}
+      onFocus={() => setFocused(true)} onClick={() => setFocused(true)} onBlur={() => setFocused(false)}
+      className="h-6 w-6 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
+    <span id={tip} hidden={!open} role="tooltip" className="absolute left-0 top-full z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg max-sm:inset-x-0 max-sm:top-full max-sm:w-auto">
       {w.what ? <><b className="block">What it is</b><span className="mb-2 block text-muted">{w.what}</span></> : null}
       {w.why ? <><b className="block">Why it matters</b><span className={note ? "mb-2 block text-muted" : "block text-muted"}>{w.why}</span></> : null}
       {note ? <span className="block text-muted">{note}</span> : null}
@@ -149,13 +163,13 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   const buildUpright = useCallback((fit: Fit) => scopedChart(v, card.upright!(v, state, fit),
     () => card.upright!(board, { ...state, scope: "all" }, fit)), [card, board, v, state]);
   /** The card's classes: a wide card, or one with no neighbour, spans the row whether or not it draws a chart. */
-  const frame = `min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`;
+  const frame = `${PAPER} min-w-0 space-y-2 ${card.wide || alone ? "xl:col-span-2" : ""}`;
   const scopeSwitch = card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
     <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null;
-  if (card.later && !v.m.hasValues) return <article className={frame}><h3 className="font-medium">{say(v.m, card.title)}</h3><LaterLine name={card.later} /></article>;
+  if (card.later && !v.m.hasValues) return <article data-theme="light" className={frame}><h3 className="font-medium">{say(v.m, card.title)}</h3><LaterLine name={card.later} /></article>;
   // The card can offer none of its measures for the rows it draws, so it keeps its title and says why instead of drawing, with the
   // switch where All would offer one.
-  if (card.list && !list.length) return <article className={frame}>
+  if (card.list && !list.length) return <article data-theme="light" className={frame}>
     <div className="flex flex-wrap items-start justify-between gap-2"><h3 className="font-medium">{say(v.m, card.title)}</h3>
       {card.list(card.widens ? widened(board) : board, judge).length ? scopeSwitch : null}</div>{flatNote}{thinNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
@@ -182,8 +196,7 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
     if (card.chart) return card.chart(v, state, judge, draw);
     return built ? draw(built) : null;
   };
-  /** A toggle chip's classes, pressed or not. */
-  return <article className={frame}>
+  return <article data-theme="light" className={frame}>
     {/* On a phone the (i) box spans this header, since a box hung from the (i) ends off the screen. */}
     <div className="flex flex-wrap items-start justify-between gap-2 max-sm:relative">
       {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
@@ -538,7 +551,16 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const read = { data, error: status.error ?? restError,
     isPending: status.isPending || (!shown && !status.error && !restError), isRefetchError: status.isRefetchError || (restAnswering && rest.isRefetchError) };
   const laterError = laterViaRest ? rest.error?.message : undefined;
-  const theme = useTheme();
+  const [theme, setTheme] = useState<Theme | null>(null);
+  useEffect(() => {
+    // The first chart needs the paper tokens before its options can be built.
+    const paper = document.createElement("article");
+    paper.hidden = true;
+    paper.dataset.theme = "light";
+    paper.className = PAPER;
+    document.body.append(paper);
+    try { setTheme(readTheme(paper)); } finally { paper.remove(); }
+  }, []);
   const [hub] = useState<ChartHub>(() => new Set());
   const [tau, setTau] = useState("0.5");
   const [picking, setPicking] = useState(false);
@@ -679,7 +701,8 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const detailedSectors = SECTORS.filter((s) => s.detailed || !hasMain(s.id)).map((s) => ({ sector: s, list: cards(s.id) })).filter(({ list }) => list.length > 0);
   const foldedSectorIds = new Set(detailedSectors.map(({ sector }) => sector.id));
   const foldedCards = CARDS.filter((c) => !foldedSectorIds.has(c.sector) && c.detailed && hasCard(c));
-  const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
+  const addConfigurationLabel = team ? "+ Add configuration" : say(m, "+ Add run group");
+  const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out.")} {collapsed ? "Expand the lineup for keyboard controls." : `Open ${addConfigurationLabel} and press Space on a checkbox to change the lineup.`} Hover or focus (i) for chart details.</p>;
   /** Below the desktop width a sector link shows only in the open lineup: close and re-measure before the jump. */
   const clearForJump = () => {
     if (!narrow) return;
@@ -701,7 +724,6 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     else if (lineup.length === 1) lineupSummary = "One run group: every chart shows it on its own; press All on a chart to see every run group.";
     lineupSummary = say(m, lineupSummary);
   }
-  const addConfigurationLabel = team ? "+ Add configuration" : say(m, "+ Add run group");
   const boardNotices = <>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> {m.tasks.length === 1 ? "task" : "tasks"}</span>
@@ -719,7 +741,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     {noRunGroup ? null : attention?.(m, read.data.computed_at)}
 
     {noRunGroup ? null : <>
-    <section ref={lineupElement} aria-label={selectedLabel} style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
+    <section ref={lineupElement} aria-label={selectedLabel} style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded-xl border border-border-soft border-b-field-border bg-panel p-3">
       <div className={`flex justify-between gap-2 ${oneLine ? "items-center" : "items-start"}`}>
         {oneLine ? <span className="min-w-0 text-sm text-text">{held}</span> : collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">{selectedLabel}</span>}
         <button type="button" aria-expanded={!collapsed} aria-controls={lineupControls} onClick={toggleCollapsed}

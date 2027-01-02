@@ -573,10 +573,13 @@ it("greys a thin term's chip even when it is pressed, and gives the reason in pl
   render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[2]);
   expect(chips()[2].className.split(" ")).toContain("text-muted");
+  expect(chips()[2]).toHaveClass("inset-ring-1", "inset-ring-accent");
+  expect(chips()[1]).not.toHaveClass("inset-ring-1");
   const last = handed.filter((b) => !isRing(b)).at(-1) as Built;
   expect([last.empty, last.opt.series]).toEqual(["Only 3 tasks; a sector's scores need 5", undefined]);
   fireEvent.click(chips()[1]);
-  expect(chips()[1].className.split(" ")).toContain("text-text");
+  expect(chips()[1]).toHaveClass("text-accent", "bg-accent-dim", "rounded-full");
+  expect(chips()[1]).not.toHaveClass("text-muted");
 });
 
 it("draws on All each run group's mean reward over the board, the figure the Outcome card ranks, best first", () => {

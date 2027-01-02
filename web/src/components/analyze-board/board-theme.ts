@@ -1,5 +1,5 @@
 /** Chart colours resolved from the app's theme tokens, as rgb the chart library can blend. */
-export interface Theme { ink: string; muted: string; rule: string; panel: string; bg: string; grey: string; dot: string; font: string; mono: string }
+export interface Theme { chart?: string[]; ink: string; muted: string; rule: string; panel: string; bg: string; grey: string; dot: string; font: string; mono: string }
 
 /** Twenty distinct series colours, one per lineup position. */
 export const PALETTE = ["#3fa7d6", "#7cbf4e", "#e07a9b", "#8f7be0", "#ef9a5f", "#2fae94", "#d9a92e", "#2770a0", "#4f8a2c", "#b04e72",
@@ -85,18 +85,25 @@ function toRgb(css: string, ctx: CanvasRenderingContext2D | null): string {
   return `rgb(${r},${g},${b})`;
 }
 
-/** The current theme's chart colours and fonts, read from the root element. */
-export function readTheme(): Theme {
-  const cs = getComputedStyle(document.documentElement);
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 1;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+/** Chart tokens in paper order, with existing series colours for fixtures without CSS. */
+const chartDefaults = [PALETTE[0], PALETTE[5], PALETTE[1], PALETTE[2], PALETTE[4], PALETTE[3], PALETTE[6]];
+
+/** The paper card's series colour at a one-based CSS token number. */
+export const chartColor = (theme: Theme, number: number) => (theme.chart ?? chartDefaults)[number - 1];
+
+/** Read the chart colours and fonts where the board sets its light theme. */
+export function readTheme(element?: HTMLElement): Theme {
+  const cs = element && getComputedStyle(element);
+  const canvas = element?.ownerDocument.createElement("canvas");
+  if (canvas) canvas.width = canvas.height = 1;
+  const ctx = canvas?.getContext("2d", { willReadFrequently: true }) ?? null;
   /** A CSS colour token as RGB, or the fallback when the page does not set it. */
-  const token = (name: string, fallback: string) => toRgb(cs.getPropertyValue(name).trim() || fallback, ctx);
+  const token = (name: string, fallback: string) => toRgb(cs?.getPropertyValue(name).trim() || fallback, ctx);
   const muted = token("--muted", "#5b6b7a");
   return {
+    chart: chartDefaults.map((fallback, i) => token(`--chart-${i + 1}`, fallback)),
     ink: token("--text", "#1b2733"), muted, rule: token("--border-soft", "#d9dee4"), panel: token("--panel", "#ffffff"),
     bg: token("--bg", "#ffffff"), grey: alpha(muted, 0.4), dot: alpha(muted, 0.75),
-    font: cs.getPropertyValue("--sans").trim() || "system-ui, sans-serif", mono: cs.getPropertyValue("--mono").trim() || "ui-monospace, monospace",
+    font: cs?.getPropertyValue("--sans").trim() || "system-ui, sans-serif", mono: cs?.getPropertyValue("--mono").trim() || "ui-monospace, monospace",
   };
 }

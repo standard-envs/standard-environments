@@ -32,7 +32,8 @@ export const headClass = (head: Head, i: number) => (figures(head, i) ? `${TH} t
 export const cellClass = (head: Head, i: number) => (!i ? "px-2 py-1.5" : figures(head, i) ? TD : "px-2 py-1.5 text-left font-mono tabular-nums");
 
 /** A toggle chip's classes, pressed or not; *tight* pads it less, for a long row of chips, and *muted* keeps it grey when pressed. */
-export const chip = (on: boolean, { tight = false, muted = false }: { tight?: boolean; muted?: boolean } = {}) => `rounded border ${tight ? "px-1.5 py-px" : "px-2 py-0.5"} text-xs ${on ? `border-accent bg-accent-dim ${muted ? "text-muted" : "text-text"}` : "border-border-soft text-muted"}`;
+export const chip = (on: boolean, { tight = false, muted = false }: { tight?: boolean; muted?: boolean } = {}) =>
+  `rounded-full font-medium text-xs ${tight ? "px-1.5 py-px" : "px-2 py-0.5"} ${on ? `inset-ring-1 inset-ring-accent bg-accent-dim ${muted ? "text-muted" : "text-accent"}` : "bg-elev2 text-muted"}`;
 
 /** A run group's colour swatch and label, as a table column heads it. */
 export function Swatch({ v, id, title }: { v: View; id: string; title?: string }) {

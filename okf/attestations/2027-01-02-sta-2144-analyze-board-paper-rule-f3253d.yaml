@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-2144"
+  at: "2027-01-02T02:36:09.767694Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns for analyze, lineup, tooltip and paper. Its source list names analyze-board.md. Read the changed paper and keyboard guidance, not campaign execution code."
