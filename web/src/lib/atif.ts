@@ -767,6 +767,7 @@ function parseJson(text: string): unknown {
 
 /** Which ATIF format *text* is, by the SDK's rule: from line 1, or from the whole text for an indented v1 file. */
 export function detectAtifFormat(text: string): AtifDetection {
+  /** The answer for a text in no known format. */
   const refuse = (reason: string) => ({ format: null, reason });
   const body = text.replace(/^\uFEFF/, "");
   if (!body.trim()) return refuse("The file is empty.");
@@ -779,6 +780,7 @@ export function detectAtifFormat(text: string): AtifDetection {
     if (kind === "events" || kind === "trajectories") return { format: `v2-${kind}`, schemaVersion: version };
     return refuse(`Unsupported ATIF v2 document type: ${String(kind)}.`);
   }
+  // Review, shown invalid: "ATIF-v10.0" counts as v1 because the SDK's detect_format takes any "ATIF-v1" prefix.
   const stated = first?.schema_version;
   if (typeof stated === "string" && stated.startsWith("ATIF-v1")) return { format: "v1", schemaVersion: stated };
   if (first?.type === "event") return { format: "v2-events", schemaVersion: null };

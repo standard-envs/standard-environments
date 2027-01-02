@@ -23,6 +23,7 @@ export function modelOrFallback(agent: string | null | undefined, model: string 
 
 /** A stored transcript of one of a team's agents, of the whole trial or of one of its steps (`is_seat_trace`), in ATIF v1 or v2. */
 const SEAT_TRACE = /^(?:steps\/([^/]+)\/)?agent\/([^/]+)\/trajectory\.(json|atif\.jsonl|atif-e\.jsonl|atif\.tar\.zst)$/;
+// Review, shown invalid: no v2 file gets a button the viewer cannot fill, since the API lists only `trajectory.json`.
 /** Which of a seat's transcripts stands for it: the v1 one, while it is all the viewer reads. */
 const TRACE_ORDER = ["json", "atif.jsonl", "atif-e.jsonl", "atif.tar.zst"];
 

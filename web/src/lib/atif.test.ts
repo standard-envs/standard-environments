@@ -1031,6 +1031,7 @@ describe("detectAtifFormat", () => {
   });
 
   it("refuses what it cannot read, and says why", () => {
+    /** Why *text* is refused, or the format it was taken for. */
     const reasonOf = (text: string) => {
       const found = detectAtifFormat(text);
       return found.format === null ? found.reason : found.format;

@@ -1822,6 +1822,7 @@ describe("fetchTranscript / fetchGrade", () => {
   });
 
   it("reads a cost source ATIF v2 names, and still refuses one nobody defined", async () => {
+    /** The transcript of a trial whose cost has this *source*. */
     const read = (source: string) => {
       vi.stubGlobal("fetch", vi.fn(async () => Response.json(apiTrialWire({ cost_measurement_source: source }))));
       return client.fetchTranscript(apiTrialWire().trial_id, "dev-contributor");
