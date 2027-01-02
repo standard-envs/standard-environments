@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Annotated
 
@@ -9,8 +10,13 @@ import httpx
 import typer
 
 from ge_cli import _push
-from ge_cli._harness import download_archive
-from ge_cli_core.harness_package import local_files, pack, scan_source
+from ge_cli._harness import write_archive
+from ge_cli_core.harness_package import (
+    archive_digest,
+    local_files,
+    pack,
+    scan_source,
+)
 
 app = typer.Typer(help="Push and pull catalogue MCP servers.", no_args_is_help=True)
 
@@ -70,19 +76,35 @@ def push(
 def pull(
     slug: str,
     destination: Annotated[Path, typer.Argument()],
+    digest: Annotated[
+        str | None,
+        typer.Option(help="Archive sha256 to pull; default: the current one"),
+    ] = None,
 ) -> None:
-    """Download one catalogue server's current archive."""
+    """Download one catalogue server's archive and check its digest."""
     if destination.exists():
         raise typer.BadParameter("Destination already exists; choose an empty location")
     try:
+        expected = None if digest is None else archive_digest(digest)
         login = _push.load_login()
+        url = f"{login.url}/mcp-catalog/{slug}"
         with _push.client() as client:
-            download_archive(
-                client,
-                login,
-                f"{login.url}/mcp-catalog/{slug}/archive",
-                destination,
+            if expected is None:
+                response = client.get(url, headers=login.headers)
+                if not response.is_success:
+                    raise ValueError(_push._detail(response))
+                expected = response.json()["digest"]
+            response = client.get(
+                f"{url}/archive", headers=login.headers, params={"revision": expected}
             )
+            if not response.is_success:
+                raise ValueError(_push.archive_error_detail(response))
+        got = f"sha256:{hashlib.sha256(response.content).hexdigest()}"
+        if got != expected:
+            raise ValueError(
+                f"The downloaded archive is {got}, not {expected}; nothing was written"
+            )
+        write_archive(destination, response.content)
     except (ValueError, OSError, httpx.HTTPError) as exc:
         raise typer.BadParameter(str(exc)) from exc
-    typer.echo(f"Downloaded {slug} to {destination}")
+    typer.echo(f"Downloaded {slug} ({expected}) to {destination}")

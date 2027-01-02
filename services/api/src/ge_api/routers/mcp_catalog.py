@@ -31,7 +31,7 @@ from ge_api.services.mcp_catalog import (
     ingest_server,
     shallowest,
 )
-from ge_cli_core.harness_package import unpack
+from ge_cli_core.harness_package import archive_digest, unpack
 
 router = APIRouter(prefix="/mcp-catalog", tags=["mcp-catalog"])
 
@@ -63,6 +63,25 @@ async def _server(session: DbSession, slug: str) -> McpCatalogServer:
     if row is None:
         raise HTTPException(404, "MCP server not found")
     return row
+
+
+async def _archive(
+    session: DbSession, row: McpCatalogServer, revision: str | None
+) -> StoredArchive:
+    """The current archive, or the held one *revision* names, or 404."""
+    if revision is None:
+        return row
+    missing = HTTPException(404, "MCP server revision not found")
+    try:
+        digest = archive_digest(revision)
+    except ValueError as exc:
+        raise missing from exc
+    if digest == row.digest:
+        return row
+    held = await session.get(McpCatalogVersion, (row.slug, digest))
+    if held is None:
+        raise missing
+    return held
 
 
 @router.get("", response_model=list[McpServerRead])
@@ -121,12 +140,7 @@ async def mcp_file(
 ) -> Response:
     """Preview or download one file of the current source, or of a *revision* the
     server held before, so a saved link keeps reading the bytes it named."""
-    row = await _server(session, slug)
-    archive: StoredArchive | None = row
-    if revision is not None and revision != row.digest:
-        archive = await session.get(McpCatalogVersion, (slug, revision))
-    if archive is None:
-        raise HTTPException(404, "MCP server revision not found")
+    archive = await _archive(session, await _server(session, slug), revision)
     await session.commit()
     response = file_response(await version_files(storage, archive), path, raw)
     if raw:
@@ -147,9 +161,11 @@ async def mcp_archive(
     storage: Storage,
     slug: str,
     request: Request,
+    revision: str | None = None,
 ) -> Response:
-    """Download the current source archive."""
+    """Download the current source archive, or a *revision* the server held."""
     row = await _server(session, slug)
+    archive = await _archive(session, row, revision)
     transfer = (
         None
         if request.method == "HEAD"
@@ -159,7 +175,7 @@ async def mcp_archive(
     )
     await session.close()
     return archive_response(
-        await archive_bytes(storage, row), f"{row.slug}.tar.gz", transfer
+        await archive_bytes(storage, archive), f"{slug}.tar.gz", transfer
     )
 
 
@@ -170,9 +186,10 @@ async def mcp_archive_head(
     storage: Storage,
     slug: str,
     request: Request,
+    revision: str | None = None,
 ) -> Response:
     """The download's checks and headers without its body."""
-    return await mcp_archive(principal, session, storage, slug, request)
+    return await mcp_archive(principal, session, storage, slug, request, revision)
 
 
 @router.post(

@@ -43,6 +43,14 @@ def is_exact_commit(revision: object) -> bool:
     )
 
 
+def archive_digest(value: str) -> str:
+    """`sha256:<lowercase hex>` for a source archive digest, prefixed or bare."""
+    digest = value.lower().removeprefix("sha256:")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError(f"Not a sha256 digest: {value[:80]!r}")
+    return f"sha256:{digest}"
+
+
 class SourceBudgetExceeded(ValueError):
     """A source archive exceeded its expanded or member budget."""
 

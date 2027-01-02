@@ -1,6 +1,7 @@
 """MCP catalogue routes: who may call them and the shapes M3 builds against."""
 
 import asyncio
+import hashlib
 import io
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -22,6 +23,8 @@ from ge_core.ports.meter import CeilingDecision, SpendRefused
 
 FILES = {"README.md": b"A server.\n", "docs/README.md": b"nested\n", "s.py": b"x\n"}
 ARCHIVE = pack(FILES)
+OLDER = pack({"s.py": b"older\n"})
+OLDER_HEX = hashlib.sha256(OLDER).hexdigest()
 
 
 def _server(**changed) -> McpCatalogServer:
@@ -370,6 +373,102 @@ async def test_a_refusal_stops_only_get_downloads_of_mcp_source(client):
     assert preview.content == b"A server.\n"
     assert policy.await_count == 2
     transfer_metering._record_best_effort.assert_not_awaited()
+
+
+@pytest.fixture
+def held(session, storage):
+    """The server also holds OLDER, and each digest opens its own archive."""
+    current = _server()
+    older = McpCatalogVersion(
+        slug=current.slug, digest=f"sha256:{OLDER_HEX}", size_bytes=len(OLDER)
+    )
+    rows = {
+        (McpCatalogServer, current.slug): current,
+        (McpCatalogVersion, (current.slug, older.digest)): older,
+    }
+    session.get.side_effect = lambda table, key, **_: rows.get((table, key))
+    archives = {current.digest: ARCHIVE, older.digest: OLDER}
+    storage.open_reader.side_effect = lambda digest, **_: io.BytesIO(archives[digest])
+    return older
+
+
+@pytest.mark.parametrize(
+    ("revision", "archive"),
+    [
+        (f"sha256:{OLDER_HEX}", OLDER),
+        (OLDER_HEX.upper(), OLDER),
+        ("sha256:" + "a" * 64, ARCHIVE),
+    ],
+)
+async def test_the_archive_serves_the_named_revision(
+    client, session, storage, held, revision, archive
+):
+    """GET and HEAD answer for the named bytes, with the session closed before CAS."""
+    url = "/mcp-catalog/archipelago-calendar/archive"
+    read = storage.open_reader.side_effect
+
+    def open_after_close(digest, **kwargs):
+        """Require the connection to be back in the pool before the store read."""
+        session.close.assert_awaited_once()
+        return read(digest, **kwargs)
+
+    storage.open_reader.side_effect = open_after_close
+    async with client:
+        got = await client.get(url, params={"revision": revision}, headers=SIGNED_IN)
+        session.close.reset_mock()
+        head = await client.head(url, params={"revision": revision}, headers=SIGNED_IN)
+    assert (got.status_code, head.status_code) == (200, 200)
+    assert got.content == archive and head.content == b""
+    assert head.headers["content-length"] == str(len(archive))
+    transfer_metering._record_best_effort.assert_awaited_once()
+
+
+@pytest.mark.parametrize("revision", ["sha256:" + "f" * 64, "not-a-digest", ""])
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+async def test_an_unheld_archive_revision_is_not_found_before_any_charge(
+    client, storage, held, method, revision
+):
+    """404 comes ahead of the credit check, so nothing is refused, read or metered."""
+    policy = AsyncMock(
+        side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    )
+    async with client:
+        with admission_scope(policy):
+            response = await client.request(
+                method,
+                "/mcp-catalog/archipelago-calendar/archive",
+                params={"revision": revision},
+                headers=SIGNED_IN,
+            )
+    assert response.status_code == 404
+    policy.assert_not_awaited()
+    storage.open_reader.assert_not_called()
+    transfer_metering._record_best_effort.assert_not_awaited()
+
+
+async def test_a_refusal_stops_a_pinned_get_but_not_its_head(client, storage, held):
+    """An older revision is charged like the current one: GET only."""
+    policy = AsyncMock(
+        side_effect=SpendRefused(CeilingDecision(allowed=False, estimated_usd=0.0))
+    )
+    url = f"/mcp-catalog/archipelago-calendar/archive?revision={held.digest}"
+    async with client:
+        with admission_scope(policy):
+            got = await client.get(url, headers=SIGNED_IN)
+            head = await client.head(url, headers=SIGNED_IN)
+    assert (got.status_code, head.status_code) == (402, 200)
+    assert policy.await_count == 1
+
+
+async def test_a_file_revision_takes_the_same_digest_forms(client, held):
+    """The file route resolves a revision as the archive does."""
+    async with client:
+        response = await client.get(
+            "/mcp-catalog/archipelago-calendar/file",
+            params={"path": "s.py", "revision": OLDER_HEX.upper()},
+            headers=SIGNED_IN,
+        )
+    assert response.text == "older\n"
 
 
 def _push_params(**changed):

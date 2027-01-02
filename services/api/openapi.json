@@ -58084,7 +58084,7 @@
     },
     "/mcp-catalog/{slug}/archive": {
       "get": {
-        "description": "Download the current source archive.",
+        "description": "Download the current source archive, or a *revision* the server held.",
         "operationId": "mcpArchive",
         "parameters": [
           {
@@ -58094,6 +58094,22 @@
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
             }
           }
         ],
@@ -58139,6 +58155,22 @@
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
             }
           }
         ],
