@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0139-isolated-linear-and-github-mcp-packages.md"
+  by: "codex/sta-2174-fullsend-github-package"
+  at: "2027-01-02T09:29:20.822816Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0139 and checked the shared design against both packages' server.py, component.toml and seed scripts. Checked Fullsend's REST behavior against the pinned source. Pome upstream and Trace to Skill behavior come from the epic research, without a new upstream run."
+  details: "The GitHub package uses a per-identity stdio process with offline discovery and a separate Fullsend service."

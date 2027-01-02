@@ -1,0 +1,8 @@
+# For trusted agents with per-seat settings. For untrusted agents, replace
+# command and args with the trial's isolated stdio launcher (see README.md).
+# Copy this package into the image at /opt/mcps/fullsend-github.
+[[environment.mcp_servers]]
+name = "github"
+transport = "stdio"
+command = "python3"
+args = ["-u", "/opt/mcps/fullsend-github/server.py"]
