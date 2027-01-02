@@ -117,3 +117,10 @@
   status: unknown
   method: "Dependency-only: searched for uv.lock and read those lines, which copy the lock or quote a recorded hash of it. The rest was not read."
   details: "uv.lock moved with the Harbor pin."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/agent1"
+  at: "2027-01-02T12:47:12.457549Z"
+  kind: reread
+  status: pass
+  method: "Re-read the traces and hosts bullet of the Harbor 0.32 section against _LOG_FILES and the events file names in Harbor's copilot_sdk.py, deepseek_harness.py and zcode.py. The rest of the note was not re-read."
+  details: "Names the copilot-sdk events file."

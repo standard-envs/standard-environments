@@ -162,6 +162,7 @@ class HarnessLiveProfile:
 _LOG_FILES: dict[str, str] = {
     "antigravity-sdk": "antigravity_sdk.txt",
     "cline-cli": "cline.txt",
+    "copilot-sdk": "copilot-sdk.jsonl",
     "deepseek-harness": "dsh-events.jsonl",
     "deerflow": "deerflow.jsonl",
     "eve": "eve-events.ndjson",

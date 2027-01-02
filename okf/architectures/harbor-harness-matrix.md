@@ -549,9 +549,10 @@ GE pins Harbor 0.32.0 (`STA-2160`); [Harbor fork chain](harbor-fork-chain.md) na
   changes those two and no other.
 - **Launch options.** The Run setup guide lists the user-facing options of `copilot-sdk` and
   `deepseek-harness`. Harbor dropped the default of fabric's `telemetry`, so its row names none.
-- **Traces and hosts.** `deepseek-harness` logs to `dsh-events.jsonl` and `zcode` to `zcode.jsonl`. None
-  of the three adds a setup host beyond the shared install hosts, and none lists an inference host, so
-  the host-coverage test names all three in `OPAQUE`.
+- **Traces and hosts.** `copilot-sdk` writes its events to `copilot-sdk.jsonl`, `deepseek-harness` to
+  `dsh-events.jsonl` and `zcode` to `zcode.jsonl`. None of the three adds a setup host beyond the
+  shared install hosts, and none lists an inference host, so the host-coverage test names all three in
+  `OPAQUE`.
 
 ## Harbor 0.28 pin (2026-12-05)
 

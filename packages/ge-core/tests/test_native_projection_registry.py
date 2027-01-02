@@ -171,6 +171,7 @@ def test_every_agent_txt_harness_projects_through_a_projector() -> None:
         ("nemo-agent", "nemo-agent-output.txt"),
         ("mcode", "mcode.jsonl"),
         ("deerflow", "deerflow.jsonl"),
+        ("copilot-sdk", "copilot-sdk.jsonl"),
         ("deepseek-harness", "dsh-events.jsonl"),
         ("zcode", "zcode.jsonl"),
     ],

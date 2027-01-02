@@ -132,16 +132,16 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
             continue
 
         connection = getattr(agent_class, "MODEL_CONNECTION", None)
-        default = str(getattr(connection, "default_provider", None))
+        default = getattr(connection, "default_provider", None)
         # An annotation is our own statement and outranks Harbor's default: 0.25
         # declares `gemini` for agy, which signs in as its own provider here. A review
         # asked to scope this to agy; all 58 definitions were compared across the 0.24
         # and 0.25 pins, and no other agent's provider moves.
         provider = annotated_provider(value) or (
-            # Harbor's default counts only where our row accepts it: zcode's is OpenAI,
-            # and a saved key would otherwise open a harness its row blocks.
+            # Harbor's default counts only where our row accepts it, or a saved key
+            # would open a harness its row blocks (zcode, deepseek-harness at 0.32).
             credential_provider_named(default)
-            if harness_accepts_provider(value, default)
+            if default and harness_accepts_provider(value, default)
             else None
         )
         kinds = harness_credential_kinds(value, provider)
