@@ -1020,6 +1020,12 @@ describe("detectAtifFormat", () => {
     expect(detectAtifFormat(JSON.stringify({ agent: { name: "a" }, steps: [] }))).toEqual({ format: "v1", schemaVersion: null });
   });
 
+  it("takes an ATIF-v1 version on line 1 as v1, as the SDK does, whatever follows or its type", () => {
+    const line = { schema_version: "ATIF-v1.7", steps: [] };
+    expect(detectAtifFormat(ndjson(line, line))).toEqual({ format: "v1", schemaVersion: "ATIF-v1.7" });
+    expect(detectAtifFormat(ndjson({ ...line, type: "event" }))).toEqual({ format: "v1", schemaVersion: "ATIF-v1.7" });
+  });
+
   it("takes a stream with no header for events", () => {
     expect(detectAtifFormat(ndjson(event))).toEqual({ format: "v2-events", schemaVersion: null });
   });

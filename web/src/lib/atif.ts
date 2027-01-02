@@ -779,6 +779,8 @@ export function detectAtifFormat(text: string): AtifDetection {
     if (kind === "events" || kind === "trajectories") return { format: `v2-${kind}`, schemaVersion: version };
     return refuse(`Unsupported ATIF v2 document type: ${String(kind)}.`);
   }
+  const stated = first?.schema_version;
+  if (typeof stated === "string" && stated.startsWith("ATIF-v1")) return { format: "v1", schemaVersion: stated };
   if (first?.type === "event") return { format: "v2-events", schemaVersion: null };
   const parsed = line !== undefined && (end < 0 || !body.slice(end).trim()) ? line : parseJson(body);
   if (parsed === undefined) return refuse("The file is not JSON.");
