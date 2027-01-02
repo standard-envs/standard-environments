@@ -236,3 +236,92 @@ def test_source_tree_refuses_unknown_view():
             entrypoints=[],
             view="unknown",
         )
+
+
+@pytest.fixture
+def pinned_source_catalog(monkeypatch):
+    """Load the checked-in benchmarks without discovering installed Harbor agents."""
+    from ge_api.services import harness_sources
+    from ge_core.agent_catalog import load_agent_catalog
+
+    monkeypatch.setattr(harness_sources, "list_agent_catalog", load_agent_catalog)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("refresh", [False, True], ids=["default", "refresh"])
+async def test_pinned_github_location_without_revision_resolves_head(
+    monkeypatch, pinned_source_catalog, refresh
+):
+    """An unnamed revision lists and stores HEAD while retaining this repo's pins."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services import harness_sources
+
+    name = "mcp-atlas-reference"
+    repo = "scaleapi/mcp-atlas"
+    pin = "f24ba3fb0bfa484c86acb28431fad6d7282455f9"
+    other_pin = "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1"
+    head = "a" * 40
+    session = AsyncMock(spec=AsyncSession)
+    tree_sizes = AsyncMock(return_value={"README.md": 7})
+    monkeypatch.setattr(harness_sources.harness_upstream, "tree_sizes", tree_sizes)
+
+    def advertise(request: httpx.Request) -> httpx.Response:
+        """Advertise the current HEAD of the catalog repository."""
+        assert request.url.path == f"/{repo}.git/info/refs"
+        return httpx.Response(200, content=f"003f{head} HEAD\0".encode())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(advertise)) as client:
+        tree = await harness_sources.source_tree(
+            session, client, name, "original", refresh
+        )
+
+    assert tree.revision == head
+    assert tree.paths == ["README.md"]
+    listing = tree_sizes.await_args
+    assert listing is not None
+    assert listing.args[2:] == (repo, head)
+    assert listing.kwargs["store"] is True
+    assert listing.kwargs["keep"]() == {pin, other_pin}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("revision", "store"),
+    [("f24ba3fb0bfa484c86acb28431fad6d7282455f9", True), ("b" * 40, False)],
+    ids=["catalog-pin", "arbitrary-commit"],
+)
+@pytest.mark.parametrize("refresh", [False, True], ids=["default", "refresh"])
+async def test_pinned_github_location_lists_named_revision(
+    monkeypatch, pinned_source_catalog, revision, store, refresh
+):
+    """A named commit wins over Refresh and only the location's pin can be stored."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services import harness_sources
+
+    session = AsyncMock(spec=AsyncSession)
+    tree_sizes = AsyncMock(return_value={"previous.py": 9})
+    monkeypatch.setattr(harness_sources.harness_upstream, "tree_sizes", tree_sizes)
+
+    def unexpected_lookup(request: httpx.Request) -> httpx.Response:
+        """Fail if an explicit revision triggers a HEAD lookup."""
+        pytest.fail(f"Unexpected request for a named revision: {request.url}")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(unexpected_lookup)
+    ) as client:
+        tree = await harness_sources.source_tree(
+            session, client, "mcp-atlas-reference", "original", refresh, revision
+        )
+
+    assert tree.revision == revision
+    assert tree.paths == ["previous.py"]
+    listing = tree_sizes.await_args
+    assert listing is not None
+    assert listing.args[2:] == ("scaleapi/mcp-atlas", revision)
+    assert listing.kwargs == {"store": store, "keep": None}
