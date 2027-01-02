@@ -1833,7 +1833,8 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   An absent or unsupported view opens Tasks.
   Since 2027-01-02 (STA-2146) a strip's Left, Right, Home and End keys move focus along its tabs
   (`lib/tabs.ts`), and Enter or Space opens the focused one. Tab reaches the open view's tab, or Tasks when
-  that view has no tab, as `?view=prompts` on a benchmark without prompts.
+  that view has no tab, as `?view=prompts` on a benchmark without prompts. After one of those keys the focused
+  tab holds the Tab stop, so one Tab or Shift+Tab leaves the strip, and the stop then returns to the selected tab.
   A middle, modified or right click opens the view in a new browser tab. Each tab carries `data-docs-view`, which
   the docs reader clicks to open the view that shows a section it reveals (`okf/architectures/docs-rendering.md`). When a Zero reconnect or a
   withdrawn stored row moves Leaderboard's or Analyze's access boundary, the page shows "Checking

@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { tabListKeyDown } from "@/lib/tabs";
@@ -105,4 +106,68 @@ it.each(["altKey", "ctrlKey", "metaKey", "shiftKey"])("leaves an arrow with %s t
   tabs[1]!.focus();
   expect(fireEvent.keyDown(tabs[1]!, { key: "ArrowLeft", [modifier]: true })).toBe(true);
   expect(tabs[1]).toHaveFocus();
+});
+
+/** The strip between two buttons, so Tab has somewhere to leave to; Leaderboard is selected and focused. */
+function renderBetween() {
+  render(<button type="button">before</button>);
+  const { tabs } = renderStrip();
+  render(<button type="button">after</button>);
+  tabs[1]!.focus();
+  return tabs;
+}
+
+// REV-2146 F1: the Tab stop stayed on the selected tab, so Tab after an arrow went back to it.
+it.each([
+  ["Tab", "Home", false, "after", true],
+  ["Shift+Tab", "End", true, "before", false],
+])("leaves the strip on one %s after an arrow key, and re-enters on the selected tab", async (_name, key, shift, outside, back) => {
+  const user = userEvent.setup();
+  const tabs = renderBetween();
+  await user.keyboard(`{${key}}`);
+  await user.tab({ shift });
+  expect(screen.getByRole("button", { name: outside })).toHaveFocus();
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+  await user.tab({ shift: back });
+  expect(tabs[1]).toHaveFocus();
+});
+
+it("moves the Tab stop with focus, by arrow or click, while focus is in the strip", async () => {
+  const user = userEvent.setup();
+  const tabs = renderBetween();
+  await user.keyboard("{Home}");
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+  await user.click(tabs[2]!);
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, -1, 0]);
+});
+
+it("keeps the Tab stop on a tab when the strip itself takes focus", () => {
+  const tabs = renderBetween();
+  const strip = screen.getByRole("tablist");
+  strip.tabIndex = -1; // Both benchmark strips can be focused themselves.
+  fireEvent.keyDown(tabs[1]!, { key: "Home" });
+  strip.focus();
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+});
+
+it("keeps the Tab stop on the focused tab when only the window loses focus", () => {
+  const tabs = renderBetween();
+  fireEvent.keyDown(tabs[1]!, { key: "Home" });
+  fireEvent.focusOut(tabs[0]!, { relatedTarget: null });
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+});
+
+it("rests the Tab stop on the first tab when none is selected", async () => {
+  const user = userEvent.setup();
+  render(
+    <div role="tablist" onKeyDown={tabListKeyDown}>
+      <button type="button" role="tab" aria-selected="false">one</button>
+      <button type="button" role="tab" aria-selected="false" tabIndex={-1}>two</button>
+    </div>,
+  );
+  const tabs = screen.getAllByRole("tab");
+  tabs[0]!.focus();
+  await user.keyboard("{End}");
+  await user.tab();
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1]);
 });
