@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { catalogQuery } from "./eval-planner-catalog";
 import {
   countEdits, graphWith, hasUnapplied, leftOut, noEdits, savedApp, savedScope, scopeOptions, scopeReducer, scopeRequest,
-  type NodeChoice, type ScopeAction, type ScopeEdits, type ScopeItem, type ScopeNode, type ScopePreset,
+  type NodeChoice, type ScopeAction, type ScopeEdits, type ScopeItem, type ScopeNode,
 } from "./eval-planner-scope-input";
 import {
   failureMessage, newPress, plannerWriteFailure, receiptFor, uncertain, UnexpectedVersionError, type DraftWrites,
@@ -126,7 +126,7 @@ export function useEvalPlannerScope({ detail, writes, reread }: {
           return;
         }
       }
-      const scope = replay && "scope" in replay ? replay.scope : scopeRequest(current, base);
+      const scope = replay && "scope" in replay ? replay.scope : scopeRequest(current, base, saved.goal);
       try {
         writes.install(receiptFor(plan.id, await scopeEvalPlan(plan.id, scope)));
         discard();
@@ -275,7 +275,7 @@ export function ScopeTray({ scope }: { scope: EvalPlannerScope }) {
   }
   for (const [label, edited, fields] of [
     ["Goal", edits.goal, { goal: undefined }],
-    ["Situation", edits.preset, { preset: undefined }],
+    ["Situation", edits.preset ?? edits.infer, { preset: undefined, infer: undefined }],
     ["Custom tracks", edits.capabilities, { capabilities: undefined }],
     ["Separate migration database", edits.separateDb, { separateDb: undefined }],
     ["Reset pinned components", edits.resetLocks, { resetLocks: undefined }],
@@ -297,7 +297,8 @@ export function ScopeTray({ scope }: { scope: EvalPlannerScope }) {
   if (failure?.error instanceof DatasetRequestError && failure.error.status === 404 && edits.session) {
     failed = "This session or its workflow is no longer available. Choose another session.";
   }
-  const status = scope.applying ? (edits.apps.length > 0 ? "Saving components…" : "Applying scope…") : scope.notice;
+  let status = scope.notice;
+  if (scope.applying) status = edits.apps.length > 0 ? "Saving components…" : "Applying scope…";
 
   return (
     <section ref={tray} aria-label="Add to scope" tabIndex={-1}
@@ -351,17 +352,23 @@ export function ScopeEditor({ userId, scope }: { userId: string; scope: EvalPlan
   const separateDb = chosen?.separate_migration_db ?? saved.separateDb;
   // A saved session keeps no text to read, so only the goal or a new session lets the service infer tracks.
   const infers = (edits.goal !== undefined || edits.session !== undefined) && (goal.trim() !== "" || !!edits.session);
+  const canInfer = !infers && goal.trim() !== "";
   const current = presets.find((preset) => preset.id === saved.preset)?.title ?? DERIVED_PRESETS.get(saved.preset) ?? saved.preset;
+  const keep = current ? `Keep current (${current})` : "Keep current";
+  let picked: string = edits.preset ?? "";
+  if (edits.capabilities) picked = "custom";
+  else if (canInfer && edits.infer) picked = "infer";
   const staged: ScopeNode[] = edits.apps.map((app) => (
     { id: app.nodeId, label: app.label, kind: "mcp_server", repo: "", fidelity: "extended", appId: app.catalogId }
   ));
   const nodes = [...staged, ...saved.nodes];
 
-  /** Choose a preset, custom tracks, or neither; the service takes one of them. */
+  /** Choose a preset, custom tracks, inference or none of them; the service takes one. */
   function situation(value: string) {
     change({ type: "set", fields: {
-      preset: value && value !== "custom" ? value as ScopePreset : undefined,
+      preset: presets.find((preset) => preset.id === value)?.id,
       capabilities: value === "custom" ? chosen?.capabilities ?? saved.capabilities : undefined,
+      infer: value === "infer" || undefined,
     } });
   }
 
@@ -372,12 +379,13 @@ export function ScopeEditor({ userId, scope }: { userId: string; scope: EvalPlan
           {catalog.isError && <Failure text={failureMessage(catalog.error)} onRetry={() => void catalog.refetch()} />}
           <label className="grid gap-1 text-sm">Goal
             <textarea className="input min-h-20 w-full text-sm" value={goal}
-              onChange={({ target: { value } }) => change({ type: "set", fields: { goal: value === saved.goal ? undefined : value } })} />
+              onChange={({ target: { value } }) => change({ type: "set", fields: { goal: value === saved.goal ? undefined : value, infer: undefined } })} />
           </label>
           <label className="grid gap-1 text-sm">Situation
-            <select className="input max-w-full text-sm" value={edits.capabilities ? "custom" : edits.preset ?? ""}
+            <select className="input max-w-full text-sm" value={picked}
               onChange={(event) => situation(event.target.value)}>
-              <option value="">{infers ? "Infer from goal and session" : `Keep current${current ? ` (${current})` : ""}`}</option>
+              <option value="">{infers ? "Infer from goal and session" : keep}</option>
+              {canInfer && <option value="infer">Infer from goal and session</option>}
               {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.title}</option>)}
               {tracks.length > 0 && <option value="custom">Custom tracks</option>}
             </select>
@@ -418,7 +426,7 @@ export function ScopeEditor({ userId, scope }: { userId: string; scope: EvalPlan
   );
 }
 
-/** One component with its repository, saved fidelity and the choice to apply. */
+/** One component with its saved state in chips, so the choice to apply shows beside what it replaces. */
 function ComponentRow({ node, scope }: { node: ScopeNode; scope: EvalPlannerScope }) {
   const note = node.kind === "human_note";
   const off = node.fidelity === "off";

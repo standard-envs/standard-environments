@@ -1349,3 +1349,45 @@ it("says where each item can be added while the tray is empty", async () => {
     "Add apps in App Library, sessions in Traces and components in Plan.",
   )).toBeVisible();
 });
+
+it("infers the tracks again from the saved goal, and can take that back", async () => {
+  const { writes } = openScoped("plan", { ["POST " + SCOPE]: () => Response.json(scoped(4)) });
+  const situation = await screen.findByLabelText("Situation");
+  fireEvent.change(situation, { target: { value: "infer" } });
+  expect(situation).toHaveDisplayValue("Infer from goal and session");
+  press("Undo Situation");
+  expect(situation).toHaveDisplayValue(/^Keep current/);
+  expect(within(tray()).getByRole("button", { name: "Apply scope" })).toBeDisabled();
+  fireEvent.change(situation, { target: { value: "infer" } });
+  press("Apply scope");
+  await waitFor(() => expect(writes.map(({ body }) => body)).toEqual([
+    { request_id: UUID, expected_version: 3, goal_text: "Retry billing", auto_convert: true },
+  ]));
+});
+
+it("infers from the goal that Reload latest read, not the one it replaced", async () => {
+  const { routes, writes } = openScoped("plan", { ["POST " + SCOPE]: () => Response.json(scoped(5)) });
+  fireEvent.change(await screen.findByLabelText("Situation"), { target: { value: "infer" } });
+  routes.set("GET " + PLANS + "/shop", () => Response.json(scoped(4, [], { goal_text: "Refund twice" })));
+  refresh();
+  await screen.findByText("This draft has a newer version than your changes.");
+  press("Reload latest");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply scope" })).toBeEnabled());
+  press("Apply scope");
+  await waitFor(() => expect(writes.map(({ body }) => body)).toEqual([
+    { request_id: UUID, expected_version: 4, goal_text: "Refund twice", auto_convert: true },
+  ]));
+});
+
+it("offers to infer again only while a saved goal is unchanged", async () => {
+  openScoped();
+  const situation = await screen.findByLabelText("Situation");
+  const goal = screen.getByLabelText("Goal");
+  fireEvent.change(situation, { target: { value: "infer" } });
+  expect(within(tray()).getByRole("button", { name: "Undo Situation" })).toBeVisible();
+  fireEvent.change(goal, { target: { value: "" } });
+  expect([...(situation as HTMLSelectElement).options].map(({ value }) => value)).not.toContain("infer");
+  expect(within(tray()).queryByRole("button", { name: "Undo Situation" })).toBeNull();
+  fireEvent.change(goal, { target: { value: "Retry billing" } });
+  expect(situation).toHaveDisplayValue(/^Keep current/);
+});

@@ -54,3 +54,17 @@
   status: pass
   method: "Reread the Eval planner passage against the changed scope tray and recovery paragraphs of the Tasks guide. Did not reread the rest of the note this time."
   details: "The passage still describes the section; no text changed."
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-02T00:21:55.043122Z"
+  kind: reread
+  status: pass
+  method: "Reread the Apply scope paragraph against the scope request, the reducer's rebase and the Situation field. Did not reread the rest of the ADR this time."
+  details: "Said that the saved goal is sent again when the owner asks to infer from it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2118-eval-planner-scope-editor"
+  at: "2027-01-02T00:21:56.531980Z"
+  kind: reread
+  status: pass
+  method: "Reread the Eval planner passage against the changed scope editor paragraph of the Tasks guide. Did not reread the rest of the note this time."
+  details: "The passage still describes the section; no text changed."

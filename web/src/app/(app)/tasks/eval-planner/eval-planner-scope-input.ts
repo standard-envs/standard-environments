@@ -28,6 +28,8 @@ export interface ScopeEdits {
   readonly choices: ReadonlyMap<string, NodeChoice>;
   readonly preset?: ScopePreset;
   readonly capabilities?: readonly string[];
+  /** Infer the tracks again from the saved goal, which Apply sends again. */
+  readonly infer?: true;
   readonly goal?: string;
   readonly separateDb?: boolean;
   readonly resetLocks?: true;
@@ -49,7 +51,7 @@ export function noEdits(version: number): ScopeEdits {
 
 /** How many separate changes Apply scope would send. */
 export function countEdits(edits: ScopeEdits): number {
-  const fields = [edits.session, edits.preset, edits.capabilities, edits.goal, edits.separateDb, edits.resetLocks];
+  const fields = [edits.session, edits.preset, edits.capabilities, edits.infer, edits.goal, edits.separateDb, edits.resetLocks];
   return edits.apps.length + edits.choices.size + fields.filter((value) => value !== undefined).length;
 }
 
@@ -144,9 +146,10 @@ export function scopeReducer(edits: ScopeEdits, action: ScopeAction): ScopeEdits
     case "set":
       return { ...edits, ...action.fields };
     case "rebase": {
-      const { nodes } = savedScope(action.plan);
+      const { nodes, goal } = savedScope(action.plan);
       const ids = new Set(nodes.map((node) => node.id));
       const choices = new Map([...edits.choices].filter(([id]) => ids.has(id)));
+      // Staged apps never repeat a catalog ID, so no two reach the same saved component.
       const apps = edits.apps.filter((app) => {
         if (ids.has(app.nodeId)) return false;
         const match = savedApp(nodes, app.catalogId, edits);
@@ -157,14 +160,14 @@ export function scopeReducer(edits: ScopeEdits, action: ScopeAction): ScopeEdits
         return !match;
       });
       return {
-        ...edits, version: action.version, apps, choices,
+        ...edits, version: action.version, apps, choices, infer: (goal.trim() !== "" && edits.infer) || undefined,
         scopeDue: edits.scopeDue || edits.apps.some((app) => ids.has(app.nodeId)) || undefined,
       };
     }
   }
 }
 
-/** The App Library tiers a draft can name as a component. */
+/** The App Library tiers a draft can name as a component; a catalog row carries no marker to derive them from. */
 const APP_TIERS: ReadonlySet<string> = new Set(["emulator", "fake_app", "app_library"]);
 
 /** Whether a catalog row is an app the service can resolve from its exact ID. */
@@ -194,9 +197,10 @@ export function graphWith(plan: EvalPlan, apps: readonly StagedApp[]): EvalPlanU
   };
 }
 
-/** Send the changed fields alone, so the service keeps or infers the rest. */
-export function scopeRequest(edits: ScopeEdits, version: number): ScopeEvalPlanInput {
-  const { session, choices, preset, capabilities, goal, separateDb, resetLocks } = edits;
+/** Send the changed fields alone, so the service keeps or infers the rest; a goal sent again is inferred from again. */
+export function scopeRequest(edits: ScopeEdits, version: number, savedGoal: string): ScopeEvalPlanInput {
+  const { session, choices, preset, capabilities, separateDb, resetLocks } = edits;
+  const goal = edits.goal ?? (edits.infer && savedGoal);
   return {
     ...newPress(version),
     ...(session && { workflow_id: session.workflowId, session_id: session.sessionId }),

@@ -88,6 +88,7 @@ export function useDraftWrites(userId: string) {
   /** Show a receipt unless the draft was removed, refused or already read at a newer version. */
   function install(receipt: EvalPlanDetail) {
     const key = keys.draft(receipt.plan.id);
+    // Read before the cancel below, which leaves the query idle at once.
     const state = client.getQueryState(key);
     if (accessFailure(state?.error)) return;
     void client.cancelQueries({ queryKey: key, exact: true });

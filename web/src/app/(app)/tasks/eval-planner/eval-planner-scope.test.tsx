@@ -80,6 +80,12 @@ it.each<[string, [string, NodeChoice][], string, [string, NodeChoice][]]>([
   expect([...next.choices]).toEqual(expected);
 });
 
+it("drops the choice to infer once the saved goal it needs is gone", () => {
+  const edits: ScopeEdits = { ...noEdits(3), infer: true };
+  expect(scopeReducer(edits, { type: "rebase", plan: draft([], [], { goal_text: "Refund twice" }), version: 4 }).infer).toBe(true);
+  expect(countEdits(scopeReducer(edits, { type: "rebase", plan: draft([], [], { goal_text: " " }), version: 4 }))).toBe(0);
+});
+
 it("owes a scope after a rebase finds the component this draft sent", () => {
   const edits = { ...noEdits(3), apps: [SLACK] };
   const plan = draft([node("manual-1", { override: { match_name: "slack" } })]);
@@ -87,10 +93,11 @@ it("owes a scope after a rebase finds the component this draft sent", () => {
 });
 
 it("sends only changed fields and tells an unchanged session from a cleared one", () => {
-  const sent = scopeRequest({ ...noEdits(3), goal: "" }, 5);
+  const sent = scopeRequest({ ...noEdits(3), goal: "" }, 5, "Retry billing");
   expect(sent).toEqual({ request_id: expect.any(String), expected_version: 5, goal_text: "", auto_convert: true });
-  expect(scopeRequest({ ...noEdits(3), session: null }, 3)).toHaveProperty("session_id", null);
-  expect(scopeRequest({ ...noEdits(3), session: null }, 3)).not.toHaveProperty("workflow_id");
+  expect(scopeRequest({ ...noEdits(3), session: null }, 3, "Retry billing")).toHaveProperty("session_id", null);
+  expect(scopeRequest({ ...noEdits(3), session: null }, 3, "Retry billing")).not.toHaveProperty("workflow_id");
+  expect(sent).toHaveProperty("goal_text", "");
   expect(countEdits({ ...noEdits(3), goal: "", session: null, separateDb: false })).toBe(3);
 });
 

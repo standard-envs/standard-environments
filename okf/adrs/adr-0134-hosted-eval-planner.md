@@ -107,9 +107,10 @@ version, and the payload holds no other type. The Add buttons make the same
 change. The App Library offers `mcp_servers` rows of the emulator, fake app and
 action library tiers, by the exact ID the service sent.
 
-Apply scope sends changed fields alone. New apps go first in an update that
-names every saved component and connection by ID, because the service replaces
-graph membership. The scope follows only if that update returned the next
+Apply scope sends changed fields alone, and sends the saved goal again when the
+owner asks to infer from it. New apps go first in an update that names every
+saved component and connection by ID, because the service replaces graph
+membership. The scope follows only if that update returned the next
 version with the new components. If the scope then fails, the page keeps it due
 and sends it alone, or Discard drops it and leaves the components saved. Apps
 cannot be added while a saved row has a missing or repeated ID or a connection
