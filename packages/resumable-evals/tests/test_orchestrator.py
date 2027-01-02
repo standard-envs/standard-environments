@@ -293,16 +293,19 @@ def test_a_resumed_episode_gets_no_extra_time(tmp_path, base):
 def test_episode_json_is_saved_before_the_first_attempt(tmp_path, base, upstream):
     """``episode.json`` is on disk before the first attempt starts."""
 
+    class HostLost(BaseException):
+        """The orchestrator's host going away: nothing in the run catches it."""
+
     class Broken(DirEnvironment):
-        """An environment that cannot start."""
+        """An environment whose start never returns, because the host is lost."""
 
         def start(self, boot_env):
-            """Fail as a lost orchestrator host would."""
-            raise RuntimeError("orchestrator host lost")
+            """Stop the run as a lost orchestrator host would."""
+            raise HostLost
 
     ep = episode(tmp_path, base, upstream)
     ep.environment = Broken(base, tmp_path / "work")
-    with pytest.raises(RuntimeError):
+    with pytest.raises(HostLost):
         ep.run()
     meta = json.loads((tmp_path / "episode" / "episode.json").read_text())
     assert meta["seed"] == 0 and meta["started"] and meta["attempts"] == []
@@ -708,3 +711,51 @@ def test_an_archive_syncs_its_directory_and_the_moves(
     synced = synced_inodes(monkeypatch)
     ep._archive(0)
     assert {ep.dir.stat().st_ino, (ep.dir / "diverged-0").stat().st_ino} <= set(synced)
+
+
+def test_an_environment_that_fails_to_start_is_a_failed_attempt_retried(
+    tmp_path, base, upstream, monkeypatch
+):
+    """A boot crash is recorded as a failed attempt, and the next attempt runs."""
+    ep = episode(tmp_path, base, upstream, max_attempts=2)
+    real, starts = ep.environment.start, []
+
+    def start(env):
+        """Crash the first boot, as a container exiting during start would."""
+        starts.append(env)
+        if len(starts) == 1:
+            raise RuntimeError("container exited during boot")
+        return real(env)
+
+    monkeypatch.setattr(ep.environment, "start", start)
+    meta = ep.run()
+    assert [a["outcome"] for a in meta["attempts"]] == ["failed", "completed"]
+    assert "container exited during boot" in meta["attempts"][0]["reason"]
+    assert meta["status"] == "completed"
+
+
+def test_the_live_clock_starts_before_the_harness_can_ask(
+    tmp_path, base, upstream, monkeypatch
+):
+    """Live time and its limit are set up before the harness process exists, so its
+    first request cannot beat them."""
+    import resumable_evals.orchestrator as orch
+
+    order = []
+    real_live, real_popen = orch.ModelProxy.start_live_clock, orch.subprocess.Popen
+
+    def live(self):
+        """Note the live clock starting."""
+        order.append("live")
+        real_live(self)
+
+    def popen(args, *a, **kw):
+        """Note the harness starting."""
+        if HARNESS[1] in args:
+            order.append("harness")
+        return real_popen(args, *a, **kw)
+
+    monkeypatch.setattr(orch.ModelProxy, "start_live_clock", live)
+    monkeypatch.setattr(orch.subprocess, "Popen", popen)
+    assert episode(tmp_path, base, upstream).run()["status"] == "completed"
+    assert order == ["live", "harness"]

@@ -247,7 +247,10 @@ class Episode:
         }
         if self.random_lib:
             boot_env["RESUMABLE_EVALS_RANDOM_DIR"] = self.environment.random_dir
-        rt = self.environment.start(boot_env)
+        try:
+            rt = self.environment.start(boot_env)
+        except (RuntimeError, OSError) as e:  # a crash in boot: retried like one later
+            return _unstarted(n, recorded, f"environment did not start: {e}")
         wait_env = (
             boot_env
             | {  # only the blocking waits see the waiter, never the harness
@@ -258,16 +261,8 @@ class Episode:
         )
         if self.ready and not self._wait_ready(rt, wait_env):
             self.environment.stop()
-            return {
-                "attempt": n,
-                "started": time.time(),
-                "resumed_from_step": recorded or None,
-                "ended": time.time(),
-                "exit_code": None,
-                "model_steps": recorded,
-                "outcome": "failed",
-                "reason": f"environment not ready after {self.ready_timeout}s",
-            }
+            late = f"environment not ready after {self.ready_timeout}s"
+            return _unstarted(n, recorded, late)
         if self.random_lib:
             self._end_boot(rt)
         proxy = ModelProxy(recording, self.upstream, clock, self.upstream_headers)
@@ -321,6 +316,29 @@ class Episode:
             "started": time.time(),
             "resumed_from_step": recorded or None,
         }
+        # Clocks and the fault hook are set before the harness can make a request.
+        proxy.start_live_clock()
+        deadline = (
+            time.monotonic() + self.attempt_timeout
+            if self.attempt_timeout is not None
+            else None
+        )
+        reason: str | None = None
+        proc: subprocess.Popen | None = None
+        if (after := self.fault_after_steps) is not None and n == 0:
+
+            def fault(steps: int) -> None:
+                """Fail the attempt once ``after`` model steps are recorded."""
+                nonlocal reason
+                if steps >= after and reason is None:
+                    reason = f"fault injected ({self.fault}) after step {steps}"
+                    if self.fault == "environment":
+                        self.environment.kill()
+                    if proc is not None:
+                        _kill(proc)
+
+            proxy.on_record = fault
+
         proc = subprocess.Popen(
             argv,
             cwd=cwd,
@@ -335,27 +353,6 @@ class Episode:
             wake.set()
 
         threading.Thread(target=reap, daemon=True).start()
-        proxy.start_live_clock()
-
-        reason: str | None = None
-        if (after := self.fault_after_steps) is not None and n == 0:
-
-            def fault(steps: int) -> None:
-                """Fail the attempt once ``after`` model steps are recorded."""
-                nonlocal reason
-                if steps >= after and reason is None:
-                    reason = f"fault injected ({self.fault}) after step {steps}"
-                    if self.fault == "environment":
-                        self.environment.kill()
-                    _kill(proc)
-
-            proxy.on_record = fault
-
-        deadline = (
-            time.monotonic() + self.attempt_timeout
-            if self.attempt_timeout is not None
-            else None
-        )
         timed_out = False
         while (
             True
@@ -708,6 +705,21 @@ def api_key_headers(key: str) -> dict[str, str]:
 def oauth_headers(token: str) -> dict[str, str]:
     """Upstream auth headers for a Claude OAuth token."""
     return {"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20"}
+
+
+def _unstarted(n: int, recorded: int, reason: str) -> dict[str, Any]:
+    """The record of an attempt whose environment never got to run the harness."""
+    now = time.time()
+    return {
+        "attempt": n,
+        "started": now,
+        "resumed_from_step": recorded or None,
+        "ended": now,
+        "exit_code": None,
+        "model_steps": recorded,
+        "outcome": "failed",
+        "reason": reason,
+    }
 
 
 def _kill(proc: subprocess.Popen) -> None:

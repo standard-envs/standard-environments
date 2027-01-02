@@ -95,7 +95,7 @@ On a Linux host, set `--proxy-bind` to the Docker bridge gateway (see [Security]
 | `--max-attempts N` | Attempts before the episode is marked failed (default 4). |
 | `--volume NAME=PATH` | A volume recreated empty every attempt. |
 | `--state-probe NAME=COMMAND` | Run before every model step; its exit status and output hash must replay (see below). |
-| `--ready COMMAND` | Run once in every attempt before the harness starts. It must block until the image's own services are up, then exit 0; nonzero, or still running at `--ready-timeout` (default 120 s), fails the attempt. |
+| `--ready COMMAND` | Run once in every attempt before the harness starts. It must block until the image's own services are up, then exit 0; nonzero, or still running at `--ready-timeout` (default 120 s), fails the attempt, as does an environment that fails to start. |
 | `--settle-timeout S` | How long a replayed reply waits for background jobs and for `--idle-wait` (default 30; 0 waits for neither). |
 | `--idle COMMAND` | Succeeds when no queued background work is pending (the example checks a Celery queue in Redis). Run once as each reply is recorded. |
 | `--idle-wait COMMAND` | Needs `--idle`. Run once by a rebuild where the original run was idle and `--idle` now fails. It must block until idle, then exit 0. Without it the rebuild does not wait: it notes `not_idle` in `settle_timeouts`. |
@@ -114,7 +114,7 @@ Both exit 1 at the timeout. A missing directory on the path is waited for too: t
 
 ## Status
 
-Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 144 tests; 29 of them run in Docker:
+Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 146 tests; 29 of them run in Docker:
 
 - A container killed mid-episode is rebuilt from its image, and the episode finishes with nothing done twice. `date` inside the container read the pinned step time in both runs.
 - A container running Postgres is killed mid-episode. On the fresh database, the re-executed inserts return the same ids and `created_at`, each exactly its step's pinned time. With the randomness shim, `gen_random_uuid()` replays too. Without the shim, the rebuild diverges on it.
@@ -187,7 +187,7 @@ The model proxy holds the credential and forwards model calls to the provider, s
 ## Development
 
 ```sh
-uv run pytest packages/resumable-evals              # 115 tests, no Docker
+uv run pytest packages/resumable-evals              # 117 tests, no Docker
 uv run pytest packages/resumable-evals -m docker    # the 29 Docker tests
 uv run ruff check packages/resumable-evals
 ```

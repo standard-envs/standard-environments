@@ -67,8 +67,10 @@ No part of the package re-checks state on a timer (Code rule 10):
 
 - **An attempt** waits on one event, set when the harness exits, when either proxy saves a divergence
   (`on_diverge`) and when live time starts counting (`on_live`). Between events it sleeps until the
-  nearer one-shot deadline: `--attempt-timeout`, or the time limit's remaining live time.
-- **A container's start** is checked once after `docker start`.
+  nearer one-shot deadline: `--attempt-timeout`, or the time limit's remaining live time. Both clocks
+  start before the harness process does, so its first request is timed.
+- **A container's start** is checked once after `docker start`. A start that fails is a failed
+  attempt, retried while attempts remain.
 - **The model proxy's HTTP server** (`EventServer`) blocks in `select` with no timeout, where the
   stdlib's `serve_forever` wakes every 0.5 s; `shutdown` wakes it with one connection of its own.
 - **An MCP server** still running after its stdout closes is reaped by `wait()` in a thread, with a
@@ -89,7 +91,7 @@ Postgres's `postmaster.pid` and for the queue fixture's pending count. The harne
 
 ## Tests
 
-`uv run pytest packages/resumable-evals` runs 115 tests. The 29 in `tests/test_docker.py` carry the
+`uv run pytest packages/resumable-evals` runs 117 tests. The 29 in `tests/test_docker.py` carry the
 `docker` marker, so they run only with `-m docker` or `make test-docker`; they build two images and
 skip without Docker. The suite is in CI's `tools` shard and its `src` in `make type-py`. That file averages over 5 s a test and is kept against Tests
 rule 9, as the only test of record and rebuild in a real container (ADR-0131).
