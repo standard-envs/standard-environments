@@ -1181,6 +1181,43 @@ describe("normalizeAtif on a v2 event stream", () => {
     expect(displacedEventIds).toEqual(["e2"]);
   });
 
+  it("applies a rewind carried on a trajectory patch event and anchors later events to the rewound head", () => {
+    const { steps, displacedEventIds, agent } = read(
+      { trajectory: { agent: { name: "a" } } },
+      { step: { source: "user", content: [{ text: "go" }] } },
+      say("old"),
+      { branch: { after_event_id: "e2", reason: "retry" }, trajectory: { agent: { role: "helper" } } },
+      say("new"),
+      { step: { source: "system", compaction: { trigger: "manual", event_id_start: "e4", event_id_end: "e5" } } },
+    );
+    expect(steps.map((step) => step.message)).toEqual(["go", "new", ""]);
+    expect(displacedEventIds).toEqual(["e3"]);
+    expect(agent).toEqual({ name: "a", role: "helper" });
+    expect(steps[2].compaction).toMatchObject({ step_id_start: 1, step_id_end: 2 });
+  });
+
+  it("keeps consecutive reasoning parts separate when nested reasoning metadata differs", () => {
+    const { steps } = read(
+      { step: { source: "agent", content: [{ reasoning: { text: "a", extensions: { "p.k": { n: 1 } } } }] } },
+      { step: { source: "agent", content: [{ reasoning: { text: "b", extensions: { "p.k": { n: 2 } } } }] } },
+    );
+    expect(steps[0].record.content).toEqual([
+      { type: "reasoning", reasoning: { text: "a", extensions: { "p.k": { n: 1 } } } },
+      { type: "reasoning", reasoning: { text: "b", extensions: { "p.k": { n: 2 } } } },
+    ]);
+  });
+
+  it("rejects action events whose action_id is missing or not a nonempty string", () => {
+    const { trajectories: [run], unreadLines } = normalizeAtif(ndjson(V2_EVENTS_META,
+      eventLine(1, { step: { source: "user", content: [{ text: "go" }] } }),
+      eventLine(2, { action: { name: "Bash", output: [{ text: "first" }] } }),
+      eventLine(3, { action: { action_id: "", name: "Bash", output: [{ text: "second" }] } }),
+      eventLine(4, { action: { action_id: 123, name: "Bash", output: [{ text: "third" }] } }),
+    ));
+    expect(run.steps.map((step) => step.message)).toEqual(["go"]);
+    expect(unreadLines).toEqual([3, 4, 5]);
+  });
+
   it("follows the branch in force after a rewind, and keeps a late result off it", () => {
     const { steps, displacedEventIds } = read(
       { step: { source: "user", content: [{ text: "go" }] } },

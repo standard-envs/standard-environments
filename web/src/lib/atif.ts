@@ -905,6 +905,11 @@ function holdsOnly(part: object, key: string): boolean {
   return Object.entries(part).every(([name, value]) => value == null || name === "type" || name === key);
 }
 
+/** Whether *reasoning* carries only `text` and `summarized` and nothing else that joining would lose. */
+function isPlainReasoning(reasoning: NonNullable<AtifV2ContentPart["reasoning"]>): boolean {
+  return Object.entries(reasoning).every(([name, value]) => value == null || name === "text" || name === "summarized");
+}
+
 /** Add a streamed part to *parts*, joining plain text or thinking to the same kind just before it. */
 function appendPart(parts: AtifV2ContentPart[], incoming: AtifV2ContentPart): void {
   const part = typedPart(incoming);
@@ -913,7 +918,7 @@ function appendPart(parts: AtifV2ContentPart[], incoming: AtifV2ContentPart): vo
   if (last?.text != null && part.text != null && last.type === part.type && holdsOnly(last, "text") && holdsOnly(part, "text")) {
     parts[parts.length - 1] = { ...last, text: last.text + part.text };
   } else if (a?.text != null && b?.text != null && holdsOnly(last!, "reasoning") && holdsOnly(part, "reasoning")
-    && a.signature == null && b.signature == null && Boolean(a.summarized) === Boolean(b.summarized)) {
+    && isPlainReasoning(a) && isPlainReasoning(b) && Boolean(a.summarized) === Boolean(b.summarized)) {
     parts[parts.length - 1] = { ...last, reasoning: { ...a, text: a.text + b.text } };
   } else parts.push(part);
 }
@@ -926,8 +931,10 @@ function later(held: unknown, next: string): string {
 /** One trajectory's events as the tree its rewinds make, with the path now in force. */
 interface EventTree {
   readonly nodes: Map<string, { readonly before: string | null; readonly event: AtifV2Event }>;
-  /** Where a rewind that carried no step of its own points. */
+  /** Where a rewind or trajectory patch that carried no step of its own points. */
   readonly aliases: Map<string, string | null>;
+  /** Trajectory patch events that arrived before any step or action node. */
+  readonly headerEventIds: Set<string>;
   /** The event that first declared each action on its branch. */
   readonly declared: Map<string, string>;
   readonly displacedTips: string[];
@@ -942,7 +949,7 @@ function pathTo(tree: EventTree, leaf: string | null): string[] {
   return path;
 }
 
-/** Hang a step, action or rewind event on *tree*, moving the active path when it rewinds. */
+/** Hang a trajectory, step, action or rewind event on *tree*, moving the active path when it rewinds. */
 function addEvent(tree: EventTree, event: AtifV2Event): void {
   if (event.branch && !event.action) {
     const after = event.branch.after_event_id ?? null;
@@ -953,10 +960,11 @@ function addEvent(tree: EventTree, event: AtifV2Event): void {
       tree.head = target;
       tree.active = new Set(pathTo(tree, target));
     }
-    if (!event.step) {
-      tree.aliases.set(event.event_id, tree.head);
-      return;
-    }
+  }
+  if (!event.step && !event.action) {
+    tree.aliases.set(event.event_id, tree.head);
+    if (event.trajectory && tree.nodes.size === 0) tree.headerEventIds.add(event.event_id);
+    return;
   }
   const owner = event.action ? tree.declared.get(event.action.action_id) : undefined;
   if (owner !== undefined && !tree.active.has(owner)) {
@@ -1293,14 +1301,14 @@ interface TrajectoryDraft {
   sessionId: string | null;
   readonly record: Json;
   readonly steps: AtifV2Step[];
-  readonly headerEventIds: Set<string>;
   readonly tree: EventTree;
 }
 
-/** Whether *event* has its id and exactly one payload, or a rewind alone. */
+/** Whether *event* has its id and exactly one payload, or a rewind alone, and a nonempty id on any action. */
 function isUsable(event: AtifV2Event): boolean {
   const payloads = [event.session, event.trajectory, event.step, event.action].filter((payload) => payload != null).length;
-  return Boolean(event.event_id) && (payloads === 1 || (payloads === 0 && event.branch != null)) && event.action?.action_id !== "";
+  const actionOk = event.action == null || (typeof event.action.action_id === "string" && event.action.action_id.length > 0);
+  return Boolean(event.event_id) && (payloads === 1 || (payloads === 0 && event.branch != null)) && actionOk;
 }
 
 /** Read a v2 document line by line; a line that is no usable record is listed and the rest still read. */
@@ -1329,19 +1337,14 @@ function readV2(body: string) {
       mergePatch(sessions.get(scope)!, session);
       return true;
     }
-    const draft: TrajectoryDraft = drafts.get(scope) ?? { sessionId, record: {}, steps: [], headerEventIds: new Set(),
-      tree: { nodes: new Map(), aliases: new Map(), declared: new Map(), displacedTips: [], active: new Set<string>(), head: null } };
+    const draft: TrajectoryDraft = drafts.get(scope) ?? { sessionId, record: {}, steps: [],
+      tree: { nodes: new Map(), aliases: new Map(), headerEventIds: new Set(), declared: new Map(), displacedTips: [], active: new Set<string>(), head: null } };
     drafts.set(scope, draft);
     draft.sessionId ??= sessionId;
     const patch = type === "trajectory" ? payload : asObject(event?.trajectory);
-    if (patch) {
-      if (event) {
-        draft.tree.aliases.set(event.event_id, draft.tree.head);
-        if (draft.tree.nodes.size === 0) draft.headerEventIds.add(event.event_id);
-      }
-      mergePatch(draft.record, patch);
-    } else if (event) addEvent(draft.tree, event);
-    else draft.steps.push(payload as unknown as AtifV2Step);
+    if (event) addEvent(draft.tree, event);
+    if (patch) mergePatch(draft.record, patch);
+    else if (!event) draft.steps.push(payload as unknown as AtifV2Step);
     return true;
   };
   const unreadLines = body.split("\n").flatMap((text, index) => {
@@ -1350,10 +1353,10 @@ function readV2(body: string) {
   });
   return {
     sessions: [...sessions].map(([id, record]) => ({ id, record })),
-    trajectories: [...drafts].map(([id, { sessionId, record, steps, headerEventIds, tree }]) => {
+    trajectories: [...drafts].map(([id, { sessionId, record, steps, tree }]) => {
       const path = pathTo(tree, tree.head).reverse().map((event) => tree.nodes.get(event)!.event);
       const displaced = [...tree.nodes.keys()].filter((event) => !tree.active.has(event));
-      const folded = resolveCompactionRanges(foldEvents(path), headerEventIds, tree.aliases);
+      const folded = resolveCompactionRanges(foldEvents(path), tree.headerEventIds, tree.aliases);
       return readTrajectory(id, sessionId, record, [...steps, ...folded].map((step) => readStep(step)), displaced);
     }),
     extensions,
