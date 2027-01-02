@@ -20,6 +20,8 @@ PAGE_DEFAULT, PAGE_MAX = 50, 250
 Schema = dict[str, Any]
 TEXT: Schema = {"type": "string"}
 NUMBER: Schema = {"type": "number"}
+# Review, shown invalid: "declare limit an integer". Pome 0.3.3 lists it as a number and
+# refuses 1.5 itself, and these inputs stay equal to the ones it lists.
 PAGE = {"limit": NUMBER, "cursor": TEXT}
 
 
@@ -263,7 +265,7 @@ def service_url() -> str:
         raise AdapterError("POME_LINEAR_URL is not a valid URL") from None
     # urllib decodes %2E in a host, so an escaped name would pass the check below.
     # Review, shown invalid: "Unicode dots pass too". setting() refuses non-ASCII.
-    # Also "trusted hosts only": whoever sets this URL sets the token and that list too.
+    # Also "trusted hosts only": the task that sets this URL holds the token too.
     if parts.scheme not in ("http", "https") or not host or set("@%") & {*parts.netloc}:
         raise AdapterError("POME_LINEAR_URL must look like http://host:port")
     if f".{host}".endswith(f".{PRODUCTION_HOST}"):

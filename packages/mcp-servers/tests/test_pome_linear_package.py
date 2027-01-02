@@ -162,6 +162,7 @@ def test_list_issues_without_project_is_forwarded_unchanged(server, monkeypatch)
         ({"project": "Alpha", "limit": 0}, "limit"),
         ({"project": "Alpha", "limit": 251}, "limit"),
         ({"project": "Alpha", "limit": True}, "limit"),
+        ({"project": "Alpha", "limit": 1.5}, "limit"),
         ({"project": "Alpha", "cursor": "2"}, "cursor"),
         ({"project": "Alpha", "cursor": "project:-1"}, "cursor"),
         ({"project": "Alpha", "cursor": "project:" + "9" * 5000}, "cursor"),
@@ -403,6 +404,10 @@ def test_launch_files_are_valid_and_hold_no_values():
     config = EnvironmentConfig.model_validate(example["environment"])
     transports = {entry.transport for entry in config.mcp_servers}
     assert transports == {"stdio", "streamable-http"}
+    # The launcher every composed image has, and the name it files this package under.
+    verbs = json.loads((ROOT / "images/minimal/ge-contract.json").read_text())["verbs"]
+    stdio = next(s for s in config.mcp_servers if s.transport == "stdio")
+    assert (stdio.command, stdio.args) == (verbs["mcp"], [component["name"]])
 
 
 def test_package_names_no_workflow_path_ticket_or_commit():

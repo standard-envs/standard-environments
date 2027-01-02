@@ -3,12 +3,13 @@
 POME_LINEAR_URL = "http://pome-linear:3337"
 POME_LINEAR_TOKEN = "${POME_LINEAR_TOKEN}"
 
-# This package, copied into the image at /opt/mcps/pome-linear.
+# This package in an image composed from its component.toml. In any other image, copy the
+# folder in and use command = "python3", args = ["-u", "<folder>/server.py"].
 [[environment.mcp_servers]]
 name = "linear"
 transport = "stdio"
-command = "python3"
-args = ["-u", "/opt/mcps/pome-linear/server.py"]
+command = "/usr/local/bin/ge-mcp"
+args = ["pome-linear"]
 
 # Pome's own HTTP endpoint: no adapter, and no project filter on list_issues.
 [[environment.mcp_servers]]
