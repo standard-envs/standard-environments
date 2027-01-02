@@ -2387,6 +2387,26 @@ describe("EDD-UI-1 shell, header parity, architecture bar and new board modal", 
     expect(within(screen.getByRole("region", { name: "Board nodes" })).getByLabelText("Node label for agent-checkpointer")).toBeVisible();
     expect(within(screen.getByRole("region", { name: "Board nodes" })).queryByLabelText("Node label for agent-1")).not.toBeInTheDocument();
   });
+
+  it("renders architecture template cards inside shared TileGrid and Tile in both drawer and modal", async () => {
+    const user = userEvent.setup();
+    renderWorkspace();
+    await screen.findByLabelText("Node label for agent-1");
+
+    await user.click(screen.getByRole("button", { name: /Pattern: TBD/ }));
+    const drawer = within(await screen.findByRole("region", { name: "Agent Architecture and Model Track" }));
+    const drawerTiles = await drawer.findAllByRole("article");
+    expect(drawerTiles).toHaveLength(2);
+    expect(drawerTiles[0]!.parentElement).toHaveClass("grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]");
+    expect(drawerTiles[0]).toHaveClass("surface-card", "max-w-[28rem]");
+
+    await user.click(screen.getByRole("button", { name: "New board" }));
+    const modal = within(await screen.findByRole("dialog", { name: "New EDD board" }));
+    const modalTiles = await modal.findAllByRole("article");
+    expect(modalTiles).toHaveLength(2);
+    expect(modalTiles[0]!.parentElement).toHaveClass("grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]");
+    expect(modalTiles[0]).toHaveClass("surface-card", "max-w-[28rem]");
+  });
 });
 
 /** How each row of the mark table is arranged: the two reads answer as the row names. */

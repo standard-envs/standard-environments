@@ -507,7 +507,7 @@ function EddNewBoardModal({ userId, onCreated, onClose }: { userId: string; onCr
 
   return (
     <div role="dialog" aria-modal="true" aria-label="New EDD board" className={EDD_DIALOG} onKeyDown={(e) => { if (e.key === "Escape" && !busy) onClose(); }}>
-      <div className="surface-card grid max-h-[90vh] w-full max-w-2xl min-w-0 gap-3 overflow-y-auto rounded-2xl p-5">
+      <div className="surface-card grid max-h-[90vh] w-full max-w-3xl min-w-0 gap-3 overflow-y-auto rounded-2xl p-5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[15px] font-semibold text-text">New EDD board</h2>
           <Button type="button" variant="ghost" size="icon" aria-label="Close new board modal" disabled={busy} onClick={onClose}><X className="size-3.5" aria-hidden="true" /></Button>

@@ -5,6 +5,7 @@ import { ExternalLink, Plus, X } from "lucide-react";
 import { useMemo } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Tile, TileGrid } from "@/components/ui/tile-grid";
 import { Failure } from "@/components/workflow-refinement";
 import { type EddBoard, fetchEddTemplates } from "@/data/edd-client";
 import { cn } from "@/lib/utils";
@@ -40,12 +41,12 @@ export function EddTemplateCards({
   onSelect: (tpl: EddParsedTemplate) => void;
 }) {
   return (
-    <div className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,13.5rem),1fr))] gap-2">
+    <TileGrid className="min-w-0">
       {templates.map((tpl) => {
         const active = selectedId === tpl.id;
         const href = safeExternalUrl(tpl.repo_url);
         return (
-          <div key={tpl.id} className={cn("flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border p-2.5 transition-colors", active ? "border-accent bg-accent-dim" : "border-border bg-elev hover:border-field-border hover:bg-elev2")}>
+          <Tile key={tpl.id} className={cn("justify-between gap-1.5 border p-3 transition-colors", active ? "border-accent bg-accent-dim" : "border-border bg-elev hover:border-field-border hover:bg-elev2")}>
             <button type="button" aria-pressed={active} disabled={disabled} onClick={() => onSelect(tpl)} className="flex min-w-0 flex-col gap-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60">
               <strong className="text-[12.5px] font-semibold text-text">{tpl.name}</strong>
               {tpl.summary ? <span className="text-[11.5px] leading-snug text-muted">{tpl.summary}</span> : null}
@@ -56,10 +57,10 @@ export function EddTemplateCards({
                 {shortRepoLabel(href)}<ExternalLink className="size-2.5 shrink-0" aria-hidden="true" />
               </a>
             ) : null}
-          </div>
+          </Tile>
         );
       })}
-    </div>
+    </TileGrid>
   );
 }
 
