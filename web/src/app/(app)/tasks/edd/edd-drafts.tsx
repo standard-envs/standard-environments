@@ -237,7 +237,7 @@ export function useEddDrafts() {
     edit(boardId: string, part: "nodes" | "edges" | "paths", id: string, patch: Record<string, unknown> | null) {
       change(boardId, (draft) => {
         const current = draft[part][id];
-        const deletingUnsaved = patch === null && current != null && typeof current.id === "string";
+        const deletingUnsaved = patch === null && current !== null && current !== undefined && typeof current.id === "string";
         const nextPart: EddEdits = { ...draft[part] };
         if (deletingUnsaved) {
           delete nextPart[id];
