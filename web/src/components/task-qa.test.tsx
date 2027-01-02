@@ -1025,6 +1025,7 @@ it("keeps the Panel width range slider out of the floating header and adjusts wi
 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByLabelText("Panel width")).not.toBeInTheDocument());
+  await waitFor(() => expect(within(header).getByRole("button", { name: "Width" })).toHaveFocus());
   expect(screen.getByRole("dialog", { name: "Task QA" })).toBeInTheDocument();
 
   await user.keyboard("{Escape}");
