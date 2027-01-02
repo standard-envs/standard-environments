@@ -1,0 +1,14 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-2173-pome-linear-package"
+  at: "2027-01-02T08:35:31.438939Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because root pyproject.toml changed. Searched both notes for pyproject, workspace, testpaths and exclude and read the matched lines: they cover dependency pins, the uv cutoff and the measured Pants pilot, not workspace exclude or testpaths. The rest of both notes was not read."
+  details: "Root pyproject.toml excludes packages/mcp-servers from the uv workspace and adds its tests to testpaths; no pin or cutoff changed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-2173-pome-linear-package"
+  at: "2027-01-02T08:35:31.438939Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because root pyproject.toml changed. Searched both notes for pyproject, workspace, testpaths and exclude and read the matched lines: they cover dependency pins, the uv cutoff and the measured Pants pilot, not workspace exclude or testpaths. The rest of both notes was not read."
+  details: "Root pyproject.toml excludes packages/mcp-servers from the uv workspace and adds its tests to testpaths; no pin or cutoff changed."

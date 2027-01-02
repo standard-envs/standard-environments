@@ -1,0 +1,374 @@
+"""The Pome Linear catalogue package: its source rules, stdio protocol and adapter."""
+
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import tomllib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+from harbor.models.task.config import EnvironmentConfig
+
+from ge_api.services.image_spec import load_component
+from ge_api.services.mcp_catalog import describe
+from ge_cli_core.harness_package import local_files, pack, scan_source, unpack
+
+ROOT = Path(__file__).resolve().parents[3]
+SERVER = ROOT / "packages/mcp-servers/pome-linear/server.py"
+SEED_RESET = ROOT / "packages/mcp-servers/pome-linear/backing-service/seed_reset.py"
+PACKAGE = SERVER.parent
+TOOLS = {
+    *("list_issues", "get_issue", "save_issue", "list_comments", "save_comment"),
+    *("delete_comment", "list_teams", "get_team", "list_users", "get_user"),
+    *("list_issue_statuses", "get_issue_status", "list_issue_labels"),
+    *("create_issue_label", "list_projects", "get_project", "save_project"),
+    *("list_cycles", "search_documentation", "list_documents", "get_document"),
+    "save_document",
+}
+PROJECTS = {"Alpha": "proj_a", "Beta": "proj_b"}
+
+
+def load(path):
+    """Import a package script under a name no other package's script shares."""
+    spec = importlib.util.spec_from_file_location(f"pome_linear_{path.stem}", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def tool_result(value, *, error=False):
+    """A tool result in the shape Pome 0.3.3 answers with."""
+    content = [{"type": "text", "text": json.dumps(value)}]
+    if error:
+        return {"content": content, "isError": True}
+    return {"content": content, "structuredContent": value, "isError": False}
+
+
+class Pome:
+    """Pome's HTTP side: strict list_issues keys, paging, and per-token scopes."""
+
+    def __init__(self, issues=(), page=2):
+        self.issues, self.page, self.requests = list(issues), page, []
+
+    def open(self, request):
+        """Answer one urllib request and keep it for the assertions."""
+        body: Any = json.loads(request.data) if request.data else None
+        self.requests.append((request.full_url, dict(request.header_items()), body))
+        if not request.full_url.endswith("/mcp"):
+            return io.BytesIO(b'{"ok": true}')
+        call = body["params"]
+        token = request.get_header("Authorization")
+        result = self.call(call["name"], call["arguments"], token)
+        answer = {"jsonrpc": "2.0", "id": body["id"], "result": result}
+        return io.BytesIO(json.dumps(answer).encode())
+
+    def call(self, name, arguments, token):
+        """The tools these tests use, refusing what 0.3.3 refuses."""
+        if name == "get_project":
+            found = PROJECTS.get(arguments["query"])
+            if found is None:
+                return tool_result({"message": "Project not found"}, error=True)
+            return tool_result({"id": found, "name": arguments["query"]})
+        if name == "save_comment" and token.endswith("reader"):
+            message = "Missing required Linear scope: comments:create"
+            return tool_result({"message": message}, error=True)
+        if name == "list_issues":
+            if unknown := arguments.keys() - {"team", "state", "limit", "cursor"}:
+                message = f"Unrecognized key: {sorted(unknown)}"
+                return tool_result({"message": message}, error=True)
+            start = int(arguments.get("cursor", 0))
+            value: dict[str, Any] = {"issues": self.issues[start : start + self.page]}
+            if start + self.page < len(self.issues):
+                value["cursor"] = str(start + self.page)
+            return tool_result(value)
+        return tool_result({"ok": True})
+
+    def sent(self, name):
+        """The arguments of each call made to one tool."""
+        calls = [body["params"] for _url, _headers, body in self.requests]
+        return [call["arguments"] for call in calls if call["name"] == name]
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """The adapter, set up for one identity on a local service."""
+    monkeypatch.setenv("POME_LINEAR_URL", "http://pome-linear:3337/")
+    monkeypatch.setenv("POME_LINEAR_TOKEN", "writer")
+    return load(SERVER)
+
+
+def call(server, name, arguments):
+    """One tools/call through the adapter's dispatcher."""
+    params = {"name": name, "arguments": arguments}
+    request = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params}
+    answer = server.dispatch(request)
+    assert answer["id"] == 7
+    return answer["result"]
+
+
+def message(result):
+    """The text of a refused tool call."""
+    assert result["isError"] is True
+    return result["content"][0]["text"]
+
+
+def mixed_issues():
+    """Five issues, three of them in project Alpha, spread over upstream pages."""
+    projects = ["proj_a", "proj_b", None, "proj_a", "proj_a"]
+    return [{"id": f"i{n}", "projectId": p} for n, p in enumerate(projects, 1)]
+
+
+def test_list_issues_project_filter_pages_and_limits(server, monkeypatch):
+    """The filter reads every upstream page, then applies the caller's limit and cursor."""
+    pome = Pome(mixed_issues())
+    monkeypatch.setattr(server, "OPENER", pome)
+
+    arguments = {"project": "Alpha", "team": "ENG", "limit": 2}
+    first = call(server, "list_issues", arguments)["structuredContent"]
+    assert [issue["id"] for issue in first["issues"]] == ["i1", "i4"]
+    rest = call(server, "list_issues", arguments | {"cursor": first["cursor"]})
+    assert rest["structuredContent"] == {
+        "issues": [{"id": "i5", "projectId": "proj_a"}]
+    }
+    assert json.loads(rest["content"][0]["text"]) == rest["structuredContent"]
+
+    sent = pome.sent("list_issues")
+    assert all(args["team"] == "ENG" and "project" not in args for args in sent)
+
+
+def test_list_issues_without_project_is_forwarded_unchanged(server, monkeypatch):
+    """A plain list keeps Pome's own arguments, paging and cursor."""
+    pome = Pome(mixed_issues())
+    monkeypatch.setattr(server, "OPENER", pome)
+    result = call(server, "list_issues", {"state": "Todo", "cursor": "2"})
+    assert pome.sent("list_issues") == [{"state": "Todo", "cursor": "2"}]
+    assert [i["id"] for i in result["structuredContent"]["issues"]] == ["i3", "i4"]
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ({"project": "Missing"}, "Project not found"),
+        ({"project": "Alpha", "label": "bug"}, "Unrecognized key"),
+        ({"project": "Alpha", "limit": 0}, "limit"),
+        ({"project": "Alpha", "limit": 251}, "limit"),
+        ({"project": "Alpha", "cursor": "2"}, "cursor"),
+    ],
+)
+def test_project_filter_reports_bad_arguments(server, monkeypatch, extra, expected):
+    """A bad project, filter, limit or cursor is a tool error, not an empty list."""
+    monkeypatch.setattr(server, "OPENER", Pome(mixed_issues()))
+    assert expected in message(call(server, "list_issues", extra))
+
+
+def test_each_identity_sends_its_own_token_and_scope_denials_reach_it(
+    server, monkeypatch
+):
+    """Each seat's token goes out, and a read-only seat sees Pome's own denial."""
+    pome = Pome()
+    monkeypatch.setattr(server, "OPENER", pome)
+    comment = {"issueId": "ENG-1", "body": "Started"}
+    assert call(server, "save_comment", comment)["isError"] is False
+    monkeypatch.setenv("POME_LINEAR_TOKEN", "reader")
+    assert "comments:create" in message(call(server, "save_comment", comment))
+    assert call(server, "get_issue", {"id": "ENG-1"})["isError"] is False
+    tokens = [headers["Authorization"] for _url, headers, _body in pome.requests]
+    assert tokens == ["Bearer writer", "Bearer reader", "Bearer reader"]
+    assert {url for url, _h, _b in pome.requests} == {"http://pome-linear:3337/mcp"}
+
+
+@pytest.mark.parametrize("missing", ["POME_LINEAR_URL", "POME_LINEAR_TOKEN"])
+def test_missing_setting_is_named_without_the_other_value(server, monkeypatch, missing):
+    """A call without a setting names it and sends nothing."""
+    monkeypatch.setenv("POME_LINEAR_URL", "http://private-host:3337")
+    monkeypatch.setenv("POME_LINEAR_TOKEN", "private-value")
+    monkeypatch.delenv(missing)
+    pome = Pome()
+    monkeypatch.setattr(server, "OPENER", pome)
+    text = message(call(server, "list_teams", {}))
+    assert text == f"Missing required environment variable: {missing}"
+    assert pome.requests == []
+
+
+def test_token_no_header_can_carry_is_refused_without_printing_it(server, monkeypatch):
+    """A token with a newline is refused before http.client can print it."""
+    monkeypatch.setenv("POME_LINEAR_TOKEN", "private-value\n")
+    text = message(call(server, "list_teams", {}))
+    assert "POME_LINEAR_TOKEN" in text and "private-value" not in text
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://linear.app",
+        "https://api.linear.app/graphql",
+        "https://MCP.Linear.App.",
+        "https://api.linear%2Eapp",
+        "http://private-value@pome-linear:3337",
+        "ftp://pome-linear:3337",
+        "pome-linear:3337",
+        "http://pome-linear:port",
+    ],
+)
+def test_production_and_unusable_urls_are_refused(server, monkeypatch, url):
+    """Production Linear and malformed URLs are refused before any request."""
+    monkeypatch.setenv("POME_LINEAR_URL", url)
+    pome = Pome()
+    monkeypatch.setattr(server, "OPENER", pome)
+    text = message(call(server, "list_teams", {}))
+    assert "POME_LINEAR_URL" in text and "private-value" not in text
+    assert pome.requests == []
+
+
+def test_a_lookalike_host_is_not_production(server, monkeypatch):
+    """Only linear.app and its subdomains are blocked."""
+    monkeypatch.setenv("POME_LINEAR_URL", "http://notlinear.app:3337")
+    monkeypatch.setattr(server, "OPENER", Pome())
+    assert call(server, "list_teams", {})["isError"] is False
+
+
+def test_redirects_are_refused_so_the_token_stays_on_the_service(server, monkeypatch):
+    """A real redirect is reported, never followed."""
+    seen = []
+
+    class Redirect(BaseHTTPRequestHandler):
+        """Sends every request on to another path of the same local server."""
+
+        def do_POST(self):
+            """Redirect, and keep the path asked for."""
+            seen.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.end_headers()
+
+        def do_GET(self):
+            """Redirect a followed request too."""
+            self.do_POST()
+
+        def log_message(self, *_args):
+            """Keep the test's output quiet."""
+
+    monkeypatch.setenv("no_proxy", "*")
+    with HTTPServer(("127.0.0.1", 0), Redirect) as listener:
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        monkeypatch.setenv(
+            "POME_LINEAR_URL", f"http://127.0.0.1:{listener.server_port}"
+        )
+        text = message(call(server, "list_teams", {}))
+        listener.shutdown()
+    assert "302" in text and seen == ["/mcp"]
+
+
+def test_stdio_lists_every_tool_offline_with_no_settings():
+    """The launched server answers the handshake and tool list without a service."""
+    requests: list[dict[str, Any]] = [
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+        {"id": 3, "method": "tools/call", "params": {"name": "list_teams"}},
+        {"id": 4, "method": "tools/call", "params": {"name": "nope"}},
+        {"id": 5, "method": "resources/list"},
+    ]
+    lines = [json.dumps({"jsonrpc": "2.0", **request}) for request in requests]
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("POME_")}
+    run = subprocess.run(
+        [sys.executable, "-u", "server.py"],
+        cwd=PACKAGE,
+        env=environment,
+        input="\n".join([*lines, "{not json"]) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    )
+    answers = [json.loads(line) for line in run.stdout.splitlines()]
+    assert [answer["id"] for answer in answers] == [1, 2, 3, 4, 5, None]
+    assert answers[0]["result"]["protocolVersion"] == "2025-03-26"
+    listed = {
+        tool["name"]: tool["inputSchema"] for tool in answers[1]["result"]["tools"]
+    }
+    assert listed.keys() == TOOLS
+    assert "project" in listed["list_issues"]["properties"]
+    assert listed["save_comment"]["required"] == ["body"]
+    assert "POME_LINEAR_" in message(answers[2]["result"])
+    codes = [answer["error"]["code"] for answer in answers[3:]]
+    assert codes == [-32602, -32601, -32700]
+
+
+def test_package_passes_the_catalogue_scan_and_describes_itself():
+    """The push path accepts the folder and ingest reads its tools and licence."""
+    files = local_files(PACKAGE)
+    assert {"LICENSE", ".env.example", "README.md", "component.toml"} <= files.keys()
+    scan_source(files)
+    assert unpack(pack(files)) == files
+    described = describe(files)
+    assert set(described.tool_names) == TOOLS
+    assert described.license == "Apache-2.0"
+    assert "Linear" in (described.description or "")
+
+
+def test_launch_files_are_valid_and_hold_no_values():
+    """The descriptor and the Harbor example parse, and the env example is blank."""
+    component = load_component(PACKAGE)
+    assert component["run"] == "python3 -u server.py"
+    assert component["install"] == component["system_packages"] == []
+    assert "env" not in component
+    for line in (PACKAGE / ".env.example").read_text().splitlines():
+        assert line.startswith("#") or line.endswith("=")
+
+    example = tomllib.loads((PACKAGE / "harbor.example.toml").read_text())
+    config = EnvironmentConfig.model_validate(example["environment"])
+    transports = {entry.transport for entry in config.mcp_servers}
+    assert transports == {"stdio", "streamable-http"}
+
+
+def test_package_names_no_workflow_path_ticket_or_commit():
+    """Nothing in the archive ties it to one workflow."""
+    forbidden = re.compile(r"\bSTA-\d+\b|/(workspace|home|Users)/|\b[0-9a-f]{40}\b")
+    files = local_files(PACKAGE)
+    assert "server.py" in files
+    for name, content in files.items():
+        assert not forbidden.search(content.decode()), name
+
+
+def test_seed_reset_restores_a_board_and_reads_state(monkeypatch, tmp_path, capsys):
+    """Seeding resets first as admin; reading state uses the grader's token."""
+    monkeypatch.setenv("POME_LINEAR_URL", "http://pome-linear:3337")
+    monkeypatch.setenv("TWIN_ADMIN_TOKEN", "admin")
+    monkeypatch.setenv("POME_LINEAR_TOKEN", "grader")
+    script, pome = load(SEED_RESET), Pome()
+    monkeypatch.setattr(script.ADAPTER, "OPENER", pome)
+    seed = {"strictScopes": True, "tokens": [{"token": "reader", "scopes": ["read"]}]}
+    path = tmp_path / "seed.json"
+    path.write_text(json.dumps(seed))
+
+    assert script.main(["seed", str(path)]) == 0
+    assert script.main(["state"]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"ok": True}
+    base = "http://pome-linear:3337"
+    sent = [(url.removeprefix(base), body) for url, _headers, body in pome.requests]
+    assert sent == [("/admin/reset", {}), ("/admin/seed", seed), ("/_pome/state", None)]
+    headers = [headers for _url, headers, _body in pome.requests]
+    assert [h.get("X-admin-token") for h in headers] == ["admin", "admin", None]
+    assert headers[2]["Authorization"] == "Bearer grader"
+
+
+def test_seed_reset_reads_the_seed_before_it_clears_anything(
+    monkeypatch, tmp_path, capsys
+):
+    """A broken seed file leaves the service as it was."""
+    monkeypatch.setenv("POME_LINEAR_URL", "http://pome-linear:3337")
+    script, pome = load(SEED_RESET), Pome()
+    monkeypatch.setattr(script.ADAPTER, "OPENER", pome)
+    (tmp_path / "seed.json").write_text("{broken")
+    assert script.main(["seed", str(tmp_path / "seed.json")]) == 1
+    assert pome.requests == []
+    assert "seed.json" in capsys.readouterr().err

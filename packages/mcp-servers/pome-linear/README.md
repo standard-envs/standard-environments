@@ -1,0 +1,90 @@
+# Pome Linear MCP server
+
+Linear tools for an isolated trial. `server.py` speaks MCP over stdio for one identity
+and forwards each call to a shared local service, `@pome-sh/twin-linear` 0.3.3. It needs
+Python 3.12 or later and installs nothing.
+
+It serves Pome's 22 tools with their own names and inputs, and adds one input: `project`
+(a name or id) on `list_issues`, which Pome's own tool refuses.
+
+## Start the service
+
+Pome needs Node 24 or later and keeps its data in SQLite. PostgreSQL is not required.
+npm marks the package deprecated ("Internal to @pome-sh/cli"); version 0.3.3 still installs.
+
+```sh
+cd backing-service
+npm install --ignore-scripts
+LINEAR_TWIN_HOST=0.0.0.0 LINEAR_TWIN_DB=:memory: LINEAR_TWIN_NO_SEED=1 npm start
+```
+
+Set two secrets for the service, new ones for each trial, and keep them from the agents:
+
+- `TWIN_ADMIN_TOKEN` guards reset and seed. Without it, any process on the same host can use them.
+- `TWIN_AUTH_SECRET` signs Pome's own tokens. Without it, a service on loopback uses a
+  public default, and anyone who reaches it can sign in as any user.
+
+The service listens on port 3337; `PORT` changes it.
+
+## Load and reset a board
+
+Write a seed file with the trial's users, teams, projects, issues and tokens. Give each
+identity its own token starting with `lin_`. Set `strictScopes` to `true`, or Pome does
+not check scopes:
+
+```json
+{
+  "strictScopes": true,
+  "users": [{"email": "writer@example.test"}, {"email": "reader@example.test"}],
+  "teams": [{"key": "ENG", "name": "Engineering"}],
+  "projects": [{"name": "Alpha", "team": "ENG"}],
+  "issues": [{"team": "ENG", "title": "First task", "project": "Alpha"}],
+  "tokens": [
+    {"token": "<writer token>", "user": "writer@example.test",
+     "scopes": ["read", "write", "issues:create", "comments:create"]},
+    {"token": "<reader token>", "user": "reader@example.test", "scopes": ["read"]}
+  ]
+}
+```
+
+```sh
+python3 backing-service/seed_reset.py seed board.json   # before every trial
+python3 backing-service/seed_reset.py state             # JSON for the grader
+```
+
+`seed` uses `POME_LINEAR_URL` and `TWIN_ADMIN_TOKEN`; `state` uses `POME_LINEAR_URL` and a
+`POME_LINEAR_TOKEN`. If `seed` fails, do not start the trial: the service may hold Pome's
+default board. A reset keeps the request log at `/_pome/events`; restart the service to clear it.
+
+## Connect an agent
+
+Set `POME_LINEAR_URL` (the service's base URL) and `POME_LINEAR_TOKEN` (that agent's own
+token) for each adapter. `.env.example` lists the names. Tools are listed without either;
+a call without one fails and names it. `harbor.example.toml` has a stdio entry and an entry
+for Pome's own HTTP endpoint, which has no `project` filter. Check that your agent passes
+its environment to stdio servers; if it does not, start `server.py` from a script that sets both.
+
+The adapter refuses `linear.app` and its subdomains, and does not follow redirects. That
+is not network isolation: also block outside traffic for the agents and the service.
+
+## Not supported
+
+| Operation | What happens |
+|---|---|
+| Initiatives, milestones, releases, attachments, project status updates, agent skills, diffs and reviews, `list_project_labels` | No such tool |
+| `list_issues` by label or cycle | Refused as an unknown input |
+| `milestone` and due date on `save_issue`; an initiative as a document's parent | Refused as an unknown input |
+| `search_documentation` | Always returns no results |
+| Webhooks to private addresses | Blocked unless the service sets `LINEAR_TWIN_ALLOW_PRIVATE_WEBHOOKS=1` |
+| Webhooks for project changes | Not sent |
+| GraphQL outside Pome's subset | Refused by the service |
+| State export past 2,000 rows in a collection | Cut at 2,000 |
+
+## Publish and pull
+
+```sh
+se mcp push . --name pome-linear --group isolated --language python --transport stdio \
+  --upstream https://www.npmjs.com/package/@pome-sh/twin-linear/v/0.3.3 \
+  --version-or-pin 0.3.3 --tool-count 22 --needs-credentials
+se mcp pull isolated-pome-linear pome-linear
+```

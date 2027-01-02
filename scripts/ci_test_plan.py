@@ -36,7 +36,8 @@ FULL_MATRIX = (
         "surface": "tools",
         "paths": (
             "packages/ge-cli-core packages/ge-criteria "
-            "packages/ge-cloud-run-identity packages/ge-okf services/orchestrator cli"
+            "packages/ge-cloud-run-identity packages/ge-okf packages/mcp-servers "
+            "services/orchestrator cli"
         ),
     },
     # CI's 60 s per-test limit, which the hook does not set, needs no override here:

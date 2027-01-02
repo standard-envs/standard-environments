@@ -1,0 +1,11 @@
+[project]
+name = "pome-linear-mcp"
+version = "0.3.3"
+description = "Linear MCP tools on an isolated local Pome Linear service, with project filtering."
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+exclude-newer = "1 week"
