@@ -239,7 +239,8 @@ def test_every_live_log_name_is_the_file_the_harbor_agent_writes() -> None:
         harness = getattr(name, "value", name)
         agent = _agent_class(harness)
         declared = getattr(agent, "_OUTPUT_FILENAME", None)
-        if not isinstance(declared, str):
+        # copilot-sdk's output file holds only stray prints; its session is the events.
+        if harness == "copilot-sdk" or not isinstance(declared, str):
             declared = getattr(agent, "_EVENTS_FILENAME", None)
         if isinstance(declared, str) and declared != agent_log_name(harness):
             wrong[harness] = (declared, agent_log_name(harness))
