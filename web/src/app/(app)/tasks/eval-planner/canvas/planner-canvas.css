@@ -1,0 +1,58 @@
+/* React Flow's colors point at our tokens, so the canvas follows the theme with no script. */
+.planner-canvas .react-flow {
+  --xy-background-color: var(--bg);
+  --xy-background-pattern-color: var(--field-border);
+  --xy-handle-background-color: var(--field-border);
+  --xy-handle-border-color: var(--panel);
+  --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--elev2);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-color-hover: var(--text);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: none;
+  --xy-minimap-background-color: var(--panel);
+  --xy-minimap-mask-background-color: color-mix(in oklab, var(--bg) 70%, transparent);
+  --xy-minimap-node-background-color: var(--field-border);
+  --xy-attribution-background-color: var(--panel);
+}
+
+.planner-canvas :is(.react-flow__controls, .react-flow__minimap) {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.planner-canvas .react-flow__attribution a {
+  color: var(--muted);
+}
+
+/* One hue per kind; green, red and amber state colors stay with the badges. */
+.planner-kind-bar {
+  height: 3px;
+  border-radius: 10px 10px 0 0;
+  background: var(--kind, var(--accent));
+}
+
+.planner-kind-bar[data-kind="database"] { --kind: var(--entity-teal); }
+.planner-kind-bar[data-kind="workflow_ci"] { --kind: var(--model); }
+.planner-kind-bar[data-kind="bot_channel"] { --kind: var(--entity-amber); }
+.planner-kind-bar[data-kind="external_saas"] { --kind: var(--entity-rose); }
+.planner-kind-bar[data-kind="mcp_server"] { --kind: var(--cost); }
+.planner-kind-bar[data-kind="agent_harness"] { --kind: var(--faint); }
+.planner-kind-bar[data-kind="state_collector"] { --kind: var(--entity-aqua); }
+
+.planner-note {
+  --note: var(--entity-amber);
+  border-color: var(--note);
+  background: color-mix(in oklab, var(--note) 16%, var(--panel));
+}
+
+.planner-note[data-mode="expected_state"] { --note: var(--entity-aqua); }
+.planner-note[data-mode="state_grabber"] { --note: var(--model); }
+.planner-note[data-mode="wiring"] { --note: var(--faint); }
+
+@media (prefers-reduced-motion: reduce) {
+  .planner-canvas .react-flow__edge.animated path {
+    animation: none;
+  }
+}

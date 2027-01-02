@@ -37,7 +37,7 @@ const POLICY_COUNTS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Statuses `build_seed_plan` marks ready, against `needs_script`. */
-const READY: ReadonlySet<string> = new Set(["ready_detected", "ready_builtin", "synthetic_fixture"]);
+export const READY: ReadonlySet<string> = new Set(["ready_detected", "ready_builtin", "synthetic_fixture"]);
 
 /** Schedule, collector counts and warnings from one seed record. */
 function SeedMatrix({ seed }: { seed: Record<string, unknown> }) {

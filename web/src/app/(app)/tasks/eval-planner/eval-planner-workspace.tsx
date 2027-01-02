@@ -21,6 +21,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { replaceUrl } from "@/lib/url-view";
 
 import { tasksSectionHref } from "../tasks-sections";
+import { PlannerCanvas } from "./canvas/planner-canvas";
 import { catalogQuery, ConfiguredCatalogBrowser } from "./eval-planner-catalog";
 import { EvalPlannerConversion } from "./eval-planner-conversion";
 import { EvalPlannerHeader, PlanActions, PlanNotice, summarize, viewFrom, type SaveState, type View } from "./eval-planner-header";
@@ -70,7 +71,7 @@ async function readDraft(id: string, signal: AbortSignal) {
 /** Show the owner's Planner section in Workspace, as a column that a canvas can fill and the scope tray can stick in. */
 export function EvalPlannerWorkspace({ userId }: { userId: string }) {
   return (
-    <section aria-label="Eval planner" data-docs-target="tasks-eval-planner" tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-3">
+    <section aria-label="Eval planner" data-docs-target="tasks-eval-planner" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       <RefinementAvailability userId={userId}>
         <Workspace key={userId} userId={userId} />
       </RefinementAvailability>
@@ -125,6 +126,7 @@ function Workspace({ userId }: { userId: string }) {
   const held = detail !== undefined && detail !== null && writes.pending.has(detail.plan.id);
   const unapplied = scope?.unapplied ?? false;
   const [brief, setBrief] = useState<BriefRequest | null>(null);
+  const [showExcluded, setShowExcluded] = useState(false);
   const [recomputes, setRecomputes] = useState(() => new Map<string, FailedRecompute>());
 
   /** Keep one draft's failed recompute, or forget it. */
@@ -378,9 +380,7 @@ function Workspace({ userId }: { userId: string }) {
         </>
       )}
       {view === "canvas" && detail && (
-        <section aria-label="Canvas" className="surface-card grid min-h-80 flex-1 place-items-center p-5">
-          <p className="text-sm text-muted">The canvas is not ready yet.</p>
-        </section>
+        <PlannerCanvas key={detail.plan.id} plan={detail.plan} showExcluded={showExcluded} onShowExcluded={setShowExcluded} />
       )}
       {view === "convert" && detail && recomputed && (
         <WriteFailure error={recomputed.error} onReload={async () => {

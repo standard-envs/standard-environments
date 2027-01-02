@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "claude/sta-2216-planner-ui-2-canvas"
+  at: "2027-01-02T11:58:49.176496Z"
+  kind: reread
+  status: pass
+  method: "Read the new canvas paragraph and the tab table against canvas/planner-flow.ts, planner-canvas.tsx and the canvas mount in eval-planner-workspace.tsx, and the fields the service returns in planner_records.py component(). Did not re-check the proxy, GitHub sources, Repository review, Scope changes or Rollout sections."
+  details: "The canvas is drawn; it was described as not ready."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2216-planner-ui-2-canvas"
+  at: "2027-01-02T11:58:52.810654Z"
+  kind: reread
+  status: pass
+  method: "Read the Eval planner guide sentences against the tasks-eval-planner blocks in docs_seed/tasks.json. Did not review the rest of the note."
+  details: "The guide now explains the canvas."
