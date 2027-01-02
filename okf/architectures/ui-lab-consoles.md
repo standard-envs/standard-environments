@@ -818,7 +818,7 @@ Benchmark task pages place Domain and Capability selects beside Search instead o
 
 ## Desktop readability
 
-Shared theme tokens take their neutrals from HeroUI v3: a gray page with white cards in light mode, a near-black page with charcoal cards in dark mode ([ADR-0131](../adrs/adr-0131-heroui-v3-neutral-tokens.md)). The shared surface classes in `globals.css` (`.app-atmosphere`, `.workspace-header`, `.surface-card`, `.paper`) draw no gradient, glow or blur. Body text uses regular weight, Markdown prose is 14px, and workspace titles wrap. Contrast regressions cover text and links across the four base surfaces, state text on its own wash, input boundaries, and primary and danger button labels at rest and on hover, in both themes. Benchmark tables keep difficulty, apps and digest behind Show task metadata; selection and run controls stay visible.
+Shared theme tokens take their neutrals from HeroUI v3: a gray page with white cards in light mode, a near-black page with charcoal cards in dark mode ([ADR-0131](../adrs/adr-0131-heroui-v3-neutral-tokens.md)). The shared surface classes in `globals.css` (`.app-atmosphere`, `.workspace-header`, `.surface-card`, `.paper`) draw no gradient, glow or blur. Body text uses regular weight, Markdown prose is 14px, and workspace titles wrap. Contrast regressions cover text and links across the four base surfaces, state text on its own wash, input boundaries, primary, secondary and danger button labels at rest and on hover, source code colors on a panel, and links on a hovered table row, in both themes. Benchmark tables keep difficulty, apps and digest behind Show task metadata; selection and run controls stay visible.
 
 ## Trial orientation and annotation permissions
 

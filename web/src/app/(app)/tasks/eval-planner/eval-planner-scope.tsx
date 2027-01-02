@@ -227,7 +227,7 @@ export function WriteFailure({ error, text, onReload }: { error: unknown; text?:
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Failure text={text ?? message} />
-      {recovery === "reload" && <Button type="button" variant="secondary" onClick={onReload}>Reload latest</Button>}
+      {recovery === "reload" && <Button type="button" onClick={onReload}>Reload latest</Button>}
     </div>
   );
 }
@@ -335,7 +335,7 @@ export function ScopeTray({ scope }: { scope: EvalPlannerScope }) {
       {scope.stale && !(failure && plannerWriteFailure(failure.error).recovery === "reload") && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-warn">
           <span>This draft has a newer version than your changes.</span>
-          <Button type="button" variant="secondary" onClick={() => void scope.reload()}>Reload latest</Button>
+          <Button type="button" onClick={() => void scope.reload()}>Reload latest</Button>
         </div>
       )}
     </section>

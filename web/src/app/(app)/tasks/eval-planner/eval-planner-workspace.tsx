@@ -276,7 +276,8 @@ function Workspace({ userId }: { userId: string }) {
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div role="group" aria-label="Eval planner views" className="flex flex-wrap gap-1">
             {views.map(([value, label]) => (
-              <Button key={value} aria-pressed={value === view} variant={value === view ? "secondary" : "ghost"}
+              <Button key={value} aria-pressed={value === view} variant="ghost"
+                className={value === view ? "bg-accent-dim text-accent hover:bg-accent-dim hover:text-accent" : undefined}
                 onClick={() => {
                   if (view !== "previews") setSeedBrief(null);
                   show(id, value);
@@ -511,7 +512,7 @@ function Draft({ detail, state, busy, scoping, deleteError, onSave, onDelete, on
         <p className="text-sm text-err">Retry uses version {state.retry.expected_version}.</p>
       )}
       {deleteError && <Failure text={message(deleteError)} />}
-      {conflict && <Button className="justify-self-start" variant="secondary" onClick={reload}>Reload draft</Button>}
+      {conflict && <Button className="justify-self-start" onClick={reload}>Reload draft</Button>}
       {!conflict && confirming === null && (
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-sm">

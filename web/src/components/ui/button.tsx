@@ -11,7 +11,7 @@ const buttonVariants = cva(
       variant: {
         default: "bg-default text-text hover:bg-default-hover",
         primary: "bg-accent text-accent-fg hover:bg-accent-hover",
-        secondary: "bg-default text-accent hover:bg-default-hover",
+        secondary: "bg-action-soft text-action-soft-fg hover:bg-action-soft-hover",
         ghost: "bg-transparent text-muted hover:bg-elev hover:text-text",
         // Use danger-soft to open a confirmation or unlink a workflow repository.
         // Use danger for the confirmation itself and for immediate destructive actions such as revoking access.

@@ -22,7 +22,7 @@ it("distinguishes a link, a disabled action and the form submitter without chang
     </form>,
   );
   const link = screen.getByRole("link", { name: "Setup" });
-  expect(link).toHaveClass("h-6", "rounded-full", "bg-default", "text-accent");
+  expect(link).toHaveClass("h-6", "rounded-full", "bg-action-soft", "text-action-soft-fg", "hover:bg-action-soft-hover");
   const remove = screen.getByRole("button", { name: "Remove" });
   expect(remove).toHaveClass("bg-danger-soft", "hover:bg-danger/10");
   expect(remove).toBeDisabled();

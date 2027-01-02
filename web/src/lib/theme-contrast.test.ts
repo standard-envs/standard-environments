@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { compile } from "tailwindcss";
 import { describe, expect, it } from "vitest";
 
+import { buttonVariants } from "@/components/ui/button";
+
 type Lab = [number, number, number];
 type Tokens = Record<string, string>;
 type Theme = "light" | "dark";
@@ -64,6 +66,14 @@ function srgb([l, a, b]: Lab): number[] {
     .map((channel) => channel <= 0.0031308 ? channel * 12.92 : 1.055 * channel ** (1 / 2.4) - 0.055);
 }
 
+/** Return the value `property` takes in the one globals.css rule whose selector list names `selector`. */
+function ruleValue(selector: string, property: string): string {
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{};]+)\{([^{}]*)\}/g)]
+    .filter(([, selectors]) => selectors.split(",").some((each) => each.trim() === selector));
+  expect(rules, selector).toHaveLength(1);
+  return rules[0][2].match(new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`))![1].trim();
+}
+
 /** Return the WCAG contrast of two tokens, with an optional translucent `wash` laid over the surface. */
 function contrast(tokens: Tokens, ink: string, surface: string, wash?: string): number {
   /** Return a token's opaque sRGB channels. */
@@ -107,14 +117,40 @@ describe.each<Theme>(["dark", "light"])("%s theme", (theme) => {
       expect(contrast(tokens, `${fill}-foreground`, state), state).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  it("keeps a secondary button's label readable on its soft blue fill, at rest and on hover", () => {
+    for (const fill of ["action-soft", "action-soft-hover"]) {
+      expect(Object.keys(tokens)).toContain(fill);
+      expect(contrast(tokens, "action-soft-fg", fill), fill).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(["keyword", "string", "attr", "comment", "number", "literal", "title", "built_in"])(
+    "keeps %s source tokens readable on a white or charcoal panel", (token) => {
+      const ink = ruleValue(`.harness-code .hljs-${token}`, "color").replace(/^var\(--|\)$/g, "");
+      // Tailwind's --color-* names resolve at the root, so a nested theme would keep the page's color.
+      expect(Object.keys(tokens)).toContain(ink);
+      expect(contrast(tokens, ink, "panel")).toBeGreaterThanOrEqual(4.5);
+    });
+
+  // Not elev2: only header rows use it, and the hover rule matches body rows.
+  it.each(["bg", "panel", "elev"])("shows a hovered table row on %s and keeps its links readable", (surface) => {
+    const row = { ...tokens, hover: ruleValue("main table tbody tr:hover", "background") };
+    expect(contrast(row, surface, surface, "hover"), "hovered against resting").toBeGreaterThan(1.05);
+    expect(contrast(row, "link", surface, "hover")).toBeGreaterThanOrEqual(4.5);
+  });
 });
 
-it("writes accent and danger text in the readable ink and keeps their fills solid", async () => {
+it("writes accent and danger text in the readable ink, and gives accent and secondary buttons their fills", async () => {
   const theme = css.match(/@theme inline \{[^}]*\}/)![0];
-  const built = (await compile(`${theme}\n@tailwind utilities;`)).build(["text-accent", "bg-accent", "text-danger"]);
+  const built = (await compile(`${theme}\n@tailwind utilities;`)).build(["text-accent", "bg-accent", "text-danger",
+    ...buttonVariants({ variant: "secondary" }).split(" ")]);
   expect(built).toMatch(/\.text-accent \{\s*color: var\(--accent-soft-foreground\)/);
   expect(built).toMatch(/\.bg-accent \{\s*background-color: var\(--accent\)/);
   expect(built).toMatch(/\.text-danger \{\s*color: var\(--err\)/);
+  expect(built).toMatch(/background-color: var\(--action-soft\)/);
+  expect(built).toMatch(/background-color: var\(--action-soft-hover\)/);
+  expect(built).toMatch(/color: var\(--action-soft-fg\)/);
 });
 
 it("marks every white paper and docs surface as a light theme, so HeroUI recomputes its colors there", () => {

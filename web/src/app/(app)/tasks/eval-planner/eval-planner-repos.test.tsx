@@ -217,6 +217,7 @@ it("keeps stale edits and requires review of newly attached rows on reload", asy
   expect(button("Confirm scan")).toBeDisabled();
   fireEvent.click(button("Cancel"));
   expect(button(rescan)).toBeDisabled();
+  expect(button("Reload latest")).toHaveClass("bg-default", "text-text");
   fireEvent.click(button("Reload latest"));
   await waitFor(() => expect(button(rescan)).toBeEnabled());
   submit();
