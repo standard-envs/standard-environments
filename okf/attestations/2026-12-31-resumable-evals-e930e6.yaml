@@ -242,3 +242,10 @@
   status: pass
   method: "Review round 16: read the waiter and Tests paragraphs against waiter.wait_file (the resolved directory of a symlinked file watched) and tests/ (112 unmarked, 28 docker-marked). The rest of the note was not re-read."
   details: "The waiter watches a symlinked file's target directory; Docker count 28."
+- note: "okf/architectures/resumable-evals.md"
+  by: "claude/resumable-evals"
+  at: "2027-01-02T00:42:32.228893Z"
+  kind: reread
+  status: pass
+  method: "Review round 17: read the Tests paragraph against tests/ (112 unmarked, 29 docker-marked). The rest of the note was not re-read."
+  details: "Docker count 29."

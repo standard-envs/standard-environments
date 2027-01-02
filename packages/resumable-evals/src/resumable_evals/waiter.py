@@ -94,7 +94,12 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
                 for d, _ in chain
                 if os.path.islink(d)
             ]
+            # one add per inode: a second add of a directory would replace its mask
+            want: dict[tuple[str, int], int] = {}  # (path, IN_DONT_FOLLOW or 0) -> bits
             for d, bits in chain:
+                key = (d, bits & IN_DONT_FOLLOW)
+                want[key] = want.get(key, 0) | bits
+            for (d, _), bits in want.items():
                 wd = libc.inotify_add_watch(fd, d.encode(), bits)
                 if wd < 0:
                     break

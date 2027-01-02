@@ -961,3 +961,16 @@ def test_a_waited_file_that_is_a_symlink_is_watched_at_its_target(waiter_box):
         "exec python /w.py file 3 /tmp/w/ready ready"
     )
     assert in_box(waiter_box, script) == 0
+
+
+def test_a_link_into_its_own_directory_keeps_that_directorys_full_watch(waiter_box):
+    """A link to a file below its own directory, swapped atomically for one to a
+    ready file, still ends the wait."""
+    script = (
+        "mkdir -p /tmp/p/old /tmp/p/new && echo busy > /tmp/p/old/status && "
+        "ln -s old/status /tmp/p/ready && "
+        "(sleep 0.3; echo ready > /tmp/p/new/status; "
+        "ln -s new/status /tmp/p/ready.new; mv -T /tmp/p/ready.new /tmp/p/ready) & "
+        "exec python /w.py file 3 /tmp/p/ready ready"
+    )
+    assert in_box(waiter_box, script) == 0
