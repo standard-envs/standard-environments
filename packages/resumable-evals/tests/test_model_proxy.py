@@ -693,3 +693,25 @@ def test_a_request_whose_messages_is_not_a_list_gets_the_apis_answer(
     proxy, port = start(tmp_path / "model.jsonl", upstream)
     assert call(port, 1)[0] == 400 and len(upstream.hits) == 1
     proxy.httpd.shutdown()
+
+
+def test_a_request_queued_when_the_attempt_closes_never_reaches_the_api(
+    tmp_path, upstream
+):
+    """A request waiting behind one in flight when the proxy closes gets 503 and is
+    never forwarded, so an ended attempt makes no new billable call."""
+    proxy, port = start(tmp_path / "model.jsonl", upstream)
+    upstream.release = threading.Event()
+    statuses = []
+    first = threading.Thread(target=lambda: statuses.append(call(port, [])[0]))
+    first.start()
+    assert upstream.arrived.wait(5)
+    second = threading.Thread(target=lambda: statuses.append(call(port, [])[0]))
+    second.start()
+    second.join(0.2)  # queued behind the first, which holds the proxy's lock
+    proxy.close()
+    upstream.release.set()
+    first.join(5)
+    second.join(5)
+    assert len(upstream.hits) == 1 and sorted(statuses) == [503, 503]
+    proxy.httpd.shutdown()

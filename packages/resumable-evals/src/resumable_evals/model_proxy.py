@@ -454,6 +454,8 @@ class ModelProxy:
         may_wait: bool,
     ) -> Response | None:
         """Answer a model request; None means wait for an earlier one first."""
+        if self._closed:  # queued behind the lock when the attempt ended: no new call
+            return _ENDED
         if self.diverged:
             return _error(
                 400,
@@ -520,6 +522,8 @@ class ModelProxy:
                 reply["body"].encode(),
             )
         state = self.state_probe() if self.state_probe and not overlaps else None
+        if self._closed:  # the probe outlasted the attempt
+            return _ENDED
         status, out, data = self.forward("POST", path, headers, raw)
         self.auth_failed = status if status in (401, 403) else None
         if not unrecorded(status):
