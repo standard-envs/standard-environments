@@ -595,6 +595,8 @@ Its live run header (`tasks-agent-traces-live-run-p`) and agents API (`tasks-age
 The gateway paragraph (`tasks-agent-traces-gateway-cost`, STA-1147) explains how owners
 read gateway costs, priced call counts and uncovered estimates through the runs API.
 
+Since 2027-01-02 (STA-2146) the Benchmarks, Custom benchmarks and Hub (`tasks`) guides say which keys move along a tab strip and open a tab.
+
 The Analyze guide's `analyze-se-analyze-where` describes opening benchmark history, refreshing after a failure and pausing reads by closing the list (STA-1288).
 The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).
 

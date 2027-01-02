@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { tabListKeyDown } from "@/lib/tabs";
+
 import { ViewTab } from "./view-tab";
 
 vi.mock("next/navigation", () => ({
@@ -58,4 +60,49 @@ it("selects on Space, as a tab button did", () => {
   fireEvent(tab, event);
   expect(onSelect).toHaveBeenCalledWith("runs");
   expect(event.defaultPrevented).toBe(true);
+});
+
+/** Three real tabs in a tablist, Leaderboard selected; returns them in order. */
+function renderStrip(onSelect = vi.fn()) {
+  render(
+    <div role="tablist" onKeyDown={tabListKeyDown}>
+      {(["tasks", "leaderboard", "runs"] as const).map(/** Draw one tab. */ (id) => (
+        <ViewTab key={id} view={id} selected={id === "leaderboard"} onSelect={onSelect}>{id}</ViewTab>
+      ))}
+    </div>,
+  );
+  return { tabs: screen.getAllByRole("tab"), onSelect };
+}
+
+it("is bold sans 13px in every state, with the accent on the selected tab only", () => {
+  const { tabs: [idle, selected] } = renderStrip();
+  expect(idle).toHaveClass("font-sans", "text-[13px]", "font-bold", "border-transparent", "text-muted");
+  expect(selected).toHaveClass("font-sans", "text-[13px]", "font-bold", "border-accent", "bg-accent-dim", "text-accent");
+});
+
+it("keeps only the selected tab in the Tab sequence", () => {
+  const { tabs } = renderStrip();
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+});
+
+it.each([
+  ["ArrowRight", 1, 2],
+  ["ArrowRight", 2, 0],
+  ["ArrowLeft", 1, 0],
+  ["ArrowLeft", 0, 2],
+  ["Home", 2, 0],
+  ["End", 0, 2],
+])("moves focus on %s from tab %i to tab %i without selecting", (key, from, to) => {
+  const { tabs, onSelect } = renderStrip();
+  tabs[from]!.focus();
+  expect(fireEvent.keyDown(tabs[from]!, { key })).toBe(false);
+  expect(tabs[to]).toHaveFocus();
+  expect(onSelect).not.toHaveBeenCalled();
+});
+
+it.each(["altKey", "ctrlKey", "metaKey", "shiftKey"])("leaves an arrow with %s to the browser", (modifier) => {
+  const { tabs } = renderStrip();
+  tabs[1]!.focus();
+  expect(fireEvent.keyDown(tabs[1]!, { key: "ArrowLeft", [modifier]: true })).toBe(true);
+  expect(tabs[1]).toHaveFocus();
 });

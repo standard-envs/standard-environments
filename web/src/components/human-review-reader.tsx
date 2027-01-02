@@ -11,6 +11,8 @@ import {
   humanReviewKeys, type HumanReview, type HumanReviewDocument, type HumanReviewOutcome,
   type HumanReviewSave,
 } from "@/data/human-reviews-client";
+import { pillTabClass, tabListKeyDown } from "@/lib/tabs";
+import { cn } from "@/lib/utils";
 
 import { buttonClass, RevealedReviewEvidence } from "./human-review-panels";
 
@@ -204,9 +206,10 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
           {visible.map((item) => <option key={item.candidateId} value={item.candidateId}>{name(item)}</option>)}
         </select>
       </label>
-      <div role="tablist" aria-label="Document view" className="flex gap-1">
+      <div role="tablist" aria-label="Document view" onKeyDown={tabListKeyDown} className="flex gap-1">
         {([ ["original", "Original"], ["revised", "Full revised output"], ["redline", "Redline"] ] as const).map(([key, label]) =>
-          <button key={key} type="button" role="tab" aria-selected={view === key} className={buttonClass} onClick={() => setView(key)}>{label}</button>)}
+          <button key={key} type="button" role="tab" aria-selected={view === key} tabIndex={view === key ? 0 : -1}
+            className={cn("rounded px-3 py-1.5 text-xs", pillTabClass(view === key))} onClick={() => setView(key)}>{label}</button>)}
       </div>
     </div>
     {candidate?.notices.map((text, index) => <p key={index} className="text-xs text-warn">{text}</p>)}

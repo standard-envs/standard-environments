@@ -22,6 +22,7 @@ import {
 } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
+import { underlineTabClass } from "@/lib/tabs";
 import { replaceUrl } from "@/lib/url-view";
 import { cn, formatViewerDate } from "@/lib/utils";
 
@@ -201,9 +202,7 @@ function EvalLibraryViews({ userId }: { userId: string }) {
     }
   }
 
-  const tabClass = "border-b-2 px-1 py-1.5 text-[12.5px] font-medium whitespace-nowrap";
-  const activeTab = "border-accent text-accent";
-  const idleTab = "border-transparent text-muted hover:text-text";
+  const tabClass = "px-1 py-1.5 text-[12.5px] whitespace-nowrap";
 
   return (
     <>
@@ -211,7 +210,7 @@ function EvalLibraryViews({ userId }: { userId: string }) {
         <button
           type="button"
           aria-pressed={nav.view === "tasks"}
-          className={cn(tabClass, nav.view === "tasks" ? activeTab : idleTab)}
+          className={cn(tabClass, underlineTabClass(nav.view === "tasks"))}
           onClick={() => updateNav("tasks", undefined, undefined)}
         >
           Tasks
@@ -219,7 +218,7 @@ function EvalLibraryViews({ userId }: { userId: string }) {
         <button
           type="button"
           aria-pressed={nav.view === "artifacts"}
-          className={cn(tabClass, nav.view === "artifacts" ? activeTab : idleTab)}
+          className={cn(tabClass, underlineTabClass(nav.view === "artifacts"))}
           onClick={() => updateNav("artifacts", nav.section, nav.selected)}
         >
           Saved artifacts

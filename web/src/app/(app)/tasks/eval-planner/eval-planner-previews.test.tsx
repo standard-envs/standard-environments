@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -168,6 +168,18 @@ describe("EvalPlannerPreviews", () => {
     expect(screen.queryByText("Refinement is unavailable. Try again later.")).not.toBeInTheDocument();
     retry.resolve(BRIEF);
     expect(await screen.findByText("body")).toBeInTheDocument();
+  });
+
+  it("names the previews and brief stages in bold, and leaves the world choice as it was", async () => {
+    render(frame(<EvalPlannerPreviews userId="u1" planId="plan-1" />));
+    for (const group of ["Preview", "Brief stage"]) {
+      for (const choice of within(screen.getByRole("group", { name: group })).getAllByRole("button")) {
+        expect(choice).toHaveClass("font-bold");
+      }
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Gym preview" }));
+    const worlds = within(screen.getByRole("group", { name: "World mode" })).getAllByRole("button");
+    for (const world of worlds) expect(world).not.toHaveClass("font-bold");
   });
 
   it("rereads the preview when the plan version changes and keeps it across a mode switch", async () => {

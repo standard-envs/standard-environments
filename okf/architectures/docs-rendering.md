@@ -77,6 +77,7 @@ takes those commands without their prompts. `docsCopyText` builds that paste, an
 `sftp`, `ssh`, each ended the same way, so a local `ssh-keygen` is not one) or a second `# on …` label gets a block of its own. Any other block is a file window that copies exactly,
 titled by an optional first line `# file: name` that stays in the DOM, hidden, so comment offsets do not move.
 Adjacent code blocks form one tabbed group, and a passage link into a hidden tab selects it.
+Since 2027-01-02 (STA-2146) that group's strip moves and selects with Left, Right, Home and End.
 A quote with a blue, green, yellow or red background is a Note, Tip, Warning or Danger callout,
 and a numbered run with any nested children is drawn as steps. None of these needs a new
 stored block type.

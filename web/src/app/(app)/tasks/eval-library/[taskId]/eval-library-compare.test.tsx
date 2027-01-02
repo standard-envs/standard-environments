@@ -217,6 +217,9 @@ it("collapses unchanged context around a small edit in a long file", async () =>
 
   const files = await screen.findByRole("region", { name: "Task files" });
   await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
+  for (const source of within(within(files).getByRole("group", { name: "File source" })).getAllByRole("button")) {
+    expect(source).toHaveClass("font-bold");
+  }
   const pane = within(files).getByRole("region", { name: "Compare task/instruction.md" });
   const diff = await within(pane).findByLabelText("Unified line diff");
   expect(within(diff).getAllByText("… 1397 unchanged lines …")).toHaveLength(2);

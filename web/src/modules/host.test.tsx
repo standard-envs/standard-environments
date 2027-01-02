@@ -459,3 +459,16 @@ it("puts the host's own content under a module only while that module's tab is o
   await userEvent.click(screen.getByRole("tab", { name: "Logs" }));
   expect(screen.queryByText("the transcript of each agent")).not.toBeInTheDocument();
 });
+
+it("draws its tab strip as bold pills that arrows walk without switching", () => {
+  render(<ModuleHost layout={workbenchLayout} slot="run" resources={resources} actions={{}} capabilities={CAPS.admin}
+    additionalTabs={[{ id: "wb-logs", title: "Logs", content: null }]} />);
+  const tabs = screen.getAllByRole("tab");
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, ...tabs.slice(1).map(() => -1)]);
+  expect(tabs[0]).toHaveClass("font-bold", "bg-accent-dim", "text-accent");
+  expect(tabs.at(-1)).toHaveClass("font-bold", "text-muted");
+  tabs[0]!.focus();
+  fireEvent.keyDown(tabs[0]!, { key: "End" });
+  expect(tabs.at(-1)).toHaveFocus();
+  expect(tabs.at(-1)).toHaveAttribute("aria-selected", "false");
+});

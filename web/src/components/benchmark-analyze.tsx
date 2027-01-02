@@ -2,6 +2,8 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { tabListKeyDown, underlineTabClass } from "@/lib/tabs";
+import { cn } from "@/lib/utils";
 import { useZeroLeaderboardEvidence } from "@/lib/zero-leaderboard-evidence";
 import { hiddenResult, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
@@ -1248,7 +1250,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   });
   useLiveSubjects([comparison.data?.status === "queued" && liveSubject.analysis(comparisonId)], comparisonQueryKey);
   return <section className="min-w-0 space-y-5 p-4" aria-label="Benchmark analysis">
-    <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", ANALYZE_NAME]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
+    <div role="tablist" aria-label="Analyze workspace" onKeyDown={tabListKeyDown} className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", ANALYZE_NAME]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} tabIndex={workspace === key ? 0 : -1} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={cn("px-4 py-3 text-sm", underlineTabClass(workspace === key))}>{label}</button>)}</div>
     {followsGrouping ? <GroupingControl models={grouping.models} chooseGrouping={grouping.chooseGrouping} /> : null}
     {modelSubjects && <ModelGroupControls benchmarkId={source.id} devUserId={identity.userId ?? ""} ownerKind={ownerKind}
       audience={grouping.audience} canEdit={canEditGroups} isAdmin={capabilities.isAdmin} keepComparisonFocus={keepComparisonFocus}

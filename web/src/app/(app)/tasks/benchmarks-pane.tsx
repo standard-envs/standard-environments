@@ -12,6 +12,7 @@ import {
   useSharedBenchmarks,
 } from "@/data/custom-benchmarks-hooks";
 import { queryView, useMarkContent } from "@/lib/page-reads";
+import { pillTabClass, tabListKeyDown } from "@/lib/tabs";
 import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
@@ -132,6 +133,7 @@ export function BenchmarksPane({
         <div
           role="tablist"
           aria-label="Benchmark views"
+          onKeyDown={tabListKeyDown}
           className="mb-4 flex flex-wrap items-center gap-1 border-b border-border-soft pb-2"
         >
           {availableTabs.map((tab) => {
@@ -142,21 +144,17 @@ export function BenchmarksPane({
                 key={tab.id}
                 role="tab"
                 aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
                 href={tasksSectionHref("benchmarks", tab.id)}
                 onClick={/** Switch benchmark sub-tab in place. */ (event) => handleTabClick(event, tab.id)}
                 onKeyDown={/** Select benchmark sub-tab on Space. */ (event) => handleTabKeyDown(event, tab.id)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[12px] font-medium transition-colors",
-                  selected
-                    ? "border-border bg-panel text-text"
-                    : "border-transparent text-muted hover:bg-elev hover:text-text",
-                )}
+                className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[12px]", pillTabClass(selected))}
               >
                 <span>{tab.label}</span>
                 {count !== undefined ? (
                   <>
                     {" "}
-                    <span className="font-mono text-[10.5px] tabular-nums text-faint">{count}</span>
+                    <span className="font-mono text-[10.5px] font-medium tabular-nums text-faint">{count}</span>
                   </>
                 ) : null}
               </a>

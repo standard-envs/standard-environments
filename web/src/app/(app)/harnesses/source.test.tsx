@@ -67,6 +67,12 @@ it("renders original Python with revision-bound downloads", /** Verify Python hi
   expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute("href", expect.stringContaining("path=src%2Fmain.py"));
 });
 
+it("draws the source views bold with an underline on the shown one", async () => {
+  renderSource("github");
+  expect(await screen.findByRole("button", { name: "Original source" })).toHaveClass("font-bold", "border-accent", "text-accent");
+  expect(screen.getByRole("button", { name: "Harbor adapter" })).toHaveClass("font-bold", "border-transparent");
+});
+
 it("uses the source kind despite a renamed label and hides unsafe links", /** Check source kind controls installed downloads and hides unsafe links. */ async () => {
   renderSource("harbor");
   expect(await screen.findByRole("link", { name: "Download installed source" })).toHaveAttribute("href", "/api/ge/harnesses/test/archive?view=original&revision=sha256%3Aabc");

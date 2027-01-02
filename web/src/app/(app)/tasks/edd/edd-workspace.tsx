@@ -14,6 +14,7 @@ import {
 } from "@/data/edd-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
+import { pillTabClass } from "@/lib/tabs";
 import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
@@ -249,7 +250,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
           {EDD_VIEWS.map((item) => {
             const active = view === item.id;
             return (
-              <button key={item.id} type="button" aria-pressed={active} onClick={() => show(activeBoardId, item.id)} className={cn("rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors", active ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_25%,transparent)]" : "text-muted hover:bg-elev hover:text-text")}>
+              <button key={item.id} type="button" aria-pressed={active} onClick={() => show(activeBoardId, item.id)} className={cn("rounded-lg px-2.5 py-1.5 text-[12px]", pillTabClass(active))}>
                 {item.label}
               </button>
             );
@@ -428,7 +429,7 @@ function EddBriefModal({ userId, boardId, stage, onChangeStage, onClose }: { use
         <div className="grid min-h-0 min-w-0 gap-3 overflow-y-auto p-5">
           <div className="flex min-w-0 flex-wrap gap-1.5" role="group" aria-label="Brief stage">
             {BRIEF_STAGES.map((item) => (
-              <button key={item.id} type="button" aria-pressed={item.id === stage} onClick={() => { setCopied(false); onChangeStage(item.id); }} className={cn("rounded-full border px-2.5 py-1 text-[11.5px] font-medium", item.id === stage ? "border-accent bg-accent-dim text-accent" : "border-border bg-elev text-muted hover:border-accent/50 hover:text-text")}>
+              <button key={item.id} type="button" aria-pressed={item.id === stage} onClick={() => { setCopied(false); onChangeStage(item.id); }} className={cn("rounded-full border px-2.5 py-1 text-[11.5px] font-bold", item.id === stage ? "border-accent bg-accent-dim text-accent" : "border-border bg-elev text-muted hover:border-accent/50 hover:text-text")}>
                 {item.title}
               </button>
             ))}

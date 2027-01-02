@@ -790,6 +790,32 @@ it("switches tabs by rewriting the URL alone, with no router navigation", async 
   expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
 });
 
+it("draws its strip as bold sans tabs with a mono count that the arrow keys walk", async () => {
+  serve([member(1), member(2)]);
+  renderDetail();
+  const tasks = await screen.findByRole("tab", { name: "Tasks · 2" });
+  const tabs = within(screen.getByRole("tablist", { name: "Benchmark views" })).getAllByRole("tab");
+
+  for (const tab of tabs) expect(tab).toHaveClass("font-sans", "font-bold", "text-[13px]");
+  expect(within(tasks).getByText("2")).toHaveClass("font-mono", "font-medium", "tabular-nums");
+  tasks.focus();
+  fireEvent.keyDown(tasks, { key: "ArrowRight" });
+  expect(tabs[1]).toHaveFocus();
+});
+
+// A view with no tab of its own must not leave the strip unreachable by Tab.
+it("gives the first tab the Tab stop when the open view has no tab", async () => {
+  window.history.replaceState(null, "", "/?view=prompts");
+  serve([member(1)]);
+  renderDetail("prompts");
+  const first = await screen.findByRole("tab", { name: "Tasks · 1" });
+
+  expect(screen.queryByRole("tab", { name: "Prompts" })).not.toBeInTheDocument();
+  const stops = screen.getAllByRole("tab").map((tab) => tab.tabIndex);
+  expect(stops).toEqual([0, ...stops.slice(1).map(() => -1)]);
+  expect(first).toHaveAttribute("aria-selected", "false");
+});
+
 /** A stored page row for this benchmark, as the replica delivers it. */
 const storedRow = (args: Parameters<typeof pageRow>[0]) => ({ ...pageRow(args, { total: 81 }), benchmarkId: BENCHMARK_ID });
 

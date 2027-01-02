@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { defaultScheduler, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
@@ -347,4 +347,16 @@ it("retries a save whose reply was lost after a newer round forms, replaying it 
   expect(vi.mocked(saveHumanReview).mock.calls[1][2].idempotencyKey).toBe(vi.mocked(saveHumanReview).mock.calls[0][2].idempotencyKey);
   expect(await screen.findByText(/Saved revision 1/)).toBeVisible();
   expect(screen.getByText(/Round 2 of this comparison is ready/)).toBeVisible();
+});
+
+it("draws the document views as bold tabs that arrows walk without switching", async () => {
+  show();
+  const [original, revised, redline] = within(await screen.findByRole("tablist", { name: "Document view" })).getAllByRole("tab");
+  expect([original!.tabIndex, revised!.tabIndex, redline!.tabIndex]).toEqual([-1, 0, -1]);
+  expect(revised).toHaveClass("font-bold", "border-accent", "text-accent");
+  expect(redline).toHaveClass("font-bold", "text-muted");
+  revised!.focus();
+  fireEvent.keyDown(revised!, { key: "ArrowRight" });
+  expect(redline).toHaveFocus();
+  expect(redline).toHaveAttribute("aria-selected", "false");
 });

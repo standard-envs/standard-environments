@@ -192,7 +192,7 @@ export function EvalLibraryFilesSection({
                 type="button"
                 aria-pressed={effectiveMode === value}
                 className={cn(
-                  "button-secondary",
+                  "button-secondary font-bold",
                   effectiveMode === value && "border-accent/60 bg-accent-dim text-accent",
                 )}
                 onClick={() => setMode(value)}

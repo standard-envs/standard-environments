@@ -575,3 +575,11 @@ it.each(markCases("tasks-eval-library"))("sends $marks page_load with $state", a
   if (marks) await loadsSent(marks);
   expect(loads()).toHaveLength(marks);
 });
+
+it("names both library views in bold", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+  renderLibrary();
+  const views = within(await screen.findByRole("group", { name: "Eval library views" })).getAllByRole("button");
+  expect(views.map((view) => view.textContent)).toEqual(["Tasks", "Saved artifacts"]);
+  for (const view of views) expect(view).toHaveClass("font-bold", "border-b-2");
+});
