@@ -5,6 +5,7 @@ from ge_cli_core.harbor.pin import harbor_pin
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem, load_agent_catalog
 from ge_core.harbor.custom_agent_loader import custom_agent_binding
 from ge_core.harbor.harness_sources import source_description
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.agent_roster import NativeAgentDefinition
 
 _DISCOVERY_FALLBACK_BLOCKER = "Harbor agent discovery used the pinned fallback"
@@ -29,6 +30,9 @@ def list_agent_catalog() -> AgentCatalog:
         if custom_agent_binding(definition.name) is not None:
             continue
         blocker = discovery_blocker(definition)
+        support = PINNED_HARNESS_PROVIDER_SUPPORT.get(definition.name)
+        # A gateway blocker leaves the status alone: another route may still run it.
+        reasons = (blocker, support.gateway_blocker if support else None)
         native.append(
             AgentCatalogItem(
                 id=definition.name,
@@ -42,7 +46,7 @@ def list_agent_catalog() -> AgentCatalog:
                 license="See upstream agent and dependency licenses",
                 benchmark_ids=[],
                 status="blocked" if blocker is not None else "discovered",
-                blockers=[blocker] if blocker is not None else [],
+                blockers=list(dict.fromkeys(r for r in reasons if r is not None)),
                 runtime_requirements=["Pinned Harbor runtime"],
                 evidence=[],
                 docs_path="okf/architectures/harbor-harness-matrix.md",

@@ -174,6 +174,44 @@ def test_fabric_maps_to_nemo_fabric_original_and_adapter(monkeypatch):
     assert "fabric extra" in support.gateway_blocker
 
 
+def test_every_gateway_blocked_native_harness_lists_its_blocker(monkeypatch):
+    """Each built-in the gateway cannot run says why and stays discovered."""
+    from ge_api.services.agent_catalog import list_agent_catalog
+    from ge_core.harbor.custom_agent_loader import custom_agent_binding
+    from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+
+    expected = {
+        name: [row.gateway_blocker] if row.gateway_blocker else []
+        for name, row in PINNED_HARNESS_PROVIDER_SUPPORT.items()
+        if custom_agent_binding(name) is None
+    }
+    assert expected["fabric"] and expected["cursor-cli"] and not expected["codex"]
+    _stub_native_discovery(monkeypatch, (*expected, "unlisted-harness"))
+    items = list_agent_catalog().items
+    assert {item.id: item.blockers for item in items} == {
+        **expected,
+        "unlisted-harness": [],
+    }
+    assert {item.status for item in items} == {"discovered"}
+
+
+def test_discovery_failure_precedes_the_gateway_blocker(monkeypatch):
+    """A built-in that also fails to load is blocked and lists both reasons."""
+    from dataclasses import replace
+
+    from ge_api.services import agent_catalog
+
+    _stub_native_discovery(monkeypatch, ("fabric",))
+    (definition,) = agent_catalog.native_agent_definitions()
+    failed = replace(definition, error="ImportError while loading")
+    monkeypatch.setattr(agent_catalog, "native_agent_definitions", lambda: (failed,))
+    (item,) = agent_catalog.list_agent_catalog().items
+    assert item.status == "blocked"
+    assert item.blockers[0] == "ImportError while loading"
+    assert len(item.blockers) == 2
+    assert "needs Harbor's fabric extra" in item.blockers[1]
+
+
 def test_archived_native_harnesses_note_successors_and_keep_ids(monkeypatch):
     """Archived repos keep historical IDs and point users to successors."""
     from ge_api.services.agent_catalog import list_agent_catalog

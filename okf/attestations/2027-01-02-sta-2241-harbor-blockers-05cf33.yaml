@@ -1,0 +1,21 @@
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-2241-harbor-blockers"
+  at: "2027-01-02T13:03:12.442146Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence in the native-list paragraph against discovery_blocker and list_agent_catalog in services/api/src/ge_api/services/agent_catalog.py lines 14-49. The rest of the note was not checked against the code."
+  details: "STA-2241: native catalog rows list their gateway_blocker after any discovery blocker; status is unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-2241-harbor-blockers"
+  at: "2027-01-02T13:04:07.036751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/harnesses.json and agent_catalog.py changed; searched docs-authoring.md for blocker, integration details, Harnesses guide, nemo and fabric, and qualification-2026-09-10.md for blocker, catalog, gateway and status. No sentence describes a built-in's gateway blocker. The notes were not otherwise read."
+  details: "The Harnesses guide gains one sentence on blockers; native catalog rows list their gateway_blocker, status unchanged."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/sta-2241-harbor-blockers"
+  at: "2027-01-02T13:04:07.036751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/harnesses.json and agent_catalog.py changed; searched docs-authoring.md for blocker, integration details, Harnesses guide, nemo and fabric, and qualification-2026-09-10.md for blocker, catalog, gateway and status. No sentence describes a built-in's gateway blocker. The notes were not otherwise read."
+  details: "The Harnesses guide gains one sentence on blockers; native catalog rows list their gateway_blocker, status unchanged."

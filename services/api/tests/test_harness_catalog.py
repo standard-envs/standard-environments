@@ -571,3 +571,8 @@ async def test_rest_and_zero_catalog_parity_for_reconciled_native_harnesses(
         assert zero_row["item"] == rest_payload
         for term in terms:
             assert term in rest_item["description"], (name, term, rest_item)
+
+    assert rest_by_id["fabric"]["status"] == "discovered"
+    (fabric_blocker,) = rest_by_id["fabric"]["blockers"]
+    assert "needs Harbor's fabric extra" in fabric_blocker
+    assert rest_by_id["kimi-cli"]["blockers"] == []
