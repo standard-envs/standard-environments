@@ -165,7 +165,7 @@ resource "google_project_iam_custom_role" "stage_pack_uploads" {
 resource "google_storage_bucket_iam_policy" "files" {
   bucket = google_storage_bucket.files.name
   policy_data = jsonencode({
-    version = 3
+    # The Google provider sends version 3 on writes and omits it from policy_data on read.
     bindings = [
       {
         role    = "roles/storage.legacyBucketOwner"

@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0136-direct-state-pack-uploads.md"
+  by: "codex/refinement-policy-drift"
+  at: "2027-01-02T04:11:46.292968Z"
+  kind: reread
+  status: pass
+  method: "Compared the State Pack staging sections with infra/refinement/main.tf and tests/access.tftest.hcl. Checked the Google 7.33.0 IAM policy read and write paths. Skipped unrelated sections and live cloud checks."
+  details: "Terraform now leaves the policy version to the provider. The upload signer, staging prefix, PUT origins and one-day lifecycle rule stay the same."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/refinement-policy-drift"
+  at: "2027-01-02T04:11:46.292968Z"
+  kind: reread
+  status: pass
+  method: "Compared the State Pack staging sections with infra/refinement/main.tf and tests/access.tftest.hcl. Checked the Google 7.33.0 IAM policy read and write paths. Skipped unrelated sections and live cloud checks."
+  details: "Terraform now leaves the policy version to the provider. The upload signer, staging prefix, PUT origins and one-day lifecycle rule stay the same."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/refinement-policy-drift"
+  at: "2027-01-02T04:11:46.292968Z"
+  kind: reread
+  status: pass
+  method: "Compared the State Pack staging sections with infra/refinement/main.tf and tests/access.tftest.hcl. Checked the Google 7.33.0 IAM policy read and write paths. Skipped unrelated sections and live cloud checks."
+  details: "Terraform now leaves the policy version to the provider. The upload signer, staging prefix, PUT origins and one-day lifecycle rule stay the same."

@@ -181,13 +181,17 @@ run "the_bucket_limits_the_signer_to_staging" {
   command = plan
 
   assert {
+    condition     = keys(jsondecode(google_storage_bucket_iam_policy.files.policy_data)) == ["bindings"]
+    error_message = "Keep only bindings in policy_data so the policy matches what the provider reads back."
+  }
+
+  assert {
     condition = (
       google_storage_bucket.files.name == "general-envs-poc-20260824-refinement"
       && google_storage_bucket.files.uniform_bucket_level_access
       && google_storage_bucket.files.public_access_prevention == "enforced"
       && !google_storage_bucket.files.force_destroy
       && google_storage_bucket_iam_policy.files.bucket == "general-envs-poc-20260824-refinement"
-      && jsondecode(google_storage_bucket_iam_policy.files.policy_data).version == 3
       && jsondecode(google_storage_bucket_iam_policy.files.policy_data).bindings == [
         {
           role    = "roles/storage.legacyBucketOwner"
