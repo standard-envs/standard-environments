@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "grok/sta-2151"
+  at: "2027-01-02T04:10:07.400790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard-group-bar.tsx, leaderboard-model-groups.tsx or leaderboard-model-group-editor.tsx changed. Grep for button, Action Soft, bg-panel and bg-elev: no hits in adr-0049 and adr-0081; adr-0063 line 41 names who is offered the button; zero-display-sync line 619 names Try again; dataset-taxonomy lines 753 and 858 name Try again and Complete this round. custom-benchmarks.md lines 2222-2229 list the Manage panel's controls and say nothing about their color. None re-read."
+  details: "Button color and the model-group region fill changed; the notes decide reads and sync."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "grok/sta-2151"
+  at: "2027-01-02T04:10:07.400790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard-group-bar.tsx, leaderboard-model-groups.tsx or leaderboard-model-group-editor.tsx changed. Grep for button, Action Soft, bg-panel and bg-elev: no hits in adr-0049 and adr-0081; adr-0063 line 41 names who is offered the button; zero-display-sync line 619 names Try again; dataset-taxonomy lines 753 and 858 name Try again and Complete this round. custom-benchmarks.md lines 2222-2229 list the Manage panel's controls and say nothing about their color. None re-read."
+  details: "Button color and the model-group region fill changed; the notes decide reads and sync."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "grok/sta-2151"
+  at: "2027-01-02T04:10:07.400790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard-group-bar.tsx, leaderboard-model-groups.tsx or leaderboard-model-group-editor.tsx changed. Grep for button, Action Soft, bg-panel and bg-elev: no hits in adr-0049 and adr-0081; adr-0063 line 41 names who is offered the button; zero-display-sync line 619 names Try again; dataset-taxonomy lines 753 and 858 name Try again and Complete this round. custom-benchmarks.md lines 2222-2229 list the Manage panel's controls and say nothing about their color. None re-read."
+  details: "Button color and the model-group region fill changed; the notes decide reads and sync."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-2151"
+  at: "2027-01-02T04:10:07.400790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard-group-bar.tsx, leaderboard-model-groups.tsx or leaderboard-model-group-editor.tsx changed. Grep for button, Action Soft, bg-panel and bg-elev: no hits in adr-0049 and adr-0081; adr-0063 line 41 names who is offered the button; zero-display-sync line 619 names Try again; dataset-taxonomy lines 753 and 858 name Try again and Complete this round. custom-benchmarks.md lines 2222-2229 list the Manage panel's controls and say nothing about their color. None re-read."
+  details: "Button color and the model-group region fill changed; the notes decide reads and sync."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "grok/sta-2151"
+  at: "2027-01-02T04:10:07.400790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard-group-bar.tsx, leaderboard-model-groups.tsx or leaderboard-model-group-editor.tsx changed. Grep for button, Action Soft, bg-panel and bg-elev: no hits in adr-0049 and adr-0081; adr-0063 line 41 names who is offered the button; zero-display-sync line 619 names Try again; dataset-taxonomy lines 753 and 858 name Try again and Complete this round. custom-benchmarks.md lines 2222-2229 list the Manage panel's controls and say nothing about their color. None re-read."
+  details: "Button color and the model-group region fill changed; the notes decide reads and sync."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "grok/sta-2151"
+  at: "2027-01-02T04:10:07.400790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard-group-bar.tsx, leaderboard-model-groups.tsx or leaderboard-model-group-editor.tsx changed. Grep for button, Action Soft, bg-panel and bg-elev: no hits in adr-0049 and adr-0081; adr-0063 line 41 names who is offered the button; zero-display-sync line 619 names Try again; dataset-taxonomy lines 753 and 858 name Try again and Complete this round. custom-benchmarks.md lines 2222-2229 list the Manage panel's controls and say nothing about their color. None re-read."
+  details: "Button color and the model-group region fill changed; the notes decide reads and sync."

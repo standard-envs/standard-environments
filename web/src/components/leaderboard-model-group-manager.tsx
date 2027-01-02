@@ -31,9 +31,9 @@ export function ModelGroupManager({ settings, writable, editorOpen, children, sh
     <button type="button" aria-expanded={open} aria-controls={panelId} disabled={editorOpen} onClick={/** Show or hide the management panel. */ () => setChosen({ open: !open, over: reason })} className={`${SECONDARY} gap-2`}>
       <span aria-hidden className={`inline-block text-[10px] transition-transform ${open ? "rotate-90" : ""}`}>▶</span>
       Manage model groups
-      <span className="rounded-full bg-accent-dim px-1.5 font-mono text-[11px] text-accent">{settings.groups.length}</span>
+      <span className="rounded-full bg-elev px-1.5 font-mono text-[11px] text-text">{settings.groups.length}</span>
     </button>
-    {open && <div id={panelId} role="region" aria-label="Manage model groups" className="space-y-5 rounded-lg border border-border-soft bg-panel p-4">
+    {open && <div id={panelId} role="region" aria-label="Manage model groups" className="space-y-5 rounded-lg border border-border-soft bg-elev p-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-w-prose space-y-1.5">
           <p className="text-sm text-text">Shared tasks: {taskCount}{isNewModelGroupSettings(settings) ? " current tasks selected when setup is first saved" : " selected"}</p>
@@ -46,7 +46,7 @@ export function ModelGroupManager({ settings, writable, editorOpen, children, sh
       </div>
       <section aria-label="Model group rules" className="space-y-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-faint">Model group rules ({settings.groups.length})</h3>
-        {settings.groups.length > 0 && <ul className="divide-y divide-border-soft overflow-hidden rounded-lg border border-border-soft">{settings.groups.map(/** Show every group's saved identity and closed allowed-value choices. */ (group) => <li key={group.group_id} className="flex flex-wrap items-center justify-between gap-3 bg-elev px-3 py-2.5">
+        {settings.groups.length > 0 && <ul className="divide-y divide-border-soft overflow-hidden rounded-lg border border-border-soft">{settings.groups.map(/** Show every group's saved identity and closed allowed-value choices. */ (group) => <li key={group.group_id} className="flex flex-wrap items-center justify-between gap-3 bg-panel px-3 py-2.5">
           <div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
             <p className="text-sm text-text"><strong className="font-semibold">{group.name}</strong> · <span className="font-mono text-[13px] text-muted">{group.model_provider} / {group.model_name}</span> · <span className="text-muted">{group.reasoning_effort == null ? "No reasoning setting" : shown?.get(group.group_id) ?? effortLabel({ reasoningEffort: group.reasoning_effort })}</span></p>
             <p className="text-xs text-faint">Task versions v{group.task_version_from}–v{group.task_version_to} inclusive · {harnessSummary(group)}</p>

@@ -6,12 +6,18 @@ import { type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboa
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { effortLabel, levelNotRequested } from "@/lib/effort-label";
 import { previewModelGroups, saveModelGroupSettings, type ModelGroup, type ModelGroupAudience, type ModelGroupSettings, type ModelGroupSummary, type ModelGroupWrite } from "@/data/leaderboard-model-groups";
+import { buttonVariants } from "@/components/ui/button";
 
-const BUTTON = "inline-flex min-h-8 items-center justify-center whitespace-nowrap rounded-[var(--radius)] border px-3 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-45";
-export const PRIMARY = `${BUTTON} border-accent bg-accent text-accent-fg enabled:hover:brightness-110`;
-export const SECONDARY = `${BUTTON} border-border bg-panel text-text enabled:hover:border-accent`;
-const GHOST = `${BUTTON} border-transparent text-muted enabled:hover:text-text`;
-export const DANGER = `${BUTTON} border-err/50 bg-err-dim text-text enabled:hover:border-err`;
+/** Shared button look for the model-group editor and the group bar. */
+export const PRIMARY = buttonVariants({ variant: "primary" });
+/** Action Soft, for an action that is not the one save. */
+export const SECONDARY = buttonVariants({ variant: "secondary" });
+/** Quiet, for Close, Keep and Cancel. */
+export const GHOST = buttonVariants({ variant: "ghost" });
+/** The gray utility fill, for Reload. */
+export const UTILITY = buttonVariants();
+/** The destructive fill, for Delete. */
+export const DANGER = buttonVariants({ variant: "danger" });
 const INPUT = "input w-full text-sm font-normal text-text";
 const FIELD = "flex min-w-0 flex-col gap-1 text-xs font-medium text-muted";
 const SECTION = "text-xs font-semibold uppercase tracking-wide text-faint";
@@ -117,8 +123,8 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evi
 
   const harnessEntries = Object.entries({ ...settings.harness_versions, ...Object.fromEntries(Object.entries(group?.harness_versions ?? {}).map(/** Keep previously allowed versions editable after a catalog change. */ ([name, versions]) => [name, [...new Set([...(settings.harness_versions[name] ?? []), ...versions])]])) });
 
-  if (removed) return <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">This group was removed. Choose another group from the refreshed list. <button type="button" className={SECONDARY} onClick={onClose}>Close editor</button></p>;
-  return <section ref={section} aria-label={group ? "Model group editor" : "Model group tasks"} className="scroll-mt-24 space-y-5 rounded-lg border border-accent/40 bg-elev p-4">
+  if (removed) return <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">This group was removed. Choose another group from the refreshed list. <button type="button" className={GHOST} onClick={onClose}>Close editor</button></p>;
+  return <section ref={section} aria-label={group ? "Model group editor" : "Model group tasks"} className="scroll-mt-24 space-y-5 rounded-lg border border-accent/40 bg-panel p-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="max-w-prose space-y-1">
         <h3 className="text-sm font-semibold text-text">{group ? existing ? "Edit model group" : "Create model group" : "Shared tasks"}</h3>
@@ -168,9 +174,9 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evi
         <button type="button" className={SECONDARY} onClick={/** Preview this unsaved setup. */ () => void submit("preview")}>Preview</button>
         {existing && <button type="button" className={`${DANGER} ml-auto`} onClick={/** Ask before removing this saved group. */ () => setConfirmDelete(true)}>Delete model group</button>}
       </div>
-      {confirmDelete && <p className="flex flex-wrap items-center gap-2 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Delete this model group? <button type="button" className={DANGER} onClick={/** Persist the list without the selected group. */ () => void submit("delete")}>Confirm delete model group</button><button type="button" className={SECONDARY} onClick={/** Keep the group and return to its draft. */ () => setConfirmDelete(false)}>Keep model group</button></p>}
+      {confirmDelete && <p className="flex flex-wrap items-center gap-2 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Delete this model group? <button type="button" className={DANGER} onClick={/** Persist the list without the selected group. */ () => void submit("delete")}>Confirm delete model group</button><button type="button" className={GHOST} onClick={/** Keep the group and return to its draft. */ () => setConfirmDelete(false)}>Keep model group</button></p>}
     </fieldset>
-    {error && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">{error} <button type="button" className={SECONDARY} disabled={busy} onClick={/** Reload after a concurrent settings change. */ () => void onReload()}>Reload model group settings</button></p>}
+    {error && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">{error} <button type="button" className={UTILITY} disabled={busy} onClick={/** Reload after a concurrent settings change. */ () => void onReload()}>Reload model group settings</button></p>}
     {preview?.generation === previewGeneration && <div className="space-y-2 border-t border-border-soft pt-4"><h4 className={SECTION}>Preview</h4><LeaderboardTable rows={preview.page.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={[]} setSort={/** Preview keeps backend rank order. */ () => {}} /></div>}
   </section>;
 }

@@ -15,7 +15,7 @@ import { groupChangedAt, hiddenResult, pageReadResult, useLeaderboardRestEnabled
 import { useLeaderboardStepFilters, useRememberLeaderboardSteps } from "@/lib/workflow-scope-url";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
-import { DANGER, SECONDARY } from "@/components/leaderboard-model-group-editor";
+import { DANGER, GHOST, SECONDARY } from "@/components/leaderboard-model-group-editor";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
@@ -408,7 +408,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
         </>}
       </div>
       {showEditing && <>
-        {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button className={DANGER} disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button className={SECONDARY} onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
+        {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button className={DANGER} disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button className={GHOST} onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
         {/* The removed watch toggle was never in an in-app guide (analyze.json's only "watch" is "swatch"), so its removal changes no guide. */}
         {editorLoading && <p role="status">Loading editor choices…</p>}
         {editorError && <p role="alert">{editorError}</p>}

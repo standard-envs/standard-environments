@@ -376,6 +376,21 @@ it("prints a complete model group's cost bare even when cost_is_estimated is tru
   expect(within(table).queryByText(/estimated/)).not.toBeInTheDocument();
 });
 
+it("paints the management region gray, its rules white, and its actions Action Soft", /** The rules are the material; the region and the actions step back. */ async () => {
+  modelUrl(); mount();
+  fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));
+  const region = screen.getByRole("region", { name: "Manage model groups" });
+  expect(region).toHaveClass("bg-elev");
+  const rule = within(region).getByText("Reliable model").closest("li")!;
+  expect(rule).toHaveClass("bg-panel");
+  for (const name of [/Manage model groups/, "Edit shared tasks", "Edit Reliable model", "Duplicate Reliable model"]) {
+    expect(screen.getByRole("button", { name })).toHaveClass("bg-action-soft");
+  }
+  expect(screen.getByRole("button", { name: "Create model group" })).toHaveClass("bg-accent");
+  expect(screen.getByRole("button", { name: "Standard" })).toHaveClass("text-accent");
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toHaveClass("aria-pressed:bg-accent");
+});
+
 it("keeps management behind one control that is closed with groups, open without, and held open by an editor", /** Show the panel only on request, unless a first-time user has no group yet. */ async () => {
   modelUrl(); mount();
   const toggle = await screen.findByRole("button", { name: /Manage model groups/ });

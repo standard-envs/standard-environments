@@ -246,15 +246,17 @@ describe("TaskSetTable", () => {
   it("shows Open to the task page always, and Fork only where the row may be forked", async () => {
     const onFork = vi.fn();
     const { unmount } = renderTable([task(1)], undefined, { canFork: false, onFork });
-    expect(screen.getByRole("button", { name: "Open" }).closest("a")).toHaveAttribute(
-      "href",
-      `/tasks/${task(1).id}`,
-    );
+    const open = screen.getByRole("link", { name: "Open" });
+    expect(open).toHaveAttribute("href", `/tasks/${task(1).id}`);
+    expect(open).toHaveClass("bg-action-soft");
+    expect(open.querySelector("button")).toBeNull();
     expect(screen.queryByRole("button", { name: "Inspect" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Fork/ })).toBeNull();
     unmount();
     renderTable([task(1)], undefined, { canFork: true, onFork });
-    await userEvent.click(screen.getByRole("button", { name: "Fork acme/task-1" }));
+    const fork = screen.getByRole("button", { name: "Fork acme/task-1" });
+    expect(fork).toHaveClass("bg-action-soft");
+    await userEvent.click(fork);
     expect(onFork).toHaveBeenCalledWith(expect.objectContaining({ id: task(1).id }));
   });
 
