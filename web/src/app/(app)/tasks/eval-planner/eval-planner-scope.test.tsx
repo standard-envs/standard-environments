@@ -3,7 +3,8 @@ import { expect, it } from "vitest";
 import type { EvalPlan } from "@/data/eval-planner-client";
 
 import {
-  countEdits, graphWith, isApp, noEdits, savedScope, scopeOptions, scopeReducer, scopeRequest, type NodeChoice, type ScopeEdits,
+  buildScopeRequest, countEdits, fidelityHint, graphWith, isApp, nodeFidelity, noEdits, savedScope, scopeOptions, scopeReducer, scopeRequest,
+  type NodeChoice, type ScopeEdits,
 } from "./eval-planner-scope-input";
 
 const SLACK = { kind: "app", nodeId: "manual-1", catalogId: "slack", label: "Slack" } as const;
@@ -110,7 +111,59 @@ it("stages an app once and replaces a staged session", () => {
 
 it("reads an excluded component as off and skips rows without an ID", () => {
   const saved = savedScope(draft([node("api", { scope: "out_of_scope", fidelity: "simplified" }), node(" "), "text"]));
-  expect(saved.nodes).toEqual([{ id: "api", label: "API", kind: "service", repo: "acme/shop", fidelity: "off", appId: "" }]);
+  expect(saved.nodes).toEqual([{
+    id: "api", label: "API", kind: "service", repo: "acme/shop", scope: "out_of_scope",
+    scopeTrack: "app_runtime_services", scopeReason: "", scopeLocked: false, provider: "",
+    detectedScripts: [], reusableReady: false, fidelity: "off", appId: "",
+  }]);
+});
+
+it("resolves effective fidelity with out_of_scope overriding explicit fidelity", () => {
+  expect(nodeFidelity({ fidelity: "simplified", scope: "in_scope" })).toBe("simplified");
+  expect(nodeFidelity({ fidelity: "simplified", scope: "out_of_scope" })).toBe("off");
+  expect(nodeFidelity({ fidelity: "", scope: "out_of_scope" })).toBe("off");
+  expect(nodeFidelity({ fidelity: "", scope: "in_scope" })).toBe("extended");
+});
+
+it("describes fidelity hints for workflows and state collectors", () => {
+  expect(fidelityHint({ kind: "workflow_ci", provider: "", detectedScripts: [], reusableReady: false }, "simplified"))
+    .toContain("deploy_run.py");
+  expect(fidelityHint({ kind: "state_collector", provider: "", detectedScripts: ["a/b/harvest.py"], reusableReady: false }, "extended"))
+    .toBe("Reuses b/harvest.py");
+  expect(fidelityHint({ kind: "state_collector", provider: "", detectedScripts: [], reusableReady: true }, "extended"))
+    .toBe("Built-in State Pack capture");
+});
+
+it("whitelists buildScopeRequest fields and drops unintended nulls", () => {
+  expect(buildScopeRequest({
+    preset: null, goal_text: null, workflow_id: null, reset_locks: false,
+    session_id: null, fidelity_overrides: { api: "simplified" },
+  }, 4)).toEqual({
+    request_id: expect.any(String),
+    expected_version: 4,
+    session_id: null,
+    fidelity_overrides: { api: "simplified" },
+    auto_convert: true,
+  });
+});
+
+it("parses cues, recommended presets, trace workflowId, and known ready collector statuses", () => {
+  const saved = savedScope({
+    id: "shop",
+    name: "Checkout",
+    graph: { nodes: [{ id: "untracked", kind: "service" }] },
+    scope_profile: {
+      goal_text: "g", preset: "pr_and_review", cues: ["cue-1"], recommended_presets: ["rex_delivery"],
+      trace: { id: "trace-1", title: "Run 1", workflow_id: "wf-2" },
+    },
+    seed_plan: { collectors: [{ status: "ready_builtin" }, { status: "needs_script" }, { status: "failed" }, {}] },
+  });
+  expect(saved.nodes[0]?.scopeTrack).toBe("");
+  expect(saved.cues).toEqual(["cue-1"]);
+  expect(saved.recommendedPresets).toEqual(["rex_delivery"]);
+  expect(saved.session).toEqual({ id: "trace-1", title: "Run 1", workflow_id: "wf-2", workflowId: "wf-2" });
+  expect(saved.collectorCount).toBe(4);
+  expect(saved.readyCollectors).toBe(1);
 });
 
 it.each([
@@ -129,6 +182,6 @@ it("keeps the presets the scope request accepts", () => {
   const preset = { title: "Title", summary: "", capabilities: ["core_code_and_board"], separate_migration_db: true };
   const scope = { presets: [{ ...preset, id: "rex_delivery" }, { ...preset, id: "unknown" }], tracks: [{ id: "core_code_and_board", title: "Core" }] };
   expect(scopeOptions({ scope }).presets.map(({ id }) => id)).toEqual(["rex_delivery"]);
-  expect(scopeOptions({ scope }).tracks).toEqual([{ id: "core_code_and_board", title: "Core" }]);
+  expect(scopeOptions({ scope }).tracks).toEqual([{ id: "core_code_and_board", title: "Core", action_chain: "", description: "" }]);
   expect(scopeOptions(undefined)).toEqual({ presets: [], tracks: [] });
 });
