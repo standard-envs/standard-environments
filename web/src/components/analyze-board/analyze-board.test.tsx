@@ -453,6 +453,18 @@ it("dismisses chart help on Escape and outside click and lets the reader reopen 
   expect(button).toHaveClass("h-6", "w-6");
 });
 
+it("dismisses help on an outside touch press even without a click", async () => {
+  serve();
+  mount([row(A)]);
+  const [button] = await screen.findAllByRole("button", { name: /^About / });
+  fireEvent.click(button);
+  const tip = document.getElementById(button.getAttribute("aria-describedby")!)!;
+  fireEvent.pointerDown(tip, { pointerType: "touch" });
+  expect(tip).toBeVisible();
+  fireEvent.pointerDown(button.closest("article")!, { pointerType: "touch" });
+  expect(tip).not.toBeVisible();
+});
+
 it("keeps help open when the pointer leaves a focused trigger", async () => {
   serve();
   mount([row(A)]);

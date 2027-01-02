@@ -82,12 +82,14 @@ function Info({ m, infoKey, detail }: { m: Model; infoKey: string; detail?: stri
     const dismiss = () => { setHovered(false); setFocused(false); };
     /** Escape also dismisses help opened by hovering while focus is elsewhere. */
     const escape = (event: KeyboardEvent) => { if (event.key === "Escape") dismiss(); };
-    /** Leave clicks inside the explanation alone. */
+    /** Handle touch presses even when the browser sends no click. */
     const outside = (event: MouseEvent) => { if (!anchor.current?.contains(event.target as Node)) dismiss(); };
     document.addEventListener("keydown", escape);
+    document.addEventListener("pointerdown", outside, true);
     document.addEventListener("click", outside, true);
     return () => {
       document.removeEventListener("keydown", escape);
+      document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("click", outside, true);
     };
   }, [open]);

@@ -4034,7 +4034,7 @@ the axis prints org/name less the start every such org shares, so Writing Output
 "model group" wherever Standard's says "run group" (`say`), in captions, (i) help, empty
 states, tables and the lineup bar. Chart cards use light paper in both themes. The sticky lineup follows the app theme.
 The lineup picker’s checkboxes and run group marks share the same selection handler.
-Press Escape or click outside to dismiss chart help. Every chart's (i) explains the chart where the card
+Dismiss chart help with Escape or by tapping or clicking outside it. Every chart's (i) explains the chart where the card
 names one (`card.info`), and the measure it draws otherwise. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
 so does a card that draws none of them; one the half rule leaves out has its count
