@@ -21,8 +21,10 @@ export function modelOrFallback(agent: string | null | undefined, model: string 
   return model ?? (agent === TEAM_HARNESS ? null : fallback);
 }
 
-/** A stored transcript of one of a team's agents, of the whole trial or of one of its steps (`is_seat_trace`). */
-const SEAT_TRACE = /^(?:steps\/([^/]+)\/)?agent\/([^/]+)\/trajectory\.json$/;
+/** A stored transcript of one of a team's agents, of the whole trial or of one of its steps (`is_seat_trace`), in ATIF v1 or v2. */
+const SEAT_TRACE = /^(?:steps\/([^/]+)\/)?agent\/([^/]+)\/trajectory\.(json|atif\.jsonl|atif-e\.jsonl|atif\.tar\.zst)$/;
+/** Which of a seat's transcripts stands for it: the v1 one, while it is all the viewer reads. */
+const TRACE_ORDER = ["json", "atif.jsonl", "atif-e.jsonl", "atif.tar.zst"];
 
 /** The agent whose transcript a trial's trace *name* is, and its step in a trial with steps; else null. */
 export function seatOfTrace(name: string): { readonly step: string; readonly seat: string } | null {
@@ -30,16 +32,24 @@ export function seatOfTrace(name: string): { readonly step: string; readonly sea
   return seat === undefined ? null : { step, seat };
 }
 
-/** A team's transcripts among a trial's *rows*, step by step: names with no number at the end, as a lead's, come first. */
+/** A team's transcripts among a trial's *rows*, one for each agent of a step, step by step: names with no number at the end, as a lead's, come first. */
 export function seatTraces<Row extends { readonly name: string }>(rows: readonly Row[]) {
   /** Text order in which agent2 comes before agent10. */
   const order = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
   /** 1 for a name with a number at the end, else 0. */
   const numbered = (seat: string) => Number(/\d$/.test(seat));
-  return rows.flatMap((row) => {
+  /** Where a transcript's format comes in `TRACE_ORDER`. */
+  const rank = (name: string) => TRACE_ORDER.indexOf(SEAT_TRACE.exec(name)?.[3] ?? "");
+  const best = new Map<string, { row: Row; step: string; seat: string; label: string }>();
+  for (const row of rows) {
     const of = seatOfTrace(row.name);
-    return of ? [{ row, ...of, label: of.step ? `${of.step} · ${of.seat}` : of.seat }] : [];
-  }).sort((a, b) => order(a.step, b.step) || numbered(a.seat) - numbered(b.seat) || order(a.seat, b.seat));
+    if (!of) continue;
+    const key = `${of.step}/${of.seat}`;
+    const held = best.get(key);
+    if (held && rank(held.row.name) <= rank(row.name)) continue;
+    best.set(key, { row, ...of, label: of.step ? `${of.step} · ${of.seat}` : of.seat });
+  }
+  return [...best.values()].sort((a, b) => order(a.step, b.step) || numbered(a.seat) - numbered(b.seat) || order(a.seat, b.seat));
 }
 
 /** How a team run ended, as its result payload records it. */

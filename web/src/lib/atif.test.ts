@@ -6,6 +6,7 @@ import {
   callSignature,
   containsSecret,
   deriveRun,
+  detectAtifFormat,
   extractFinalThinkingTokens,
   extractStepThinkingTokens,
   filterSteps,
@@ -993,5 +994,46 @@ describe("a step's thinking", () => {
     expect(run.steps[0].reasoning).not.toContain(secret);
     expect(run.steps[0].redacted).toBe(true);
     expect(filterSteps(run.steps, { query: "ledger" })).toHaveLength(1);
+  });
+});
+
+/* ── telling ATIF v1 and v2 apart ─────────────────────────────────────────── */
+
+const V2_META = { type: "meta", meta: { schema_version: "ATIF-v2.0", document_type: "trajectories" } };
+const V2_EVENTS_META = { type: "meta", meta: { schema_version: "ATIF-v2.0", document_type: "events" } };
+
+/** Records as a v2 file holds them, one JSON object a line. */
+const ndjson = (...records: readonly unknown[]) => records.map((record) => JSON.stringify(record)).join("\n") + "\n";
+
+describe("detectAtifFormat", () => {
+  const event = { type: "event", trajectory_id: "t", event: { event_id: "e1", timestamp: "2027-01-02T00:00:00Z" } };
+
+  it("tells v1, v2 trajectories and v2 events apart from line 1", () => {
+    expect(detectAtifFormat(JSON.stringify(CODEX.trajectory))).toEqual({ format: "v1", schemaVersion: "ATIF-v1.7" });
+    expect(detectAtifFormat(ndjson(V2_META))).toEqual({ format: "v2-trajectories", schemaVersion: "ATIF-v2.0" });
+    expect(detectAtifFormat(ndjson(V2_EVENTS_META, event))).toEqual({ format: "v2-events", schemaVersion: "ATIF-v2.0" });
+  });
+
+  it("reads past a byte order mark, and a v1 file whose first line is not whole JSON", () => {
+    expect(detectAtifFormat(`\uFEFF${ndjson(V2_META).replace("\n", "\r\n")}`).format).toBe("v2-trajectories");
+    expect(detectAtifFormat(JSON.stringify(CLAUDE.trajectory, null, 2)).format).toBe("v1");
+    expect(detectAtifFormat(JSON.stringify({ agent: { name: "a" }, steps: [] }))).toEqual({ format: "v1", schemaVersion: null });
+  });
+
+  it("takes a stream with no header for events", () => {
+    expect(detectAtifFormat(ndjson(event))).toEqual({ format: "v2-events", schemaVersion: null });
+  });
+
+  it("refuses what it cannot read, and says why", () => {
+    const reasonOf = (text: string) => {
+      const found = detectAtifFormat(text);
+      return found.format === null ? found.reason : found.format;
+    };
+    expect(reasonOf("")).toMatch(/empty/);
+    expect(reasonOf("not json")).toMatch(/not JSON/);
+    expect(reasonOf(JSON.stringify(V2_META, null, 2))).toMatch(/one record on each line/);
+    expect(reasonOf(ndjson({ type: "meta", meta: { schema_version: "ATIF-v3.0", document_type: "events" } }))).toMatch(/ATIF-v3\.0/);
+    expect(reasonOf(ndjson({ type: "meta", meta: { schema_version: "ATIF-v2.0", document_type: "other" } }))).toMatch(/other/);
+    expect(reasonOf(JSON.stringify({ hello: 1 }))).toMatch(/not an ATIF document/);
   });
 });

@@ -102,6 +102,242 @@ export interface AtifTrajectory {
   readonly final_metrics?: AtifFinalMetrics | null;
 }
 
+/* ── ATIF v2.0 wire types (the `atif` 2.0.0 SDK's `v2/models.py`) ──────── */
+
+/** A vocabulary the SDK leaves open: known values complete, and later ones still read. */
+type Open<Known extends string> = Known | (string & {});
+type JsonObject = Readonly<Record<string, unknown>>;
+/** A v2 entity: any field may be absent or null, and each namespace in `extensions` is its producer's own. */
+type Wire<Fields> = { readonly [Key in keyof Fields]?: Fields[Key] | null } & {
+  readonly extensions?: Readonly<Record<string, JsonObject>> | null;
+};
+
+export type AtifV2Blob = Wire<{ digest: string; uri: string; media_type: string; size_bytes: number; filename: string }>;
+
+/** How one field was cut short or redacted. */
+export type AtifV2FieldModification = Wire<{
+  truncation: Wire<{ original_bytes: number; strategy: Open<"head" | "tail" | "head_tail">; blob: AtifV2Blob }>;
+  redactions: readonly Wire<{
+    strategy: Open<"omitted" | "masked" | "hashed">;
+    reason: Open<"pii" | "secret" | "policy" | "other">;
+    code: string;
+    count: number;
+  }>[];
+}>;
+/** Field name to what was done to it. */
+export type AtifV2ModifiedFields = Readonly<Record<string, AtifV2FieldModification>>;
+
+export type AtifV2Error = Wire<{ code: string; message: string }>;
+
+/** One block of a step's content or an action's output; an `action` block points at an action. */
+export type AtifV2ContentPart = Wire<{
+  type: Open<"text" | "reasoning" | "data" | "image" | "audio" | "video" | "document" | "action">;
+  text: string;
+  reasoning: Wire<{ text: string; summarized: boolean; signature: string }>;
+  data: JsonObject;
+  source: AtifV2Blob & { readonly duration_sec?: number | null };
+  action_id: string;
+  modified_fields: AtifV2ModifiedFields;
+}>;
+
+interface AtifV2Tokens {
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
+  reasoning_tokens: number; cost_usd: number;
+}
+/** One model's or modality's share of a usage record. */
+export type AtifV2GranularUsage = Wire<AtifV2Tokens & { model_name: string; modality: string }>;
+export type AtifV2CostSource = Open<"reported" | "estimated">;
+
+export type AtifV2StepMetrics = Wire<AtifV2Tokens & {
+  cost_source: AtifV2CostSource;
+  retry_count: number; time_to_first_token_ms: number; duration_ms: number; response_id: string;
+  prompt_token_ids: readonly number[]; completion_token_ids: readonly number[]; logprobs: readonly number[];
+  granular: readonly AtifV2GranularUsage[];
+}>;
+
+export type AtifV2FinalMetrics = Wire<{
+  total_input_tokens: number; total_output_tokens: number; total_cache_read_tokens: number;
+  total_cache_write_tokens: number; total_reasoning_tokens: number; total_cost_usd: number;
+  cost_source: AtifV2CostSource;
+  total_steps: number; total_llm_calls: number; total_duration_ms: number;
+  granular: readonly AtifV2GranularUsage[];
+}>;
+
+export type AtifV2Model = Wire<{
+  name: string; provider: string; version: string; identifier: string;
+  reasoning_effort: string; reasoning_budget: number; context_window_tokens: number;
+  supported_modalities: readonly string[]; parameters: JsonObject;
+}>;
+
+/** A skill, MCP server, subagent or tool the agent was given. */
+type AtifV2Definition<Fields> = Wire<Fields & {
+  description: string; version: string; uri: string; identifier: string;
+}> & { readonly name: string };
+
+export type AtifV2Agent = Wire<{
+  name: string; version: string; role: string; identifier: string;
+  model: AtifV2Model;
+  system_instructions: string;
+  skills: readonly AtifV2Definition<{ type: string; source: AtifV2Blob }>[];
+  mcp_servers: readonly AtifV2Definition<{
+    transport: Open<"stdio" | "sse" | "streamable_http" | "in_process">;
+    command: string; args: readonly string[]; tools: readonly string[];
+  }>[];
+  subagents: readonly AtifV2Definition<{
+    model_name: string; system_instructions: string; allowed_tools: readonly string[];
+    modified_fields: AtifV2ModifiedFields;
+  }>[];
+  tools: readonly AtifV2Definition<{
+    title: string; input_schema: JsonObject; output_schema: JsonObject; annotations: JsonObject;
+    executor: string; mcp_server: string;
+  }>[];
+  modified_fields: AtifV2ModifiedFields;
+}>;
+
+export type AtifV2Environment = Wire<{
+  name: string; os: string; os_version: string; arch: string; cwd: string; shell: string; identifier: string;
+  sandbox: Wire<{
+    type: string; image: string; network_restricted: boolean; filesystem_restricted: boolean;
+    writable_roots: readonly string[]; approval_mode: string;
+  }>;
+  vcs: Wire<{
+    system: Open<"git" | "jj" | "hg" | "perforce" | "other">;
+    repo_uri: string; root_dir: string; branch: string; commit: string; dirty: boolean; diff: AtifV2Blob;
+  }>;
+}>;
+
+/** Who allowed or refused an action; separate from whether the action then failed. */
+export type AtifV2Approval = Wire<{
+  decision: Open<"approved" | "rejected" | "timeout">;
+  authority: Open<"user" | "agent" | "policy">;
+  reason: string; reviewer: string; decision_time: string;
+}>;
+
+export type AtifV2Compaction = Wire<{
+  trigger: Open<"limit" | "manual" | "agent" | "subagent_handoff" | "pruning" | "injection">;
+  boundary: Open<"replace" | "truncate" | "append">;
+  event_id_start: string; event_id_end: string; step_id_start: number; step_id_end: number;
+  summary: string; tokens_before: number; tokens_after: number; compaction_trajectory_id: string;
+}>;
+
+type AtifV2Participant = Wire<{ name: string; trajectory_id: string; identifier: string }>;
+/** The canonical actions nothing here opens yet, kept as their own JSON. */
+type AtifV2OtherAction =
+  | "multi" | "elicitation" | "timer" | "synthetic_context" | "task_status" | "task_list" | "task_stop"
+  | "shell_send_input" | "script_exec" | "file_read" | "file_search" | "file_list" | "file_move"
+  | "file_delete" | "generate_media" | "mcp_tool" | "extension" | "resource_discovery";
+
+/** What an action did in terms every harness shares: one variant is set, named by `type`. */
+export type AtifV2CanonicalAction = Wire<Record<AtifV2OtherAction, JsonObject> & {
+  type: string;
+  reason: string;
+  /** The MCP server behind the action, whichever variant is set. */
+  mcp: Wire<{ server_name: string; server_identifier: string; tool_name: string }>;
+  shell_command: Wire<{ task_id: string; cwd: string; command: string; exit_code: number; timeout_sec: number }>;
+  file_write: Wire<{
+    scope: string; path: string; operation: Open<"create" | "edit" | "append">; diff: string;
+    lines_added: number; lines_deleted: number; before_digest: string; after_digest: string;
+  }>;
+  search: Wire<{ query: string; source: string }>;
+  web_fetch: Wire<{ method: string; url: string; headers: JsonObject; request_body: string; response_status: number }>;
+  skill_activate: Wire<{ skill_name: string; skill_identifier: string; prompt: string }>;
+  skill_reference: Wire<{ skill_name: string; skill_identifier: string; path: string }>;
+  skill_script: Wire<{
+    skill_name: string; skill_identifier: string; script_name: string; arguments: readonly string[]; cwd: string;
+  }>;
+  subagent: Wire<{
+    trajectory_id: string; uri: string; agent_name: string; agent_identifier: string; prompt: string;
+    usage: AtifV2FinalMetrics;
+  }>;
+  message_send: Wire<{
+    sender: AtifV2Participant; recipients: readonly AtifV2Participant[]; broadcast: boolean;
+    task_id: string; channel_id: string; thread_id: string; message_id: string; message: string;
+  }>;
+  message_read: Wire<{
+    channel_id: string; thread_id: string; message_ids: readonly string[];
+    senders: readonly AtifV2Participant[]; wait: boolean;
+  }>;
+}>;
+
+/** A tool call and its outcome. `name` is absent on an event that only updates an earlier action. */
+export type AtifV2Action = Wire<{
+  event_ids: readonly string[];
+  type: Open<"tool" | "system" | "user_interaction" | "policy" | "internal">;
+  parent_action_id: string;
+  executor: Open<"client" | "environment" | "provider" | "external">;
+  environment_name: string; task_id: string; task_detached: boolean;
+  errored: boolean; error: AtifV2Error;
+  name: string; uri: string; arguments: JsonObject;
+  approval: AtifV2Approval;
+  output: readonly AtifV2ContentPart[];
+  canonical: AtifV2CanonicalAction;
+  model: AtifV2Model; metrics: AtifV2StepMetrics;
+  start_time: string; end_time: string;
+  modified_fields: AtifV2ModifiedFields;
+}> & { readonly action_id: string };
+
+export type AtifV2Citation = Wire<{ uri: string; title: string; cited_text: string }>;
+/** Why a trajectory, or a step copied into one, descends from another. */
+export type AtifV2LineageReason =
+  Open<"subagent" | "fork" | "rewind" | "retry" | "candidate" | "compaction" | "continuation" | "other">;
+
+/** One turn. `step_id` is always set in a `trajectories` document and may be absent in an event. */
+export type AtifV2Step = Wire<{
+  step_id: number; event_ids: readonly string[];
+  original_trajectory_id: string; original_trajectory_reason: AtifV2LineageReason;
+  agent_name: string; start_time: string; end_time: string;
+  model: AtifV2Model;
+  compaction: AtifV2Compaction;
+  content: readonly AtifV2ContentPart[];
+  actions: readonly AtifV2Action[];
+  citations: readonly AtifV2Citation[];
+  error: AtifV2Error; stop_reason: string; metrics: AtifV2StepMetrics;
+  modified_fields: AtifV2ModifiedFields;
+}> & { readonly source: Open<AtifSource> };
+
+interface AtifV2Shared {
+  title: string; principal: Wire<{ identifier: string }>; start_time: string; end_time: string;
+  final_metrics: AtifV2FinalMetrics; tags: readonly string[];
+}
+export type AtifV2Session = Wire<AtifV2Shared>;
+
+/** A run's metadata: whole in a `trajectory` record, partial in an event's patch. */
+export type AtifV2Trajectory = Wire<AtifV2Shared & {
+  parent_trajectory_id: string; parent_reason: AtifV2LineageReason; parent_event_id: string;
+  parent_action_id: string; parent_step_id: number; parent_steps_excluded: boolean;
+  ancestor_trajectory_ids: readonly string[]; child_trajectory_ids: readonly string[]; trajectory_depth: number;
+  version: string; notes: string;
+  status: Open<"running" | "completed" | "failed" | "cancelled" | "max_steps" | "context_limit">;
+  error: AtifV2Error;
+  agent: AtifV2Agent;
+  environments: readonly AtifV2Environment[];
+  step_count: number; first_step_id: number;
+  modified_fields: AtifV2ModifiedFields;
+}>;
+
+/** One line of a live stream: a session, trajectory, step or action slice, or a rewind alone. */
+export type AtifV2Event = Wire<{
+  branch: { readonly after_event_id?: string | null; readonly reason?: Open<"rewind" | "retry"> | null };
+  seq: number; response_id: string;
+  session: AtifV2Session; trajectory: AtifV2Trajectory; step: AtifV2Step; action: AtifV2Action;
+}> & { readonly event_id: string; readonly timestamp: string };
+
+/** One line of a v2 document. Line 1 is `meta`, which says which kind of document follows. */
+export type AtifV2Record = { readonly session_id?: string | null; readonly trajectory_id?: string | null } & (
+  | { readonly type: "meta"; readonly meta: AtifV2Meta }
+  | { readonly type: "event"; readonly event: AtifV2Event }
+  | { readonly type: "session"; readonly session: AtifV2Session }
+  | { readonly type: "trajectory"; readonly trajectory: AtifV2Trajectory }
+  | { readonly type: "step"; readonly step: AtifV2Step }
+  | { readonly type: "extension"; readonly extension: AtifV2Extension }
+);
+/** `manifest` previews the sessions and trajectories whose own records follow. */
+export type AtifV2Meta = Wire<{ create_time: string; manifest: JsonObject }> & {
+  readonly schema_version: string;
+  readonly document_type: Open<"events" | "trajectories">;
+};
+export interface AtifV2Extension { readonly namespace: string; readonly data: JsonObject }
+
 /* ── verifier artifacts (rewardkit) ───────────────────────────────────── */
 
 /**

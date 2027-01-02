@@ -38,7 +38,7 @@ function buildTranscript(
   return transcriptFromAtif(
     sessionId,
     {
-      schema_version: "ATIF-v1.7-preview",
+      schema_version: session?.schema_version ?? "ATIF-v1.7-preview",
       agent: {
         name: session?.cli ?? "unknown",
         model_name: session?.model_name ?? null,

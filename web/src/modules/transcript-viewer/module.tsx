@@ -41,6 +41,8 @@ const COST_SOURCE_LABEL = {
   atif_final_metrics: "ATIF final metrics",
   model_gateway_snapshot: "Model gateway snapshot",
   uploader_estimate: "estimated",
+  reported: "reported",
+  estimated: "estimated",
 } as const;
 
 const TIER_LABEL = {

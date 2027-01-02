@@ -106,6 +106,8 @@ export const workflowSessionSchema = z.object({
   started_at: z.string(),
   last_event_at: z.string(),
   ended_at: z.string().nullable(),
+  // Optional: no API sends it yet, and a session without it is read as the v1 preview.
+  schema_version: z.string().min(1).nullish(),
 });
 
 /** Response body of `GET /workflows/{workflow_id}/runs/{run_id}`. */

@@ -450,3 +450,9 @@ describe("workflow live metrics formatting", () => {
     ]);
   });
 });
+
+it("keeps cache-write and thinking coverage when sent, and adds neither when absent", () => {
+  const sent = { known_cache_write_tokens: 0, cache_write_tokens_covered_trajectories: 8, known_reasoning_tokens: 12, reasoning_tokens_covered_trajectories: 3 };
+  expect(retainedMetricsSchema.parse({ total_trajectories: 8, observed_trajectories: 8, ...sent })).toMatchObject(sent);
+  expect(Object.keys(partial).filter((key) => /cache_write|reasoning/.test(key))).toEqual([]);
+});
