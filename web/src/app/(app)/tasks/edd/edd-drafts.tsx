@@ -246,8 +246,16 @@ export function useEddDrafts() {
     /** Merge *patch* into one record's edit, or mark the record deleted with `null`. */
     edit(boardId: string, part: "nodes" | "edges" | "paths", id: string, patch: Record<string, unknown> | null) {
       change(boardId, (draft) => {
+        const current = draft[part][id];
+        const deletingUnsaved = patch === null && current != null && typeof current.id === "string";
+        const nextPart: EddEdits = { ...draft[part] };
+        if (deletingUnsaved) {
+          delete nextPart[id];
+        } else {
+          nextPart[id] = patch && { ...current, ...patch, user_edited: true };
+        }
         const next: Partial<EddDraft> = {
-          [part]: { ...draft[part], [id]: patch && { ...draft[part][id], ...patch, user_edited: true } },
+          [part]: nextPart,
           status: {
             ...draft.status,
             ...(part === "paths" ? { paths: {} } : {}),
@@ -256,16 +264,22 @@ export function useEddDrafts() {
           },
         };
         if (part === "nodes" && patch === null) {
-          const nextEdges: EddEdits = {};
-          let edgesChanged = false;
-          for (const [edgeId, edgeEdit] of Object.entries(draft.edges)) {
-            if (edgeEdit && (edgeEdit.source === id || edgeEdit.target === id)) {
-              edgesChanged = true;
-              continue;
+          let nextEdges = draft.edges;
+          if (deletingUnsaved) {
+            nextEdges = pruneEdgeDraftsForDiscardedAddedNodes(draft.edges, { [id]: current });
+          } else {
+            const kept: EddEdits = {};
+            let edgesChanged = false;
+            for (const [edgeId, edgeEdit] of Object.entries(draft.edges)) {
+              if (edgeEdit && (edgeEdit.source === id || edgeEdit.target === id)) {
+                edgesChanged = true;
+                continue;
+              }
+              kept[edgeId] = edgeEdit;
             }
-            nextEdges[edgeId] = edgeEdit;
+            if (edgesChanged) nextEdges = kept;
           }
-          if (edgesChanged) next.edges = nextEdges;
+          if (nextEdges !== draft.edges) next.edges = nextEdges;
         }
         return next;
       });

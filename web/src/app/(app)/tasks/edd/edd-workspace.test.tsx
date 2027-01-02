@@ -1202,6 +1202,38 @@ describe("EddWorkspace", () => {
     ]);
   });
 
+  it("clears draft state when deleting an unsaved node or edge before its first save", async () => {
+    const user = userEvent.setup();
+    renderWorkspace({ view: "board" });
+    await screen.findByRole("region", { name: "Board nodes" });
+
+    // Adding and deleting an unsaved edge leaves the board clean.
+    await user.click(screen.getByRole("button", { name: "Add edge" }));
+    expect(screen.getByRole("button", { name: "Save board" })).toBeEnabled();
+    const deleteEdgeButtons = within(screen.getByRole("region", { name: "Board edges" })).getAllByRole("button", { name: /^Delete edge / });
+    await user.click(deleteEdgeButtons[deleteEdgeButtons.length - 1]!);
+    expect(screen.getByRole("button", { name: "Save board" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
+
+    // Adding a node and an edge pointing to it, then deleting the unsaved node clears both drafts.
+    await user.click(screen.getByRole("button", { name: "Add node" }));
+    await user.click(screen.getByRole("button", { name: "Add edge" }));
+    const targets = within(screen.getByRole("region", { name: "Board edges" })).getAllByLabelText(/^Target for edge /);
+    const addedTarget = targets[targets.length - 1]!;
+    const newNodeOption = Array.from(addedTarget.querySelectorAll("option")).find((opt) => opt.textContent === "New component");
+    expect(newNodeOption).toBeDefined();
+    await user.selectOptions(addedTarget, newNodeOption!.value);
+
+    await user.click(within(screen.getByRole("region", { name: "Board nodes" })).getByRole("button", { name: "Delete node New component" }));
+    expect(screen.getByRole("button", { name: "Save board" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
+
+    // Switching to Seed First also shows no pending node deletion tombstone.
+    await user.click(screen.getByRole("button", { name: "Seed First" }));
+    expect(screen.getByRole("button", { name: "Save seeding" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
+  });
+
   it("creates an Eval Plan from an EDD board deduping same-folder branches, keeping distinct folders, excluding disconnected repos, or as a blank draft", async () => {
     const user = userEvent.setup();
     const sameFolderOtherBranchRepo = {
