@@ -31,4 +31,18 @@ describe("task section layout", () => {
     expect(css).not.toMatch(/\.runTable td:last-child a\b/);
     expect(css).toMatch(/\.traceLink\s*\{[^}]*width: 29px/);
   });
+
+  it("keeps every task-section font size at 11px or larger", () => {
+    const sizes = [
+      ...[...css.matchAll(/font-size:\s*([\d.]+)px/g)].map((match) => Number(match[1])),
+      ...[...css.matchAll(/font:\s*(?:[^;]*?\s)?([\d.]+)px(?:\/[\d.]+)?\s+var\(--font-/g)].map((match) => Number(match[1])),
+    ];
+    expect(sizes.length).toBeGreaterThan(0);
+    expect(Math.min(...sizes)).toBeGreaterThanOrEqual(11);
+  });
+
+  it("keeps hover states and loading skeletons flat without hover lift or shimmer gradients", () => {
+    expect(css).not.toMatch(/translateY\(/);
+    expect(css).not.toMatch(/linear-gradient\(/);
+  });
 });

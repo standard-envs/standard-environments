@@ -26,4 +26,29 @@ describe("TurnView", () => {
     expect(screen.getByRole("button", { name: "Needs work" })).toBeInTheDocument();
     expect(screen.queryByText(/Sources/)).not.toBeInTheDocument();
   });
+
+  it("shows Useful and Needs work outside collapsed Sources beneath an assistant answer", () => {
+    const onFeedback = vi.fn();
+    render(<TurnView turn={{ ...turn, evidence: [{ path: "trials/t1.json" }] }} onFeedback={onFeedback} />);
+
+    const sources = screen.getByText("Sources · 1").closest("details")!;
+    expect(sources.open).toBe(false);
+    const useful = screen.getByRole("button", { name: "Useful" });
+    const needsWork = screen.getByRole("button", { name: "Needs work" });
+    expect(useful.closest("details")).toBeNull();
+    expect(needsWork.closest("details")).toBeNull();
+
+    useful.click();
+    needsWork.click();
+    expect(onFeedback).toHaveBeenNthCalledWith(1, "positive");
+    expect(onFeedback).toHaveBeenNthCalledWith(2, "negative");
+  });
+
+  it("hides sources and feedback while an assistant turn is still running", () => {
+    render(<TurnView turn={{ ...turn, status: "running", evidence: [{ path: "trials/t1.json" }] }} onFeedback={vi.fn()} />);
+
+    expect(screen.queryByText(/Sources/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Useful" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Needs work" })).not.toBeInTheDocument();
+  });
 });

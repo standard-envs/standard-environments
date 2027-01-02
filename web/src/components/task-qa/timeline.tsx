@@ -66,8 +66,8 @@ export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }
   const running = ["queued", "running"].includes(turn.status);
   const feedback = (
     <div className={styles.turnActions}>
-      <button className="button-secondary" aria-pressed={turn.feedback === "positive"} onClick={() => onFeedback("positive")}>Useful</button>
-      <button className="button-secondary" aria-pressed={turn.feedback === "negative"} onClick={() => onFeedback("negative")}>Needs work</button>
+      <button type="button" className="button-secondary" aria-pressed={turn.feedback === "positive"} onClick={() => onFeedback("positive")}>Useful</button>
+      <button type="button" className="button-secondary" aria-pressed={turn.feedback === "negative"} onClick={() => onFeedback("negative")}>Needs work</button>
     </div>
   );
   return (
@@ -79,26 +79,30 @@ export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }
       <div className={styles.assistantMessage} aria-busy={running || undefined}>
         <div className={`${styles.agentRole} mb-1 text-xs`}>{title}</div>
         <MarkdownText text={answerText(turn, sources)} />
-        {running ? null : !sources ? feedback : (
-          <details className={styles.sources}>
-            <summary>Sources · {turn.evidence.length}</summary>
-            <div className="space-y-2 py-2">
-              <p>Evidence revision {turn.context_revision} · {turn.status}</p>
-              {turn.evidence.map((source, index) => (
-                <div key={index}>
-                  {typeof source.url === "string" ? (
-                    <Link className="text-accent underline underline-offset-2" href={source.url}>
-                      {String(source.path ?? source.group_id ?? "Source")}
-                    </Link>
-                  ) : String(source.path ?? "Source")}{" "}
-                  {typeof source.digest === "string" ? <code title={source.digest}>{source.digest.slice(0, 20)}…</code> : null}
-                  {source.step_ids ? <span> · steps {String(source.step_ids)}</span> : null}
+        {running ? null : (
+          <>
+            {sources ? (
+              <details className={styles.sources}>
+                <summary>Sources · {turn.evidence.length}</summary>
+                <div className="space-y-2 py-2">
+                  <p>Evidence revision {turn.context_revision} · {turn.status}</p>
+                  {turn.evidence.map((source, index) => (
+                    <div key={index}>
+                      {typeof source.url === "string" ? (
+                        <Link className="text-accent underline underline-offset-2" href={source.url}>
+                          {String(source.path ?? source.group_id ?? "Source")}
+                        </Link>
+                      ) : String(source.path ?? "Source")}{" "}
+                      {typeof source.digest === "string" ? <code title={source.digest}>{source.digest.slice(0, 20)}…</code> : null}
+                      {source.step_ids ? <span> · steps {String(source.step_ids)}</span> : null}
+                    </div>
+                  ))}
+                  <pre className="overflow-auto">{JSON.stringify(turn.usage, null, 2)}</pre>
                 </div>
-              ))}
-              <pre className="overflow-auto">{JSON.stringify(turn.usage, null, 2)}</pre>
-              {feedback}
-            </div>
-          </details>
+              </details>
+            ) : null}
+            {feedback}
+          </>
         )}
       </div>
     </div>

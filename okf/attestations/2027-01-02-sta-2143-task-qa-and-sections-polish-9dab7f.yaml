@@ -1,0 +1,35 @@
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/sta-2143-task-qa-and-sections-polish"
+  at: "2027-01-02T02:31:55.128818Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/task-qa.md:225-250 against web/src/components/task-qa/timeline.tsx:66-103 and verified timeline.test.tsx covers collapsed Sources with visible feedback buttons; rest of note was not re-read."
+  details: "Updated line 238 to record that Useful and Needs work feedback buttons sit directly beneath assistant answers outside the collapsed Sources disclosure."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent7/sta-2143-task-qa-and-sections-polish"
+  at: "2027-01-02T02:32:17.274402Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/architectures/ui-lab-consoles.md for task-sections, bundleStrip, loadingRows, shimmer, translateY, and font-size; only line 404 names components/task-sections, and layout-frames.test.ts plus task-sections-layout.test.ts pass; rest of note was not re-read."
+  details: "Raised micro-typography and removed hover lift and gradient shimmer in task-sections.module.css; no documented layout or console behavior changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent7/sta-2143-task-qa-and-sections-polish"
+  at: "2027-01-02T02:32:40.490466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read benchmark-builder.md (lines 1-328) and task-qa-comparisons.md (lines 1-54) in full and searched both for Sources, Useful, Needs work, Panel width, and drawer offset; neither documents those UI controls."
+  details: "Dependency-only stamp after updating okf/architectures/task-qa.md:238 for Task QA feedback button placement."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent7/sta-2143-task-qa-and-sections-polish"
+  at: "2027-01-02T02:32:40.490466Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read benchmark-builder.md (lines 1-328) and task-qa-comparisons.md (lines 1-54) in full and searched both for Sources, Useful, Needs work, Panel width, and drawer offset; neither documents those UI controls."
+  details: "Dependency-only stamp after updating okf/architectures/task-qa.md:238 for Task QA feedback button placement."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/sta-2143-task-qa-and-sections-polish"
+  at: "2027-01-02T06:07:47.751851Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md:614-620 and services/api/src/ge_api/docs_seed/benchmarks.json:54-60 against web/src/components/task-qa/workspace.tsx:99-128,314-366 and timeline.tsx:66-107; verified test_docs_seed_content.py (130 passed) and docs-context.test.tsx (1 passed); rest of note was not re-read."
+  details: "Documented benchmarks-task-qa-controls (STA-2143) in benchmarks.json and okf/architectures/docs-authoring.md:616."

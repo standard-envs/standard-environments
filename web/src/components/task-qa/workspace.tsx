@@ -1,8 +1,9 @@
 "use client";
 
+import { Button as HeroButton, Popover } from "@heroui/react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { qaRequest, qaContextRequest, qaEvidenceGroups, qaEvidenceSelection, type QaContext, type QaEvidenceSelection, type QaIssueStart, type QaSession } from "@/data/task-qa-client";
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
@@ -20,7 +21,8 @@ import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection"
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { useGroupingChoice } from "@/components/leaderboard-model-groups";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { restoreVisibleFocus } from "@/lib/modal-focus";
 import { useMarkContent } from "@/lib/page-reads";
 
 const emptyContext: QaContext = {
@@ -89,6 +91,43 @@ export function TaskQaWorkspace({
   const [open, setOpen] = useState(inline);
   const [expanded, setExpanded] = useState(false);
   const [width, setWidth] = useState(520);
+  const [widthOpen, setWidthOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const restoreFocus = useRef(false);
+
+  /** Close the floating drawer and return keyboard focus to its trigger. */
+  function closeDrawer() {
+    setWidthOpen(false);
+    restoreFocus.current = true;
+    setOpen(false);
+  }
+
+  /** Handle Escape inside the floating drawer without discarding text drafts or skipping open disclosures. */
+  function handleFloatingKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== "Escape" || widthOpen || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.target instanceof HTMLElement) {
+      if (event.target.matches('textarea, input:not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]), [contenteditable="true"]')) return;
+      const openDetails = event.target.closest("details[open]");
+      if (openDetails) {
+        event.stopPropagation();
+        openDetails.removeAttribute("open");
+        openDetails.querySelector<HTMLElement>(":scope > summary")?.focus();
+        return;
+      }
+    }
+    event.stopPropagation();
+    closeDrawer();
+  }
+
+  useEffect(/** Move focus into the floating drawer on open and restore trigger focus on close. */ () => {
+    if (inline) return;
+    if (open) drawerRef.current?.focus();
+    else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      restoreVisibleFocus(triggerRef.current);
+    }
+  }, [inline, open]);
   const [sessionId, setSessionId] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     try {
@@ -264,23 +303,29 @@ export function TaskQaWorkspace({
   return (
     <>
       {!inline ? (
-        <button
+        <Button
+          ref={triggerRef}
           type="button"
-          className="button-primary fixed bottom-5 right-5 z-30 shadow-lg"
+          variant="primary"
+          className="fixed bottom-5 right-5 z-30 shadow-lg"
           onClick={() => {
             setOpen(true);
             onOpen?.();
           }}
         >
           {title}
-        </button>
+        </Button>
       ) : null}
       {open ? (
         <aside
+          ref={drawerRef}
+          role={inline ? undefined : "dialog"}
           aria-label={title}
+          tabIndex={inline ? undefined : -1}
+          onKeyDown={inline ? undefined : handleFloatingKeyDown}
           className={inline
             ? "flex h-full min-h-0 w-full flex-col bg-panel"
-            : "fixed bottom-0 right-0 top-14 z-40 flex max-w-full flex-col border-l border-border-soft bg-panel shadow-2xl"}
+            : "fixed bottom-0 right-0 top-12 z-40 flex max-w-full flex-col border-l border-border-soft bg-panel shadow-2xl outline-none md:top-0"}
           style={inline ? undefined : {
             width: expanded ? "min(1100px, 100vw)" : `min(${width}px, 100vw)`,
           }}
@@ -291,32 +336,49 @@ export function TaskQaWorkspace({
             </strong>
             {!inline ? (
               <>
-                <button
-                  className="button-secondary"
+                <Popover isOpen={widthOpen} onOpenChange={setWidthOpen}>
+                  <HeroButton
+                    variant="tertiary"
+                    className={`${buttonVariants({ variant: "default" })} md:h-7 data-[pressed=true]:scale-100`}
+                  >
+                    Width
+                  </HeroButton>
+                  <Popover.Content placement="bottom end" offset={6} className="w-60 rounded-xl border border-border bg-panel p-3 text-text shadow-overlay">
+                    <Popover.Dialog aria-label="Panel width settings" className="outline-none">
+                      <label className="flex flex-col gap-2 text-xs text-muted">
+                        <span className="flex items-center justify-between gap-2 font-medium text-text">
+                          <span>Panel width</span>
+                          <span className="font-mono tabular-nums text-muted">{expanded ? "Expanded" : `${width}px`}</span>
+                        </span>
+                        <input
+                          aria-label="Panel width"
+                          type="range"
+                          min={360}
+                          max={1000}
+                          step={20}
+                          value={width}
+                          onChange={(event) => setWidth(Number(event.target.value))}
+                          disabled={expanded}
+                        />
+                      </label>
+                    </Popover.Dialog>
+                  </Popover.Content>
+                </Popover>
+                <Button
+                  type="button"
+                  variant="default"
                   onClick={() => setExpanded(!expanded)}
                 >
                   {expanded ? "Collapse" : "Expand"}
-                </button>
-                <button
-                  className="button-secondary"
+                </Button>
+                <Button
+                  type="button"
+                  variant="default"
                   aria-label={`Close ${title}`}
-                  onClick={() => setOpen(false)}
+                  onClick={closeDrawer}
                 >
                   Close
-                </button>
-                <label className="flex w-full items-center gap-2 text-xs">
-                  Panel width
-                  <input
-                    aria-label="Panel width"
-                    type="range"
-                    min={360}
-                    max={1000}
-                    step={20}
-                    value={width}
-                    onChange={(event) => setWidth(Number(event.target.value))}
-                    disabled={expanded}
-                  />
-                </label>
+                </Button>
               </>
             ) : null}
             <select
@@ -334,23 +396,25 @@ export function TaskQaWorkspace({
               ))}
             </select>
             {history.hasNextPage ? (
-              <button
-                className="button-secondary"
+              <Button
+                type="button"
+                variant="default"
                 disabled={history.isFetchingNextPage}
                 onClick={() => void history.fetchNextPage()}
               >
                 {history.isFetchingNextPage ? "Loading older conversations…" : "Load older conversations"}
-              </button>
+              </Button>
             ) : null}
-            <button
-              className="button-secondary"
+            <Button
+              type="button"
+              variant="default"
               // An unresolved handoff opens the start panel, which says why and offers to start without it.
               // A blocked start opens the start panel too, which says what is in the way.
               onClick={() => analyzeUnavailable || blocked ? select(null) : void create()}
               disabled={creating || tasksUnavailable || Boolean(precreate) || groupingPending}
             >
               New
-            </button>
+            </Button>
             <div ref={setHeaderSlot} className="contents" />
           </header>
           {error || history.error ? (
@@ -361,7 +425,7 @@ export function TaskQaWorkspace({
           {contextNotice ? <p role="status" className="shrink-0 p-3 text-sm text-muted">{contextNotice}</p> : null}
           {tasksUnavailable ? availableTasksError ? <p role="alert" className="p-3 text-sm text-err">
             Could not load benchmark tasks: {availableTasksError}{" "}
-            <button type="button" onClick={onRetryAvailableTasks}>Retry benchmark tasks</button>
+            <Button type="button" variant="default" size="sm" className="ml-2" onClick={onRetryAvailableTasks}>Retry benchmark tasks</Button>
           </p> : <p role="status" className="p-3 text-sm">Loading benchmark tasks…</p> : null}
           {precreate && benchmarkId ? <section aria-label="Choose conversation evidence" className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-sm">
             <h2 className="font-semibold">Choose conversation evidence</h2>
@@ -373,8 +437,8 @@ export function TaskQaWorkspace({
               } : current)} />
             </fieldset>
             <div className="flex gap-2">
-              <button type="button" className="button-primary" disabled={creating || tasksUnavailable || !precreateValid} onClick={() => void create()}>Create conversation</button>
-              <button type="button" className="button-secondary" disabled={creating} onClick={() => setPrecreate(null)}>Cancel</button>
+              <Button type="button" variant="primary" disabled={creating || tasksUnavailable || !precreateValid} onClick={() => void create()}>Create conversation</Button>
+              <Button type="button" variant="default" disabled={creating} onClick={() => setPrecreate(null)}>Cancel</Button>
             </div>
           </section> : issuePending && !blocked ? (
             <IssueStart
@@ -432,20 +496,21 @@ export function TaskQaWorkspace({
                 {analyze.error ? <div role="alert" className="space-y-2">
                   <p>{analyze.error.message}</p>
                   <div className="flex flex-wrap gap-2">
-                    <button className="button-secondary" disabled={creating} onClick={() => void analyze.refetch()}>Retry Analyze selection</button>
-                    <button className="button-secondary" disabled={creating || tasksUnavailable || groupingPending} onClick={() => {
+                    <Button type="button" variant="default" disabled={creating} onClick={() => void analyze.refetch()}>Retry Analyze selection</Button>
+                    <Button type="button" variant="default" disabled={creating || tasksUnavailable || groupingPending} onClick={() => {
                       if (benchmarkId) forgetQaAnalyzeSelection(identity.userId, benchmarkId);
                       void create({ withoutAnalyze: true });
-                    }}>Start without Analyze selection</button>
+                    }}>Start without Analyze selection</Button>
                   </div>
                 </div> : null}
-                <button
-                  className="button-primary"
+                <Button
+                  type="button"
+                  variant="primary"
                   disabled={creating || analyzeUnavailable || tasksUnavailable || groupingPending}
                   onClick={() => void create()}
                 >
                   Start conversation
-                </button>
+                </Button>
                 </>}
               </div>
             </div>
