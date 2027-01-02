@@ -261,6 +261,7 @@ def service_url() -> str:
     except ValueError:
         raise AdapterError("POME_LINEAR_URL is not a valid URL") from None
     # urllib decodes %2E in a host, so an escaped name would pass the check below.
+    # Review, shown invalid: "Unicode dots pass too". setting() refuses non-ASCII.
     if parts.scheme not in ("http", "https") or not host or set("@%") & {*parts.netloc}:
         raise AdapterError("POME_LINEAR_URL must look like http://host:port")
     if f".{host}".endswith(f".{PRODUCTION_HOST}"):
@@ -360,14 +361,24 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return tool_text("The Linear service sent an unexpected reply", error=True)
 
 
+def object_field(fields: dict[str, Any], key: str) -> dict[str, Any] | None:
+    """An optional object: absent or null is empty, and a wrong type is None."""
+    value = fields.get(key)
+    if value is None:
+        return {}
+    return value if isinstance(value, dict) else None
+
+
 def dispatch(message: Any) -> dict[str, Any] | None:
     """Answer one JSON-RPC message; a notification gets no answer."""
     if not isinstance(message, dict) or not isinstance(message.get("method"), str):
         return failure(None, -32600, "Invalid Request")
-    if (request_id := message.get("id")) is None:
+    if "id" not in message:
         return None
-    method, params = message["method"], message.get("params") or {}
-    if not isinstance(params, dict):
+    method, request_id = message["method"], message["id"]
+    if request_id is None:
+        return failure(None, -32600, "id must not be null")
+    if (params := object_field(message, "params")) is None:
         return failure(request_id, -32602, "params must be an object")
     if method == "initialize":
         asked = params.get("protocolVersion")
@@ -381,10 +392,10 @@ def dispatch(message: Any) -> dict[str, Any] | None:
     elif method == "tools/list":
         result = {"tools": [tool.listing() for tool in TOOLS]}
     elif method == "tools/call":
-        name, arguments = params.get("name"), params.get("arguments") or {}
+        name = params.get("name")
         if not isinstance(name, str) or name not in TOOL_NAMES:
             return failure(request_id, -32602, "Unknown tool")
-        if not isinstance(arguments, dict):
+        if (arguments := object_field(params, "arguments")) is None:
             return failure(request_id, -32602, "arguments must be an object")
         result = call_tool(name, arguments)
     else:

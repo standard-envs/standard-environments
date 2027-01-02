@@ -230,6 +230,7 @@ def test_token_no_header_can_carry_is_refused_without_printing_it(server, monkey
         "https://api.linear.app/graphql",
         "https://MCP.Linear.App.",
         "https://api.linear%2Eapp",
+        "http://mcp.linear\uff0eapp:3337",
         "http://private-value@pome-linear:3337",
         "ftp://pome-linear:3337",
         "pome-linear:3337",
@@ -321,11 +322,49 @@ def test_stdio_lists_every_tool_offline_with_no_settings():
     assert codes == [-32602, -32601, -32700]
 
 
+ABSENT = object()
+
+
+@pytest.mark.parametrize("field", ["params", "arguments"])
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [(ABSENT, True), (None, True), ({}, True)]
+    + [(wrong, False) for wrong in ([], False, "", 0, [1], "x")],
+)
+def test_absent_or_null_is_empty_and_a_wrong_type_is_refused(
+    server, monkeypatch, field, value, accepted
+):
+    """Only a missing or null object field means empty, as Pome reads arguments."""
+    pome = Pome()
+    monkeypatch.setattr(server, "OPENER", pome)
+    given = {} if value is ABSENT else {field: value}
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", **given}
+    if field == "arguments":
+        params = {"name": "list_teams", **given}
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+    answer = server.dispatch(request)
+    if accepted:
+        assert "result" in answer
+        assert pome.sent("list_teams") == ([{}] if field == "arguments" else [])
+    else:
+        assert answer["error"]["code"] == -32602
+        assert pome.requests == []
+
+
+def test_a_null_id_is_an_invalid_request_and_an_absent_one_a_notification(server):
+    """A caller that sent an id of null is told so instead of waiting."""
+    request = {"jsonrpc": "2.0", "method": "tools/list"}
+    assert server.dispatch(request) is None
+    assert server.dispatch(request | {"id": None})["error"]["code"] == -32600
+    assert "result" in server.dispatch(request | {"id": 0})
+
+
 def test_package_passes_the_catalogue_scan_and_describes_itself():
     """The push path accepts the folder and ingest reads its tools and licence."""
     files = local_files(PACKAGE)
     assert {"LICENSE", ".env.example", "README.md", "component.toml"} <= files.keys()
     scan_source(files)
+    assert files["LICENSE"] == (ROOT / "cli/LICENSE").read_bytes()
     assert unpack(pack(files)) == files
     described = describe(files)
     assert set(described.tool_names) == TOOLS

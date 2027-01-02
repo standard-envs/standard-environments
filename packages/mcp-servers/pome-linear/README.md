@@ -13,13 +13,16 @@ page by page: with no match among 5,000 long issues it took 11 seconds.
 Pome needs Node 24 or later and keeps its data in SQLite. PostgreSQL is not required.
 npm marks the package deprecated ("Internal to @pome-sh/cli"); version 0.3.3 still installs.
 
+Make two secrets first, new ones for each trial:
+
 ```sh
+export TWIN_ADMIN_TOKEN="$(openssl rand -hex 32)" TWIN_AUTH_SECRET="$(openssl rand -hex 32)"
 cd backing-service
 npm ci --ignore-scripts
 LINEAR_TWIN_HOST=0.0.0.0 LINEAR_TWIN_DB=:memory: LINEAR_TWIN_NO_SEED=1 npm start
 ```
 
-Set two secrets for the service, new ones for each trial, and keep them from the agents:
+Keep both out of the agents' environment; `seed_reset.py` needs the first.
 
 - `TWIN_ADMIN_TOKEN` guards reset and seed. Without it, any process on the same host can use them.
 - `TWIN_AUTH_SECRET` signs Pome's own tokens. Without it, a service on loopback uses a
@@ -89,3 +92,9 @@ se mcp push . --name pome-linear --group isolated --language python --transport 
   --version-or-pin 0.3.3 --tool-count 22 --needs-credentials
 se mcp pull isolated-pome-linear pome-linear
 ```
+
+## Licence
+
+Apache-2.0; see `LICENSE`. Tool names, descriptions and input schemas in `server.py` follow
+[`@pome-sh/twin-linear`](https://github.com/pome-sh/digital-twins) 0.3.3, also Apache-2.0,
+with the `project` input added.
