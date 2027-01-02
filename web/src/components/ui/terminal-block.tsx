@@ -1,8 +1,7 @@
 import type { ExtraProps } from "react-markdown";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-
-const SHELL_LANGUAGES = new Set(["bash", "sh", "shell", "zsh", "console"]);
+import { codeLanguageMetadata } from "@/lib/code-language-metadata";
 
 const TERMINAL = "overflow-x-auto rounded-lg border border-border bg-bg px-3 py-2 font-mono text-[12px] text-text";
 
@@ -24,7 +23,7 @@ export function isTerminalFence(node: ExtraProps["node"]): boolean {
   if (!child || child.type !== "element") return false;
   const classes = child.properties.className;
   if (!Array.isArray(classes)) return false;
-  return classes.some((name) => typeof name === "string" && name.startsWith("language-") && SHELL_LANGUAGES.has(name.slice(9)));
+  return classes.some((name) => typeof name === "string" && name.startsWith("language-") && codeLanguageMetadata(name.slice(9))?.chrome === "terminal");
 }
 
 /** Render a recognized shell fence without modifying its original code contents. */
