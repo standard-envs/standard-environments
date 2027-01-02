@@ -1980,6 +1980,199 @@ async def _pack_uploader(
     return principal.user_id
 
 
+_PackUploader = Annotated[str, Depends(_pack_uploader)]
+_PACK_UPLOADS = "/eval-artifacts/state-packs/{pack_id}/uploads"
+_PACK_UPLOAD_UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+_PackUploadId = Annotated[str, Path(pattern=_PACK_UPLOAD_UUID)]
+_PackUploadRequestId = Annotated[str, Query(pattern=_PACK_UPLOAD_UUID)]
+# STA-2133 (2027-01-02): match the companion's 413 metadata boundary.
+_PACK_UPLOAD_BYTES = 1024**2
+_PACK_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: {"description": "Sign-in required"},
+    403: {"description": "Requires a session or personal key with push access"},
+    404: {"description": "State Pack upload not found, or refinement is not set up"},
+    409: {
+        "description": "Upload conflict, expiry or missing blobs",
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "required": ["detail"],
+                    "properties": {
+                        "detail": {
+                            "oneOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "required": ["error", "needed"],
+                                    "properties": {
+                                        "error": {"const": "upload_incomplete"},
+                                        "needed": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "required": ["sha256", "bytes"],
+                                                "properties": {
+                                                    "sha256": {
+                                                        "type": "string",
+                                                        "pattern": _REVISION_PATTERN,
+                                                    },
+                                                    "bytes": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            ]
+                        }
+                    },
+                }
+            }
+        },
+    },
+    413: {"description": "Upload JSON exceeds 1 MiB"},
+    422: {"description": "Invalid upload request"},
+    503: {"description": "Refinement or storage unavailable"},
+}
+
+
+def _pack_upload_json(field: str | None = None) -> dict[str, Any]:
+    """Document control JSON without decoding it in the app."""
+    schema: dict[str, Any] = {"type": "object"}
+    if field:
+        pattern = _REVISION_PATTERN if field == "sha256" else _PACK_UPLOAD_UUID
+        schema.update(
+            properties={field: {"type": "string", "pattern": pattern}},
+            required=[field],
+            additionalProperties=False,
+        )
+    return {
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": schema}},
+        }
+    }
+
+
+async def _pack_upload_body(request: Request, response: Response) -> bytes:
+    """Read bounded control JSON without collapsing duplicate keys."""
+    response.headers["Cache-Control"] = "no-store"
+    media = request.headers.get("content-type", "").partition(";")[0].strip()
+    if media.lower() != "application/json":
+        raise HTTPException(422, "bad_request")
+    for value in request.headers.getlist("content-length"):
+        if not value.isascii() or not value.isdecimal():
+            raise HTTPException(422, "bad_request")
+        digits = value.lstrip("0")
+        if (
+            len(digits) > len(str(_PACK_UPLOAD_BYTES))
+            or int(digits or "0") > _PACK_UPLOAD_BYTES
+        ):
+            raise HTTPException(413, "archive_too_large")
+    body = bytearray()
+    try:
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > _PACK_UPLOAD_BYTES:
+                raise HTTPException(413, "archive_too_large")
+            body.extend(chunk)
+    except ClientDisconnect:
+        raise HTTPException(422, "bad_request") from None
+    return bytes(body)
+
+
+@router.post(
+    _PACK_UPLOADS, responses=_PACK_UPLOAD_RESPONSES, openapi_extra=_pack_upload_json()
+)
+async def open_state_pack_upload(
+    request: Request,
+    response: Response,
+    user_id: _PackUploader,
+    refinement: Refinement,
+    pack_id: ArtifactId,
+    request_id: _PackUploadRequestId,
+) -> dict[str, Any]:
+    """Open or recover an upload using the original State Pack manifest."""
+    return await refinement.write_pack_upload(
+        _own(user_id),
+        f"/v1/eval-artifacts/state-packs/{pack_id}/uploads?request_id={request_id}",
+        await _pack_upload_body(request, response),
+    )
+
+
+@router.post(
+    _PACK_UPLOADS + "/{upload_id}/target",
+    responses=_PACK_UPLOAD_RESPONSES,
+    openapi_extra=_pack_upload_json("sha256"),
+)
+async def state_pack_upload_target(
+    request: Request,
+    response: Response,
+    user_id: _PackUploader,
+    refinement: Refinement,
+    pack_id: ArtifactId,
+    upload_id: _PackUploadId,
+    request_id: _PackUploadRequestId,
+) -> dict[str, Any]:
+    """Request a short-lived PUT for a missing digest."""
+    return await refinement.write_pack_upload(
+        _own(user_id),
+        f"/v1/eval-artifacts/state-packs/{pack_id}/uploads/{upload_id}/target?request_id={request_id}",
+        await _pack_upload_body(request, response),
+    )
+
+
+@router.post(
+    _PACK_UPLOADS + "/{upload_id}/finalize",
+    responses=_PACK_UPLOAD_RESPONSES,
+    openapi_extra=_pack_upload_json("request_id"),
+)
+async def finalize_state_pack_upload(
+    request: Request,
+    response: Response,
+    user_id: _PackUploader,
+    session: DbSession,
+    refinement: Refinement,
+    pack_id: ArtifactId,
+    upload_id: _PackUploadId,
+) -> dict[str, Any]:
+    """Commit verified State Pack files or return the existing receipt."""
+
+    async def tell() -> None:
+        """Refresh the owner's eval pages after commit or an ambiguous outcome."""
+        await _tell_eval_pages(session, user_id)
+
+    return await refinement.write_pack_upload(
+        _own(user_id),
+        f"/v1/eval-artifacts/state-packs/{pack_id}/uploads/{upload_id}/finalize",
+        await _pack_upload_body(request, response),
+        changed=tell,
+    )
+
+
+@router.post(
+    _PACK_UPLOADS + "/{upload_id}/cancel",
+    responses=_PACK_UPLOAD_RESPONSES,
+    openapi_extra=_pack_upload_json("request_id"),
+)
+async def cancel_state_pack_upload(
+    request: Request,
+    response: Response,
+    user_id: _PackUploader,
+    refinement: Refinement,
+    pack_id: ArtifactId,
+    upload_id: _PackUploadId,
+) -> dict[str, Any]:
+    """Cancel staged uploads or return the receipt if publication won."""
+    return await refinement.write_pack_upload(
+        _own(user_id),
+        f"/v1/eval-artifacts/state-packs/{pack_id}/uploads/{upload_id}/cancel",
+        await _pack_upload_body(request, response),
+    )
+
+
 async def _pack_chunks(
     request: Request, label: str, too_large: str
 ) -> AsyncIterator[bytes]:
@@ -2264,6 +2457,12 @@ async def get_refinement_eval_target(
     )
 
 
+async def _tell_eval_pages(session: DbSession, user_id: str) -> None:
+    """Commit the notice for the caller's eval pages, which is when it goes out."""
+    await notify_refinement(session, evals_of=user_id)
+    await session.commit()
+
+
 async def _eval_press(
     user_id: str,
     session: DbSession,
@@ -2281,11 +2480,10 @@ async def _eval_press(
     told = False
 
     async def tell(_rounds: list[str]) -> None:
-        """Commit the notice for the caller's eval pages, which is when it goes out."""
+        """Send the notice and remember that the service asked for it."""
         nonlocal told
         told = True
-        await notify_refinement(session, evals_of=user_id)
-        await session.commit()
+        await _tell_eval_pages(session, user_id)
 
     document = await refinement.write(
         user_id,

@@ -994,6 +994,31 @@ workflows. Send a query UUID `request_id` and a raw `application/gzip` tar.
 The bridge and API stop uploads over 16 MiB with 413. Invalid IDs, UUIDs or
 media types give 422. Retry with the same UUID and bytes after a lost response.
 
+Direct State Pack uploads use the same sign-in, API key and owner rules.
+Send `POST /refinement/eval-artifacts/state-packs/{pack_id}/uploads?request_id=<UUID>`
+with the original UTF-8 `state-pack.json` as `application/json`. The bridge and
+API read at most 1 MiB of control JSON. The service checks the original bytes,
+including duplicate keys, and returns the upload ID, expiry, revision and
+needed digest and size pairs, or a saved receipt on replay.
+
+For each needed digest, send `{sha256}` to
+`POST .../uploads/{upload_id}/target?request_id=<UUID>`. The response uses
+`Cache-Control: no-store` and carries the signed URL, method and required headers.
+PUT the file straight to the returned Cloud Storage URL. Then send `{request_id}`
+to `POST .../uploads/{upload_id}/finalize` for a revision-pinned receipt, or
+to `POST .../uploads/{upload_id}/cancel` to stop. Use canonical lowercase
+hyphenated UUIDs and reuse both IDs after a lost reply.
+
+Look in `detail` for `request_conflict`, `artifact_conflict`, `artifact_unavailable`,
+`artifact_in_use` or `upload_expired` on 409. OpenAPI describes the string
+and structured `detail` forms for the four controls. For `upload_incomplete`,
+`detail.error` names the code and `detail.needed` lists the digest and size
+pairs to retarget. Use a new request ID after expiry. Oversized JSON gets 413,
+invalid input gets 422 and an unavailable service or signer gets 503. A newly
+committed finalize sends an [eval notice](live-events.md) for the owner.
+An ambiguous finalize also refreshes the library so the owner can see a commit
+whose reply was lost. Receipt replays, open, target and cancel are quiet.
+
 `POST /refinement/eval-artifacts/state-items/{item_id}/save` takes the same UUID
 query, media type and 16 MiB compressed limit. It requires a signed-in browser
 session and returns 403 to API keys. The app uses the acting owner claim and

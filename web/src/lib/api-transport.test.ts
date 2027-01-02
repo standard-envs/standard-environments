@@ -5,6 +5,7 @@ import {
   forwardApiKeyRequest,
   forwardAuthenticatedRequest,
   forwardDevHeaderRequest,
+  isUploadRoute,
   presentedApiKey,
   resetEventStreamShutdownForTest,
 } from "./api-transport";
@@ -923,6 +924,126 @@ describe("API-key bridge (TM-01)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("direct State Pack upload controls", () => {
+  const open = ["refinement", "eval-artifacts", "state-packs", "demo.v1", "uploads"];
+  const target = [...open, "736b9321-fef3-47dd-ba25-9458fbc2c6be", "target"];
+  const signed = "https://storage.googleapis.com/b/staged?X-Goog-Signature=fixture";
+
+  afterEach(() => {
+    resetEventStreamShutdownForTest();
+    vi.restoreAllMocks();
+  });
+
+  it.each([forwardAuthenticatedRequest, forwardDevHeaderRequest, forwardApiKeyRequest])(
+    "counts raw JSON under each credential and reserves no payload route",
+    async (forward) => {
+      const limit = 1024 ** 2;
+      const raw = '{"id":"demo.v1","id":"duplicate"}'.padEnd(limit);
+      const query = "?request_id=bba9f96b-e6d5-4a14-a964-79146021af22";
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+        const body = await new Response(init?.body).text();
+        return Response.json({ same: body === raw });
+      });
+      /** Build an open request with the same raw body handling as a client upload. */
+      function send(body: string, size?: number) {
+        return forward(new Request(`https://ge.test/api/ge/${open.join("/")}${query}`, {
+          method: "POST",
+          headers: {
+            origin: configuration.origin,
+            "content-type": "application/json",
+            ...(size === undefined ? {} : { "content-length": String(size) }),
+          },
+          body,
+        }), open, configuration, "test-credential", fetcher);
+      }
+      expect(await (await send(raw)).json()).toEqual({ same: true });
+      expect(String(fetcher.mock.calls[0][0])).toBe(`${configuration.upstream}/${open.join("/")}${query}`);
+      expect((await send(raw, limit + 1)).status).toBe(413);
+      expect((await send(raw + " ")).status).toBe(413);
+      expect(isUploadRoute(open)).toBe(false);
+      expect(isUploadRoute(target)).toBe(false);
+      expect(isUploadRoute([...target.slice(0, -1), "files", "0"])).toBe(false);
+    },
+  );
+
+  it("returns the signed target only in an uncacheable JSON response", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({ method: "PUT", url: signed }, { headers: { "Cache-Control": "public" } }),
+    );
+    const reply = await forwardAuthenticatedRequest(new Request(`https://ge.test/api/ge/${target.join("/")}`, {
+      method: "POST",
+      headers: { origin: configuration.origin, "content-type": "application/json" },
+      body: JSON.stringify({ sha256: "a".repeat(64) }),
+    }), target, configuration, "session-token", fetcher);
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("cache-control")).toBe("no-store");
+    expect(await reply.json()).toEqual({ method: "PUT", url: signed });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(new URL(String(fetcher.mock.calls[0][0])).origin).toBe(configuration.upstream);
+  });
+
+  it("cancels a stalled signed target body on shutdown and returns a redacted error", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stalled = Promise.withResolvers<void>();
+    const cancel = vi.fn();
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      /** Deliver partial target JSON, then leave the next read pending. */
+      start(controller) {
+        upstream = controller;
+        controller.enqueue(new TextEncoder().encode(`{"url":"${signed}"`));
+      },
+      /** Signal that the bridge is waiting for the rest of the response. */
+      pull() { stalled.resolve(); },
+      cancel,
+    }, { highWaterMark: 0 });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      await new Response(init?.body).arrayBuffer();
+      return new Response(body, { headers: { "content-type": "application/json" } });
+    });
+    const request = new Request(`https://ge.test/api/ge/${target.join("/")}`, {
+      method: "POST",
+      headers: { origin: configuration.origin, "content-type": "application/json" },
+      body: JSON.stringify({ sha256: "a".repeat(64) }),
+    });
+    const pending = forwardAuthenticatedRequest(request, target, configuration, "session-token", fetcher);
+    try {
+      await stalled.promise;
+      closeEventStreamsForShutdown();
+      expect(cancel).toHaveBeenCalledOnce();
+      const response = await pending;
+      expect(response.status).toBe(502);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.text()).not.toContain("X-Goog-Signature");
+      expect(log.mock.calls).toEqual([["GE API bridge could not complete a State Pack upload control request"]]);
+    } finally {
+      upstream.error(new Error("End the test's simulated upstream response"));
+      await pending;
+    }
+  }, 1000);
+
+  it.each(["network", "target response"])("hides signed details on %s failure", async (stage) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      const failure = new Error(signed);
+      if (stage === "network") throw failure;
+      return new Response(new ReadableStream({
+        start(controller) { controller.error(failure); },
+      }));
+    });
+    const request = new Request(`https://ge.test/api/ge/${target.join("/")}`, {
+      method: "POST",
+      headers: { origin: configuration.origin },
+    });
+    const local = { ...configuration, upstream: "http://localhost:8001/?X-Goog-Signature=fixture" };
+    const reply = await forwardAuthenticatedRequest(request, target, local, "session-token", fetcher);
+    expect(reply.status).toBe(502);
+    expect(reply.headers.get("cache-control")).toBe("no-store");
+    expect(await reply.text()).not.toContain("X-Goog-Signature");
+    expect(log.mock.calls).toEqual([["GE API bridge could not complete a State Pack upload control request"]]);
   });
 });
 

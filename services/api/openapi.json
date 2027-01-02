@@ -59918,6 +59918,558 @@
         ]
       }
     },
+    "/refinement/eval-artifacts/state-packs/{pack_id}/uploads": {
+      "post": {
+        "description": "Open or recover an upload using the original State Pack manifest.",
+        "operationId": "openStatePackUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Pack Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Openstatepackupload",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "Requires a session or personal key with push access"
+          },
+          "404": {
+            "description": "State Pack upload not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "upload_incomplete"
+                            },
+                            "needed": {
+                              "items": {
+                                "properties": {
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "sha256",
+                                  "bytes"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "needed"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Upload conflict, expiry or missing blobs"
+          },
+          "413": {
+            "description": "Upload JSON exceeds 1 MiB"
+          },
+          "422": {
+            "description": "Invalid upload request"
+          },
+          "503": {
+            "description": "Refinement or storage unavailable"
+          }
+        },
+        "summary": "Open State Pack Upload",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-artifacts/state-packs/{pack_id}/uploads/{upload_id}/cancel": {
+      "post": {
+        "description": "Cancel staged uploads or return the receipt if publication won.",
+        "operationId": "cancelStatePackUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Pack Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "request_id": {
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancelstatepackupload",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "Requires a session or personal key with push access"
+          },
+          "404": {
+            "description": "State Pack upload not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "upload_incomplete"
+                            },
+                            "needed": {
+                              "items": {
+                                "properties": {
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "sha256",
+                                  "bytes"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "needed"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Upload conflict, expiry or missing blobs"
+          },
+          "413": {
+            "description": "Upload JSON exceeds 1 MiB"
+          },
+          "422": {
+            "description": "Invalid upload request"
+          },
+          "503": {
+            "description": "Refinement or storage unavailable"
+          }
+        },
+        "summary": "Cancel State Pack Upload",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-artifacts/state-packs/{pack_id}/uploads/{upload_id}/finalize": {
+      "post": {
+        "description": "Commit verified State Pack files or return the existing receipt.",
+        "operationId": "finalizeStatePackUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Pack Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "request_id": {
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Finalizestatepackupload",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "Requires a session or personal key with push access"
+          },
+          "404": {
+            "description": "State Pack upload not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "upload_incomplete"
+                            },
+                            "needed": {
+                              "items": {
+                                "properties": {
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "sha256",
+                                  "bytes"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "needed"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Upload conflict, expiry or missing blobs"
+          },
+          "413": {
+            "description": "Upload JSON exceeds 1 MiB"
+          },
+          "422": {
+            "description": "Invalid upload request"
+          },
+          "503": {
+            "description": "Refinement or storage unavailable"
+          }
+        },
+        "summary": "Finalize State Pack Upload",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-artifacts/state-packs/{pack_id}/uploads/{upload_id}/target": {
+      "post": {
+        "description": "Request a short-lived PUT for a missing digest.",
+        "operationId": "statePackUploadTarget",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Pack Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sha256"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Statepackuploadtarget",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "Requires a session or personal key with push access"
+          },
+          "404": {
+            "description": "State Pack upload not found, or refinement is not set up"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "const": "upload_incomplete"
+                            },
+                            "needed": {
+                              "items": {
+                                "properties": {
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "sha256",
+                                  "bytes"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "needed"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Upload conflict, expiry or missing blobs"
+          },
+          "413": {
+            "description": "Upload JSON exceeds 1 MiB"
+          },
+          "422": {
+            "description": "Invalid upload request"
+          },
+          "503": {
+            "description": "Refinement or storage unavailable"
+          }
+        },
+        "summary": "State Pack Upload Target",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/eval-artifacts/{section}/{id}": {
       "get": {
         "description": "Read the current manifest for one saved artifact.",

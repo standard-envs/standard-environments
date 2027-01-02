@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import io
 import json
+import logging
 import tarfile
 from collections.abc import AsyncIterator
 from typing import Any
@@ -20,6 +21,8 @@ from starlette.types import Message
 from test_refinement_presses import Presses
 from test_refinement_presses import world as presses
 from test_refinement_routes import (
+    AUDIENCE,
+    GOOGLES_TOKEN,
     NOW,
     OWNER,
     SERVICE_URL,
@@ -34,6 +37,7 @@ from test_workflow_archive import Body
 from ge_api import deps
 from ge_api.db.tables.identity import ApiKey
 from ge_api.routers import refinement
+from ge_api.services import refinement_service
 from ge_api.services.refinement_service import (
     NOT_ACCEPTED,
     UNAVAILABLE,
@@ -584,6 +588,12 @@ def test_write_clients_accept_conflicts_and_both_validation_forms() -> None:
 SAVE_PACK = f"{PACK}/save?request_id={REQUEST['request_id']}"
 SAVE_ITEMS = f"{ITEM}/save?request_id={REQUEST['request_id']}"
 RECEIPT = {"section": "state-packs", "id": "pack.v1", "revision": REV}
+UPLOADS = f"{PACK}/uploads"
+UPLOAD_ID = "154550c0-8bd4-488e-9def-a8815fcbd0ad"
+OPEN_UPLOAD = f"{UPLOADS}?request_id={REQUEST['request_id']}"
+TARGET_UPLOAD = f"{UPLOADS}/{UPLOAD_ID}/target?request_id={REQUEST['request_id']}"
+FINALIZE_UPLOAD = f"{UPLOADS}/{UPLOAD_ID}/finalize"
+CANCEL_UPLOAD = f"{UPLOADS}/{UPLOAD_ID}/cancel"
 
 
 def _upload_client(presses: Presses) -> httpx.AsyncClient:
@@ -673,6 +683,317 @@ async def test_save_items_streams_as_owner(presses: Presses) -> None:
         [],
     )
     assert presses.store.log == TOLD
+
+
+def test_direct_pack_openapi_describes_conflict_recovery() -> None:
+    """OpenAPI clients can read the digest and length needed to request a target."""
+    app = FastAPI()
+    app.include_router(refinement.router)
+    paths = app.openapi()["paths"]
+    base = f"{ROOT}/state-packs/{{pack_id}}/uploads"
+    for suffix in (
+        "",
+        "/{upload_id}/target",
+        "/{upload_id}/finalize",
+        "/{upload_id}/cancel",
+    ):
+        conflict = paths[base + suffix]["post"]["responses"]["409"]
+        assert "application/json" in conflict.get("content", {})
+        schema = conflict["content"]["application/json"]["schema"]
+        assert schema["required"] == ["detail"]
+        variants = schema["properties"]["detail"]["oneOf"]
+        assert {variant["type"] for variant in variants} == {"string", "object"}
+        recovery = next(variant for variant in variants if variant["type"] == "object")
+        assert set(recovery["required"]) == {"error", "needed"}
+        assert recovery["properties"]["error"]["const"] == "upload_incomplete"
+        needed = recovery["properties"]["needed"]
+        assert needed["type"] == "array"
+        assert set(needed["items"]["required"]) == {"sha256", "bytes"}
+        assert needed["items"]["properties"] == {
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "bytes": {"type": "integer", "minimum": 0},
+        }
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (OPEN_UPLOAD, {"schema": 1, "id": "pack.v1"}),
+        (TARGET_UPLOAD, {"sha256": REV}),
+        (FINALIZE_UPLOAD, REQUEST),
+        (CANCEL_UPLOAD, REQUEST),
+    ],
+)
+async def test_direct_pack_controls_refuse_workflow_keys(
+    presses: Presses, path: str, body: dict[str, Any]
+) -> None:
+    """A workflow's push key cannot operate on the owner's State Pack library."""
+    presses.store.rows.append(
+        ApiKey(
+            prefix="0123456789ac",
+            user_id=OWNER.user_id,
+            salt="salt",
+            key_hash="hash",
+            created_at=NOW,
+            workflow_id=WORKFLOW,
+        )
+    )
+    async with _upload_client(presses) as client:
+        reply = await client.post(
+            path,
+            headers={
+                "Authorization": "Bearer se_0123456789ac.test",
+                "Content-Type": "application/json",
+            },
+            json=body,
+        )
+    assert reply.status_code == 403
+    assert reply.json()["detail"] == "Use a personal API key with push access"
+
+
+async def test_direct_pack_open_keeps_raw_bytes_and_signs_the_session_owner(
+    presses: Presses,
+) -> None:
+    """Leave duplicate keys in the original metadata for the companion to reject."""
+    raw = b'{"id":"pack.v1","id":"duplicate"}'
+    manifest = raw.ljust(1024**2, b" ")
+
+    async def chunks() -> AsyncIterator[bytes]:
+        """Send exactly 1 MiB without declaring the content length."""
+        yield manifest[:40]
+        yield manifest[40:]
+
+    presses.answer = lambda _: httpx.Response(422, json={"error": "bad_request"})
+    async with _upload_client(presses) as client:
+        reply = await client.post(
+            OPEN_UPLOAD + "&owner=other",
+            content=chunks(),
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+    assert (reply.status_code, reply.json()) == (422, {"detail": "bad_request"})
+    (call,) = presses.calls
+    assert str(call.url) == SERVICE_URL + OPEN_UPLOAD.replace("/refinement/", "/v1/")
+    assert call.headers["content-type"] == "application/json"
+    assert (
+        call.headers["x-serverless-authorization"]
+        == f"Bearer {GOOGLES_TOKEN} for {AUDIENCE}"
+    )
+    assert call.content == manifest
+    claim = _claim(call)
+    assert (claim["sub"], claim["owner"], claim["may_act"], claim["workflows"]) == (
+        OWNER.user_id,
+        OWNER.user_id,
+        True,
+        [],
+    )
+    assert presses.store.log == ["call"]
+
+
+async def test_direct_pack_target_checks_personal_key_and_never_caches_url(
+    presses: Presses,
+) -> None:
+    """Only a live personal key can get the signed PUT, and it stays out of caches."""
+    row = ApiKey(
+        prefix="0123456789ab",
+        user_id=OWNER.user_id,
+        salt="salt",
+        key_hash="hash",
+        created_at=NOW,
+    )
+    presses.store.rows.append(row)
+    target = {
+        "sha256": REV,
+        "bytes": 17,
+        "method": "PUT",
+        "url": "https://storage.googleapis.com/b/staged?X-Goog-Signature=fixture",
+        "headers": {"Content-Type": "application/octet-stream"},
+        "expires_at": "2027-01-02T01:00:00Z",
+    }
+    presses.answer = lambda _: httpx.Response(
+        200, json=target, headers={"X-Refinement-Changed": "evals"}
+    )
+    async with _upload_client(presses) as client:
+        headers = {
+            "Authorization": "Bearer se_0123456789ab.test",
+            "Content-Type": "application/json",
+        }
+        reply = await client.post(TARGET_UPLOAD, json={"sha256": REV}, headers=headers)
+        assert (reply.status_code, reply.json()) == (200, target)
+        assert reply.headers["cache-control"] == "no-store"
+        row.revoked_at = NOW
+        assert (
+            await client.post(TARGET_UPLOAD, json={"sha256": REV}, headers=headers)
+        ).status_code == 403
+    (call,) = presses.calls
+    assert str(call.url) == SERVICE_URL + TARGET_UPLOAD.replace("/refinement/", "/v1/")
+    assert json.loads(call.content) == {"sha256": REV}
+    assert "authorization" not in call.headers
+    assert _claim(call)["owner"] == OWNER.user_id
+    assert TOLD[1] not in presses.store.log
+
+
+async def test_direct_pack_controls_hide_disabled_refinement(presses: Presses) -> None:
+    """An unconfigured service is hidden before claims or metadata transit."""
+    presses.settings["refinement_service_url"] = ""
+    async with _upload_client(presses) as client:
+        reply = await client.post(
+            OPEN_UPLOAD, content=b"{}", headers={"Content-Type": "application/json"}
+        )
+    assert reply.status_code == 404
+    assert presses.calls == []
+
+
+async def test_direct_pack_open_rejects_oversize_and_disconnect_before_forwarding(
+    presses: Presses,
+) -> None:
+    """A truncated upload or an oversized body must never reserve a session."""
+    block = b"x" * 1024**2
+
+    async def too_large() -> AsyncIterator[bytes]:
+        """Exceed the cap partway through a lengthless upload."""
+        yield block
+        yield b"x"
+        pytest.fail("read after reaching the upload limit")
+
+    async def disconnected() -> AsyncIterator[bytes]:
+        """Stop sending the manifest before the last chunk."""
+        yield b'{"id":'
+        raise ClientDisconnect
+
+    async with _upload_client(presses) as client:
+        json_headers = {"Content-Type": "application/json"}
+        declared = {"Content-Length": str(len(block) + 1), **json_headers}
+        cases: list[tuple[bytes | AsyncIterator[bytes], dict[str, str], int]] = [
+            (b"{}", {}, 422),
+            (b"{}", declared, 413),
+            (too_large(), json_headers, 413),
+            (disconnected(), json_headers, 422),
+        ]
+        for content, headers, expected in cases:
+            reply = await client.post(OPEN_UPLOAD, content=content, headers=headers)
+            assert reply.status_code == expected
+    assert presses.calls == []
+
+
+async def test_direct_pack_finalize_announces_commit_once_and_allows_replay(
+    presses: Presses,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wait past the ordinary deadline and refresh after a new commit."""
+    monkeypatch.setattr(refinement_service, "STEP_SECONDS", 0)
+    replies = iter(
+        [
+            httpx.Response(
+                200, json=RECEIPT, headers={"X-Refinement-Changed": "evals"}
+            ),
+            httpx.Response(200, json=RECEIPT),
+        ]
+    )
+
+    async def answer(_: httpx.Request) -> httpx.Response:
+        """Yield to the ordinary deadline if the call incorrectly applies it."""
+        await asyncio.sleep(0)
+        return next(replies)
+
+    presses.answer = answer
+    async with _upload_client(presses) as client:
+        for _ in range(2):
+            reply = await client.post(
+                FINALIZE_UPLOAD,
+                json=REQUEST,
+                headers={"Content-Type": "application/json"},
+            )
+            assert (reply.status_code, reply.json()) == (200, RECEIPT)
+    assert [json.loads(call.content) for call in presses.calls] == [REQUEST, REQUEST]
+    assert presses.store.log == [*TOLD, "call"]
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [
+        (409, "artifact_conflict"),
+        (409, "upload_expired"),
+        (409, "artifact_unavailable"),
+        (409, "request_conflict"),
+        (409, "artifact_in_use"),
+        (413, "archive_too_large"),
+        (422, "bad_request"),
+        (503, "unavailable"),
+    ],
+)
+async def test_direct_pack_control_refusal_preserves_safe_code(
+    presses: Presses,
+    status: int,
+    code: str,
+) -> None:
+    """An upstream refusal carries the code without copying URLs or summary text."""
+    presses.answer = lambda _: httpx.Response(
+        status, json={"error": code, "summary": "private signed URL", "url": "private"}
+    )
+    async with _upload_client(presses) as client:
+        reply = await client.post(
+            CANCEL_UPLOAD, json=REQUEST, headers={"Content-Type": "application/json"}
+        )
+    assert (reply.status_code, reply.json()) == (status, {"detail": code})
+    assert presses.store.log == ["call"]
+
+
+async def test_direct_pack_incomplete_returns_only_retargetable_digests(
+    presses: Presses,
+) -> None:
+    """Expose the missing set for retry without arbitrary upstream fields."""
+    needed = {"sha256": REV, "bytes": 17}
+    presses.answer = lambda _: httpx.Response(
+        409,
+        json={
+            "error": "upload_incomplete",
+            "needed": [
+                {**needed, "url": "private"},
+                {"sha256": "private", "bytes": 8},
+                {"sha256": "a" * 64, "bytes": True},
+                {"sha256": "c" * 64, "bytes": -1},
+            ],
+        },
+    )
+    async with _upload_client(presses) as client:
+        reply = await client.post(
+            FINALIZE_UPLOAD, json=REQUEST, headers={"Content-Type": "application/json"}
+        )
+    assert (reply.status_code, reply.json()) == (
+        409,
+        {"detail": {"error": "upload_incomplete", "needed": [needed]}},
+    )
+    assert presses.store.log == ["call"]
+
+
+async def test_direct_pack_transport_failure_is_redacted_and_only_finalize_notifies(
+    presses: Presses,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A lost finalize reply can follow a commit, while a lost target cannot."""
+    secret = "https://storage.googleapis.com/b/staged?X-Goog-Signature=fixture"
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        """Simulate a reply lost at the signed service boundary."""
+        raise httpx.ReadError(secret, request=request)
+
+    presses.answer = fail
+    with caplog.at_level(logging.ERROR):
+        async with _upload_client(presses) as client:
+            for path, body in [
+                (TARGET_UPLOAD, {"sha256": REV}),
+                (FINALIZE_UPLOAD, REQUEST),
+            ]:
+                reply = await client.post(
+                    path, json=body, headers={"Content-Type": "application/json"}
+                )
+                assert (reply.status_code, reply.json()) == (
+                    503,
+                    {"detail": UNAVAILABLE},
+                )
+    assert presses.store.log == ["call", *TOLD]
+    assert "ReadError" in caplog.text
+    assert secret not in caplog.text
 
 
 async def test_pack_upload_requires_personal_write_key_or_session(

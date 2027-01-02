@@ -289,6 +289,14 @@ or sessions they use, so one user's self-issued keys cannot hold every upload re
 authenticates every protected call independently. The bridge default is 257 MiB; narrower route limits apply as above. The four-minute wait for response headers
 starts once the body is sent. Once headers arrive, the deadline is cleared so long streams
 remain open; client disconnects still cancel the upstream response.
+State Pack direct upload controls under
+`/refinement/eval-artifacts/state-packs/{pack_id}/uploads` keep the regular
+proxy and bridge path. All four POSTs have a 1 MiB JSON budget in every bridge
+lane, including when the client omits `Content-Length`. The bridge counts the
+raw bytes and returns no-store. The bridge cancels a pending signed target
+response read on server shutdown. Its transport error log omits the exception
+and URL for these controls. Clients PUT files to Cloud Storage directly.
+
 Protected signed downloads require their own later review. The signed provider relays have their own exact paths and API checks.
 
 ## Verification and release limits
