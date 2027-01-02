@@ -19,6 +19,23 @@ from typing import Any, Literal
 Kind = Literal["model", "tool"]
 
 
+def sync_dir(path: Path) -> None:
+    """fsync a directory, so the entries made in it survive a host crash."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def make_dirs(path: Path) -> None:
+    """Create ``path`` and its missing parents, syncing each new one's parent."""
+    new = [d for d in (path, *path.parents) if not d.exists()]
+    path.mkdir(parents=True, exist_ok=True)
+    for d in reversed(new):  # outermost first, so each synced entry's parent is kept
+        sync_dir(d.parent)
+
+
 @dataclass(frozen=True)
 class Event:
     """One recorded call: its order, step, kind, request, response and metadata."""
@@ -68,18 +85,14 @@ class Recording:
         """Append an event and fsync it before returning."""
         event = Event(len(self.events), step, kind, request, response, meta)
         line = json.dumps(asdict(event), separators=(",", ":"), sort_keys=True) + "\n"
-        new = [d for d in (self.path, *self.path.parents) if not d.exists()]
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        created = not self.path.exists()
+        make_dirs(self.path.parent)
         with self.path.open("ab") as f:
             f.write(line.encode())
             f.flush()
             os.fsync(f.fileno())
-        for d in new:  # a created entry survives a crash only once its directory syncs
-            fd = os.open(d.parent, os.O_RDONLY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+        if created:
+            sync_dir(self.path.parent)
         self.events.append(event)
         return event
 

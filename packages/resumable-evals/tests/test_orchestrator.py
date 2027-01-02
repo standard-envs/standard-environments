@@ -667,3 +667,44 @@ def test_given_both_credentials_neither_is_left_for_the_harness(tmp_path, monkey
     creds = ["--api-key-env", "KEY_VAR", "--oauth-token-env", "TOKEN_VAR"]
     orchestrator.main([*argv, *creds, "--", "harness"])
     assert "KEY_VAR" not in seen["env"] and "TOKEN_VAR" not in seen["env"]
+
+
+def synced_inodes(monkeypatch):
+    """The inodes of everything fsynced from now on."""
+    synced = []
+    real = os.fsync
+    monkeypatch.setattr(
+        os, "fsync", lambda fd: (synced.append(os.fstat(fd).st_ino), real(fd))
+    )
+    return synced
+
+
+def test_a_new_episode_directory_is_synced_into_its_parents(
+    tmp_path, base, upstream, monkeypatch
+):
+    """Each directory ``run`` creates for a new episode is fsynced into its parent
+    before anything is recorded in it."""
+    ep = episode(tmp_path, base, upstream)
+    ep.dir = tmp_path / "runs" / "ep1"
+    synced = synced_inodes(monkeypatch)
+
+    def stop():
+        """Stop the run once its directory is made."""
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(ep, "_load", stop)
+    with pytest.raises(RuntimeError):
+        ep.run()
+    assert {tmp_path.stat().st_ino, (tmp_path / "runs").stat().st_ino} <= set(synced)
+
+
+def test_an_archive_syncs_its_directory_and_the_moves(
+    tmp_path, base, upstream, monkeypatch
+):
+    """A diverged run's archive directory and the renames into it are fsynced."""
+    ep = episode(tmp_path, base, upstream)
+    ep.dir.mkdir(parents=True)
+    (ep.dir / "model.jsonl").write_text("")
+    synced = synced_inodes(monkeypatch)
+    ep._archive(0)
+    assert {ep.dir.stat().st_ino, (ep.dir / "diverged-0").stat().st_ino} <= set(synced)

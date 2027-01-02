@@ -60,7 +60,7 @@ from typing import Any
 from .environments import DirEnvironment, DockerEnvironment, Environment, Runtime
 from .mcp_proxy import McpListener
 from .model_proxy import ModelProxy
-from .recording import Recording
+from .recording import Recording, make_dirs, sync_dir
 
 # Lists /proc inside the environment as [pid, command line]: every process but itself,
 # the MCP relays and the waiter (ours, and a relay's port differs every attempt).
@@ -177,7 +177,7 @@ class Episode:
             raise ValueError(
                 "the randomness shim is an ELF preload library; it cannot run on macOS"
             )
-        self.dir.mkdir(parents=True, exist_ok=True)
+        make_dirs(self.dir)
         meta = self._load()
         if meta.setdefault("seed", self.seed) != self.seed:
             # A rebuild with another seed would draw other random values and diverge for
@@ -648,9 +648,11 @@ class Episode:
     def _archive(self, n: int) -> None:
         """Move a diverged run's recordings to ``diverged-<n>/``."""
         dest = self.dir / f"diverged-{n}"
-        dest.mkdir(exist_ok=True)  # exists when a crash interrupted this archive
+        make_dirs(dest)  # exists when a crash interrupted this archive
         for p in [*self.dir.glob("*.jsonl"), *self.dir.glob("*.diverged.json")]:
             p.rename(dest / p.name)
+        sync_dir(dest)  # the moves survive a crash in both directories
+        sync_dir(self.dir)
 
     # -- episode.json -----------------------------------------------------
 
@@ -695,11 +697,7 @@ class Episode:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.meta_path)
-        fd = os.open(self.dir, os.O_RDONLY)
-        try:
-            os.fsync(fd)  # the rename itself survives a crash
-        finally:
-            os.close(fd)
+        sync_dir(self.dir)  # the rename itself survives a crash
 
 
 def api_key_headers(key: str) -> dict[str, str]:
