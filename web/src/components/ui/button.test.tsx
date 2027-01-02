@@ -78,6 +78,7 @@ it("reserves soft danger for confirmation openers and reversible repository unli
     "app/(app)/settings/failed-runs.tsx: setConfirming",
     "app/(app)/settings/gateway-call-records.tsx: request.reset, setConfirmGeneration",
     "app/(app)/tasks/edd/edd-repos-panel.tsx: setConfirming",
+    "app/(app)/tasks/edd/edd-workspace.tsx: setDeleting",
     "app/(app)/tasks/eval-artifacts.tsx: open",
     "app/(app)/tasks/eval-planner/eval-planner-header.tsx: setConfirming",
     "components/workflow-database.tsx: go",
