@@ -333,7 +333,7 @@ export function EvalPlannerRepos({ userId, name, detail, form, writes, onCreate,
       {error != null && <Failure text={scanError(error)} />}
       {stale && <div className="flex flex-wrap items-center gap-2 text-warn">
         {retry ? "Reload to review a new scan or retry the original request." : "Review the latest data before scanning."}
-        <Button variant="secondary" disabled={busy} onClick={reload}>Reload latest</Button>
+        <Button disabled={busy} onClick={reload}>Reload latest</Button>
       </div>}
       {detail && !form.current && form.success?.id === plan && form.success.version === detail.version && (
         <p role="status" className="text-ok">Scan complete.</p>

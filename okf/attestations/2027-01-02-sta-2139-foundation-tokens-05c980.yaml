@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0131-heroui-v3-neutral-tokens.md"
+  by: "claude/sta-2139-foundation-tokens"
+  at: "2027-01-02T02:43:32.578911Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed passages against the code: Decisions 3 and 6 of ADR-0131 and the contrast sentence in the Shared theme tokens paragraph of UI lab consoles against globals.css, ui/button.tsx and theme-contrast.test.ts. The rest of these notes was not reread."
+  details: "STA-2139 gives secondary buttons a solid soft blue fill, sets readable light source code colors and lightens the table row hover so links on it stay readable."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-2139-foundation-tokens"
+  at: "2027-01-02T02:43:32.578911Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed passages against the code: Decisions 3 and 6 of ADR-0131 and the contrast sentence in the Shared theme tokens paragraph of UI lab consoles against globals.css, ui/button.tsx and theme-contrast.test.ts. The rest of these notes was not reread."
+  details: "STA-2139 gives secondary buttons a solid soft blue fill, sets readable light source code colors and lightens the table row hover so links on it stay readable."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "claude/sta-2139-foundation-tokens"
+  at: "2027-01-02T02:43:38.911494Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for impeccable, CLAUDE.md, UI rule, secondary, blue, gray, color, reload, view switch, selected view and DESIGN.md. No match describes a button color, the selected planner view or the UI rules this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2139 adds CLAUDE.md UI rule 4 and changes button colors in the Eval planner and the trace upload panel, with no change to behavior."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-2139-foundation-tokens"
+  at: "2027-01-02T02:43:38.911494Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for impeccable, CLAUDE.md, UI rule, secondary, blue, gray, color, reload, view switch, selected view and DESIGN.md. No match describes a button color, the selected planner view or the UI rules this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2139 adds CLAUDE.md UI rule 4 and changes button colors in the Eval planner and the trace upload panel, with no change to behavior."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-2139-foundation-tokens"
+  at: "2027-01-02T02:43:38.911494Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for impeccable, CLAUDE.md, UI rule, secondary, blue, gray, color, reload, view switch, selected view and DESIGN.md. No match describes a button color, the selected planner view or the UI rules this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2139 adds CLAUDE.md UI rule 4 and changes button colors in the Eval planner and the trace upload panel, with no change to behavior."
+- note: "okf/adrs/adr-0134-hosted-eval-planner.md"
+  by: "claude/sta-2139-foundation-tokens"
+  at: "2027-01-02T02:43:38.911494Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for impeccable, CLAUDE.md, UI rule, secondary, blue, gray, color, reload, view switch, selected view and DESIGN.md. No match describes a button color, the selected planner view or the UI rules this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2139 adds CLAUDE.md UI rule 4 and changes button colors in the Eval planner and the trace upload panel, with no change to behavior."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-2139-foundation-tokens"
+  at: "2027-01-02T02:43:38.911494Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for impeccable, CLAUDE.md, UI rule, secondary, blue, gray, color, reload, view switch, selected view and DESIGN.md. No match describes a button color, the selected planner view or the UI rules this PR changed. Did not reread the notes or check their other claims."
+  details: "STA-2139 adds CLAUDE.md UI rule 4 and changes button colors in the Eval planner and the trace upload panel, with no change to behavior."

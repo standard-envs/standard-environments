@@ -112,7 +112,10 @@ afterEach(() => {
 it("opens the selected draft's seeds from a view link", async () => {
   open("&plan=shop&view=seeds");
   expect(await screen.findByRole("region", { name: "Seeds and grabbers" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Seeds" })).toHaveAttribute("aria-pressed", "true");
+  const selected = screen.getByRole("button", { name: "Seeds" });
+  expect(selected).toHaveAttribute("aria-pressed", "true");
+  expect(selected).toHaveClass("bg-accent-dim", "text-accent");
+  expect(selected).not.toHaveClass("bg-action-soft");
   expect(location.search).toBe("?section=eval-planner&docs=tasks&plan=shop&view=seeds");
 });
 
@@ -338,7 +341,7 @@ it("reloads a newer version before allowing another save and surfaces a session 
     ["POST " + SAVE]: () => Response.json({ detail: { error: "newer_version", version: 4, summary: "Draft changed." } }, { status: 409 }),
   });
   fireEvent.click(await screen.findByRole("button", { name: "Save to library" }));
-  expect(await screen.findByRole("button", { name: "Reload draft" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Reload draft" })).toHaveClass("bg-default", "text-text");
   expect(writes[0]?.body).toEqual({ request_id: UUID, expected_version: 3, include_scaffold: true });
   routes.set("GET /eval-planner/plans/shop", () => Response.json(detail(4)));
   press("Reload draft");

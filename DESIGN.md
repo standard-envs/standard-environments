@@ -26,6 +26,12 @@ colors:
   signal-blue-label: "#fcfcfc"
   signal-blue-text: "#0d56a1"
   signal-blue-text-dark: "#549aec"
+  action-soft: "#c8e7ff"
+  action-soft-hover: "#b4ddff"
+  action-soft-label: "#0d56a1"
+  action-soft-dark: "#173758"
+  action-soft-hover-dark: "#1e436a"
+  action-soft-label-dark: "#aad6ff"
   danger-red: "oklch(0.58 0.2328 25.74)"
   danger-red-dark: "oklch(0.58 0.1967 24.63)"
   pass-green: "#166b2f"
@@ -97,8 +103,8 @@ components:
     height: "28px"
     padding: "0 11px"
   button-secondary:
-    backgroundColor: "{colors.fill-2}"
-    textColor: "{colors.signal-blue-text}"
+    backgroundColor: "{colors.action-soft}"
+    textColor: "{colors.action-soft-label}"
     rounded: "{rounded.pill}"
     height: "28px"
     padding: "0 11px"
@@ -151,7 +157,7 @@ HeroUI v3's default theme supplies the neutrals, and `web/src/app/globals.css` n
 
 **Key Characteristics:**
 - Gray page, white cards and neutral gray fills in light mode; near-black page with charcoal cards in dark mode. No gradients, glows, blur or colored rings in either (principal, 2027-01-01: "neutral light", "gray / white pallet with no fading").
-- White paper for evidence in both themes: charts, reports, task analyses. Tracks, rules and table rows are gray, and ink is #18181b. This replaces the blue tracks, navy ink and mat of 2026-10-15.
+- White paper for evidence in both themes: charts, reports, task analyses. Tracks, rules and table headers are gray; rows are white, apart from a report table's stripes. Ink is #18181b. This replaces the blue tracks, navy ink and mat of 2026-10-15.
 - One accent, Signal Blue, for the main action, navigation, selection, links and focus.
 - State is carried by green, red and amber; series in charts by a distinct categorical palette.
 - System sans for reading, monospace with tabular figures for numbers.
@@ -163,12 +169,13 @@ A neutral gray chrome with a single blue signal, white paper for evidence, and a
 ### Primary
 - **Signal Blue** (oklch(0.56 0.195 253.83), both themes): the primary button, the selected tab's border and tint, and focus rings. It is HeroUI's blue, darkened until its white label reads at 4.5:1, and its hover is darker again.
 - **Signal Blue Text** (#0d56a1 / #549aec): the same hue for links and any other blue text, because a fill dark enough for a white label is hard to read as text in dark mode. `text-accent` gives this shade and `bg-accent` gives the fill.
+- **Action Soft** (#c8e7ff / #173758, label #0d56a1 / #aad6ff): the baby blue fill of a secondary button.
 - **Danger Red** (oklch(0.58 0.2328 25.74) / oklch(0.58 0.1967 24.63)): the fill of a button that destroys something. Error text uses Fail Red.
 
 ### Neutral (chrome)
 - **Canvas** (#f5f5f5 / #060607): the page.
 - **Card** (#ffffff / #18181b): panels, cards and page headers.
-- **Fill / Fill 2** (#efeff0 / #232325, then #ebebec / #27272a): rows, fields, insets and table headers.
+- **Fill / Fill 2** (#efeff0 / #232325, then #ebebec / #27272a): fields, insets, bands and table headers. Data rows are Card, and hover lays 5% Ink over a row.
 - **Border / Divider** (#dedee0 / #28282c, then #e4e4e7 / #212124): control outlines and rules between rows.
 - **Field Border** (oklch(0.62 0.01 286) / oklch(0.56 0.012 286)): the outline of a form field, 3:1 or more on every surface.
 - **Ink / Muted / Faint** (#18181b / #fcfcfc, then the two steps in the frontmatter): text in three strengths.
@@ -184,8 +191,9 @@ A neutral gray chrome with a single blue signal, white paper for evidence, and a
 - **Washes:** each state's background is 10% of its own color.
 
 ### Report paper (GE Analyze)
-- **Report Sheet:** white paper like every card (principal's drawing, 2026-10-15: "WHITE"), full width, left-aligned, prose held to about 85ch; it opens with a lead sentence and a key-figures band, then sections divided by ruled headings, not nested boxes. Its tables and rows are gray.
+- **Report Sheet:** white paper like every card (principal's drawing, 2026-10-15: "WHITE"), full width, left-aligned, prose held to about 85ch; it opens with a lead sentence and a key-figures band, then sections divided by ruled headings, not nested boxes. Its tables have a gray header and gray alternate rows.
 - **Code on paper:** fenced code keeps a dark editor surface (#18181b, near-white text, 8px corners) in both themes; never white on white (principal: "this should stil be code editor").
+- **Terminal:** a command to run in a shell sits on a black block (#060607, near-white text, 1px Border, 8px corners) in both themes. A `$` prompt marks commands only and is never copied.
 - **Prompt editors on paper:** the Prompts tab's editor cards are prose a reader studies, so they are paper cards with ink text and a white textarea in both themes; the dark editor surface above is for fenced code only. The file rail beside them stays chrome.
 - **Report Tables:** a gray header row (Fill 2, sans, semibold, not mono), rows striped white and Fill, tabular numerals, an 8px-rounded outline.
 
@@ -194,9 +202,9 @@ A neutral gray chrome with a single blue signal, white paper for evidence, and a
 - **Color lives in the data, not the surface.** Pastels fill bars, points and series; card backgrounds stay white (principal, 2026-10-15: "i didnt mean the backgrounds").
 
 ### Named Rules
-**The Paper Rule.** Anything the reader studies (a chart, a report, a task analysis) sits on white paper with ink text. Dark-theme tokens never render on paper; the surface stays white, and only tracks, rules and table rows take a gray.
+**The Paper Rule.** Anything the reader studies (a chart, a report, a task analysis) sits on white paper with ink text. Dark-theme tokens never render on paper; the surface stays white, and only tracks, rules, table headers and a report table's alternate rows take a gray.
 
-**The One Signal Rule.** Signal Blue marks the main action, navigation, selection, links and focus, and the text of a secondary button. It is never a chart series, a card fill or body text.
+**The One Signal Rule.** Signal Blue marks the main action, navigation, selection, links and focus. Its soft tint, Action Soft, fills secondary buttons and nothing else. Neither is ever a chart series, a card fill or body text.
 
 **The Color-Blind Rule.** Any two series that share a chart must stay distinct under a deuteranopia simulation: pair a blue series (Aqua) with a yellow-green one (Light Green), never two blues (Aqua beside Violet merged in the 2026-10-15 check). Values are always labelled, so color is never the only code.
 
@@ -233,7 +241,7 @@ Metrics lay out as a 4-up row of stat cards above two-column chart grids (one co
 Flat. A surface stands out by its fill against the page, then by HeroUI's hairline shadow (`--surface-shadow`: a 1px ring and a 1px drop). Only menus, drawers and dialogs, which float over the page, cast a visible shadow, and a dialog dims the page with the scrim color. There are no gradients, glows or blur.
 
 ### Named Rules
-**The Fill First Rule.** Raise a surface by its fill (page, card, fill, fill 2), not by adding a border or shadow. A group inside a card is a fill or a divider, never another outlined box.
+**The Fill First Rule.** Raise a surface by its fill (page, card, fill, fill 2), not by adding a border or shadow. A group inside a card is a fill or a divider, never another outlined box. Gray frames and white holds content: a container, band or header row is Fill or Fill 2, and the rows, files or rules inside it are Card.
 
 ## Shapes
 
@@ -243,12 +251,12 @@ Controls use 8px corners, paper cards and panels 12px, chrome cards, sheets and 
 
 ### Buttons
 
-Use `Button` with `variant="secondary"` for blue text. The older `.button-secondary` class uses the neutral default colors.
+Use `Button` with `variant="secondary"` for the soft blue fill. The older `.button-secondary` class uses the neutral default colors.
 
 - **Shape:** full pill, 28px tall, 11px side padding, 13px semibold text. No border, shadow or lift; hover changes the fill only.
 - **Primary:** Signal Blue fill, near-white label. The one main action in a view.
-- **Secondary:** Fill 2 with Signal Blue Text. A step that moves the work on, such as Setup or Choose files.
-- **Default:** Fill 2 with Ink. Everything else, such as Change or Retry.
+- **Secondary:** Action Soft fill with its blue label. Opens, creates, copies or edits something, or moves the work on, such as Open, Fork, Copy or Choose files.
+- **Default:** Fill 2 with Ink. Utilities, such as Change, Retry, Reload or Show more.
 - **Ghost:** no fill, Muted text, a fill on hover. Cancel, Keep and icon buttons.
 - **Danger soft:** pale red fill with dark red text. Use it for the first click that opens a confirmation and for the reversible Unlink action on a workflow repository.
 - **Danger:** Danger Red fill, near-white label. Use it to confirm a destructive action or perform one immediately, such as removing a member from a task org.
@@ -275,7 +283,7 @@ The reader stays white paper in both app themes, so documentation reads as its o
 - **Focus:** the 2px Signal Blue outline.
 
 ### Navigation
-- **Tabs:** text-only at rest in Muted. The selected tab takes a Signal Blue border or underline and Signal Blue Text, with a faint blue tint on pill-style tabs.
+- **Tabs:** 13px bold (700) sans, Muted at rest and Ink on hover. The selected tab keeps the weight and takes Signal Blue Text on a faint blue tint.
 
 ### Charts (signature component)
 Bars, distributions, scatters and stacked rows render inside paper cards: Fill tracks, categorical fills in palette order, Ink labels, and mono values. A chart with one series uses Aqua.
@@ -289,6 +297,6 @@ Bars, distributions, scatters and stacked rows render inside paper cards: Fill t
 - **Do** cap long lists to a scrolling height, as the run tables do.
 
 ### Don't:
-- **Don't** render light-on-dark chrome text or near-black bars inside a paper card.
+- **Don't** render light-on-dark chrome text or near-black bars inside a paper card (fenced code and terminal blocks are the exceptions).
 - **Don't** fill chart bars with Signal Blue or tint paper.
 - **Don't** add shadows, gradients or glows for depth; step the fill instead.

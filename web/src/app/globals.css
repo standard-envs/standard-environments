@@ -58,6 +58,8 @@
   --danger-hover: color-mix(in oklab, var(--danger) 90%, var(--black));
   --link: var(--accent-soft-foreground);
   --field-placeholder: var(--faint);
+  /* See-through, so a hovered row shows on any surface. */
+  --row-hover: color-mix(in oklab, var(--foreground) 5%, transparent);
   --ok-dim: color-mix(in oklab, var(--ok) 10%, transparent);
   --err-dim: color-mix(in oklab, var(--err) 10%, transparent);
   --warn-dim: color-mix(in oklab, var(--warn) 10%, transparent);
@@ -85,6 +87,12 @@
   --warn: #d6a53a;
   --model: #b197fc;
   --cost: #56cfe1;
+  --action-soft: #173758;
+  --action-soft-hover: #1e436a;
+  --action-soft-fg: #aad6ff;
+  --code-string: #3a9968;
+  --code-number: #b77a40;
+  --code-title: #668bd7;
   --scrim: #000000a6;
   --entity-aqua: oklch(0.8 0.12 205);
   --entity-teal: oklch(0.78 0.14 165);
@@ -105,6 +113,12 @@
   --warn: #7d5300;
   --model: #6a43b0;
   --cost: #07687c;
+  --action-soft: #c8e7ff;
+  --action-soft-hover: #b4ddff;
+  --action-soft-fg: #0d56a1;
+  --code-string: #1a7340;
+  --code-number: #8a5200;
+  --code-title: #3a5fb0;
   --scrim: #1c1c2166;
   --entity-aqua: oklch(0.52 0.14 220);
   --entity-teal: oklch(0.48 0.13 165);
@@ -181,6 +195,9 @@
   --color-accent: var(--accent);
   --color-accent-dim: var(--accent-dim);
   --color-accent-fg: var(--accent-fg);
+  --color-action-soft: var(--action-soft);
+  --color-action-soft-hover: var(--action-soft-hover);
+  --color-action-soft-fg: var(--action-soft-fg);
   --color-ok: var(--ok);
   --color-ok-dim: var(--ok-dim);
   --color-err: var(--err);
@@ -379,7 +396,7 @@
   }
 
   main table tbody tr:hover {
-    background: var(--fill-hover);
+    background: var(--row-hover);
   }
 
   main input::placeholder,
@@ -407,10 +424,10 @@
 
 /* Source tokens use the app palette in both themes. */
 .harness-code .hljs-keyword, .harness-code .hljs-selector-tag { color: var(--accent-soft-foreground); }
-.harness-code .hljs-string, .harness-code .hljs-attr { color: #3a9968; }
-.harness-code .hljs-comment, .harness-code .hljs-quote { color: var(--color-faint); }
-.harness-code .hljs-number, .harness-code .hljs-literal { color: #b77a40; }
-.harness-code .hljs-title, .harness-code .hljs-built_in { color: #668bd7; }
+.harness-code .hljs-string, .harness-code .hljs-attr { color: var(--code-string); }
+.harness-code .hljs-comment, .harness-code .hljs-quote { color: var(--faint); }
+.harness-code .hljs-number, .harness-code .hljs-literal { color: var(--code-number); }
+.harness-code .hljs-title, .harness-code .hljs-built_in { color: var(--code-title); }
 
 /* While the consent bar shows, every control stays reachable (ADR-0112): a page that scrolls as a
    whole gets room at its end, and on a phone the app ends where the full-width bar begins. */

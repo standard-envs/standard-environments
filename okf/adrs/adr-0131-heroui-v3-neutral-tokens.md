@@ -17,6 +17,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-2047/refresh-ui-with-heroui-v3-and-simplify-navigation"
   - "https://linear.app/standard-environments/issue/STA-2059"
+  - "https://linear.app/standard-environments/issue/STA-2137"
 ---
 
 # ADR-0131: HeroUI v3's default theme supplies the app's neutral colors
@@ -37,15 +38,17 @@ Design & Navigation Refresh Plan (HeroUI v3)" on 2027-01-01, with HeroUI's near-
    and every alias and mixed color is worked out again there. White paper and the docs reader do this
    in dark mode instead of restating the light palette.
 3. **We set only what HeroUI's values do not give us:** two text strengths, a visible field border, state
-   text colors, and a blue and a red dark enough for a white label. HeroUI's own are 3.59:1 (blue)
-   and 3.48:1 (light red), under the 4.5:1 WCAG AA asks for. Hover darkens, where HeroUI lightens.
+   text colors, source code colors, a soft blue for secondary buttons (`--action-soft`), a table row
+   hover that keeps links readable (`--row-hover`), and a blue and a red dark enough for a white label.
+   HeroUI's own are 3.59:1 (blue) and 3.48:1 (light red), under the 4.5:1 WCAG AA asks for. Hover on
+   the blue and red darkens, where HeroUI lightens.
 4. **Fill and text take different shades.** `bg-accent` and `bg-danger` are the solid fills.
    `text-accent` and `text-danger` read `--accent-soft-foreground` and `--err`, through
    `--text-color-*` in `@theme`. CSS that colors text or icons uses those variables directly.
 5. **Surfaces are flat.** A card is a fill and HeroUI's hairline shadow.
-6. **Buttons and chips are pills.** In `ui/button.tsx`, secondary actions use blue text on
-   the same gray fill as neutral actions. A soft danger button uses a 10% red wash on hover
-   to keep its label legible on dark surfaces.
+6. **Buttons and chips are pills.** In `ui/button.tsx`, secondary actions use a blue label on a solid
+   soft blue fill, and neutral actions stay gray (STA-2137, 2027-01-01). A soft danger button uses a
+   10% red wash on hover to keep its label legible on dark surfaces.
 
 ## Consequences
 

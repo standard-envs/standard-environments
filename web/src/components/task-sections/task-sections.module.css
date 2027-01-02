@@ -42,7 +42,7 @@
 .nativeTable th { height: 38px; padding: 7px 13px; border-bottom: 1px solid var(--separator); color: var(--muted); background: color-mix(in oklch, var(--surface-tertiary) 60%, transparent); text-align: left; font-size: 9px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
 .nativeTable td { padding: 9px 13px; border-bottom: 1px solid var(--separator); color: color-mix(in oklch, var(--foreground) 83%, var(--muted)); }
 .nativeTable tbody tr { transition: background 120ms ease; }
-.nativeTable tbody tr:hover { background: var(--fill-hover); }
+.nativeTable tbody tr:hover { background: var(--row-hover); }
 .nativeTable code { font: 10.5px var(--font-mono); }
 .loadingRows { display: grid; gap: 13px; padding: 22px; }
 .loadingRows span { height: 13px; border-radius: 4px; background: linear-gradient(90deg, var(--surface-secondary), var(--surface-tertiary), var(--surface-secondary)); background-size: 200% 100%; animation: shimmer 1.6s linear infinite; }
