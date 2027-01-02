@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0132-eval-library-artifacts.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:56:59.275685Z"
+  kind: reread
+  status: pass
+  method: "read edited ADR, trace-data, rest-inventory, and docs-authoring sections against state-pack-hash.worker.ts, state-pack-client.ts, eval-state-pack-upload.tsx, eval-artifacts.tsx, tasks.json, and rest-inventory.json"
+  details: "STA-2135 browser complete State Pack folder direct-to-GCS drop and picker UI"
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:56:59.275685Z"
+  kind: reread
+  status: pass
+  method: "read edited ADR, trace-data, rest-inventory, and docs-authoring sections against state-pack-hash.worker.ts, state-pack-client.ts, eval-state-pack-upload.tsx, eval-artifacts.tsx, tasks.json, and rest-inventory.json"
+  details: "STA-2135 browser complete State Pack folder direct-to-GCS drop and picker UI"
+- note: "okf/architectures/trace-data.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:56:59.275685Z"
+  kind: reread
+  status: pass
+  method: "read edited ADR, trace-data, rest-inventory, and docs-authoring sections against state-pack-hash.worker.ts, state-pack-client.ts, eval-state-pack-upload.tsx, eval-artifacts.tsx, tasks.json, and rest-inventory.json"
+  details: "STA-2135 browser complete State Pack folder direct-to-GCS drop and picker UI"
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:56:59.275685Z"
+  kind: reread
+  status: pass
+  method: "read edited ADR, trace-data, rest-inventory, and docs-authoring sections against state-pack-hash.worker.ts, state-pack-client.ts, eval-state-pack-upload.tsx, eval-artifacts.tsx, tasks.json, and rest-inventory.json"
+  details: "STA-2135 browser complete State Pack folder direct-to-GCS drop and picker UI"
+- note: "okf/architectures/task-qa.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:57:00.777387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for noble|state-pack|eval-state-pack|tasks-eval-library-pack (0 matches); notes triggered only by adding exact-pinned @noble/hashes@2.5.1 in web/package.json and web/pnpm-lock.yaml; not re-read in full"
+  details: "STA-2135 exact-pinned @noble/hashes@2.5.1 dependency"
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:57:00.777387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for noble|state-pack|eval-state-pack|tasks-eval-library-pack (0 matches); notes triggered only by adding exact-pinned @noble/hashes@2.5.1 in web/package.json and web/pnpm-lock.yaml; not re-read in full"
+  details: "STA-2135 exact-pinned @noble/hashes@2.5.1 dependency"
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:57:00.777387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for noble|state-pack|eval-state-pack|tasks-eval-library-pack (0 matches); notes triggered only by adding exact-pinned @noble/hashes@2.5.1 in web/package.json and web/pnpm-lock.yaml; not re-read in full"
+  details: "STA-2135 exact-pinned @noble/hashes@2.5.1 dependency"
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:57:00.777387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for noble|state-pack|eval-state-pack|tasks-eval-library-pack (0 matches); notes triggered only by adding exact-pinned @noble/hashes@2.5.1 in web/package.json and web/pnpm-lock.yaml; not re-read in full"
+  details: "STA-2135 exact-pinned @noble/hashes@2.5.1 dependency"
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:57:00.777387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for noble|state-pack|eval-state-pack|tasks-eval-library-pack (0 matches); notes triggered only by adding exact-pinned @noble/hashes@2.5.1 in web/package.json and web/pnpm-lock.yaml; not re-read in full"
+  details: "STA-2135 exact-pinned @noble/hashes@2.5.1 dependency"
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:57:00.777387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for noble|state-pack|eval-state-pack|tasks-eval-library-pack (0 matches); notes triggered only by adding exact-pinned @noble/hashes@2.5.1 in web/package.json and web/pnpm-lock.yaml; not re-read in full"
+  details: "STA-2135 exact-pinned @noble/hashes@2.5.1 dependency"
+- note: "okf/research/dependabot-2026-12-31.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:57:00.777387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for noble|state-pack|eval-state-pack|tasks-eval-library-pack (0 matches); notes triggered only by adding exact-pinned @noble/hashes@2.5.1 in web/package.json and web/pnpm-lock.yaml; not re-read in full"
+  details: "STA-2135 exact-pinned @noble/hashes@2.5.1 dependency"
+- note: "okf/research/package-updates-2026-12-28.md"
+  by: "agent3/sta-2135-state-pack-folder-upload"
+  at: "2027-01-02T01:57:00.777387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for noble|state-pack|eval-state-pack|tasks-eval-library-pack (0 matches); notes triggered only by adding exact-pinned @noble/hashes@2.5.1 in web/package.json and web/pnpm-lock.yaml; not re-read in full"
+  details: "STA-2135 exact-pinned @noble/hashes@2.5.1 dependency"

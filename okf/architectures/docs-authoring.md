@@ -349,6 +349,10 @@ live list and manifest refresh, and the owner GET routes.
 The CLI and Tasks guides cover sanitized State Pack archives (STA-2092).
 The Tasks guide also describes opening a direct upload, getting each PUT
 target, finalizing or cancelling, and recovering a lost reply (STA-2133).
+STA-2135 adds `tasks-eval-library-pack-browser-p` for the Saved artifacts **State pack folder**
+drop and directory picker panel on **All** and **State packs**, local streaming SHA-256
+validation, direct-to-GCS uploads of missing files, cancel/retry/expiry/conflict recovery,
+and **Browse & pull only** labeling.
 The Tasks guide covers the browser-session save API, archive and fixture checks,
 and explicit listing of manual State Items. Both guides show the revision-pinned
 `se eval pull state-items` command (STA-2124). STA-2132 updates the Tasks guide for

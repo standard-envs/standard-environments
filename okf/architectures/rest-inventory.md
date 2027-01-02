@@ -123,6 +123,7 @@ STA-2133 adds four `write` POSTs under
 `/refinement/eval-artifacts/state-packs/{pack_id}/uploads` for opening, targeting,
 finalizing and cancelling a direct upload. The inventory covers the GE controls.
 The client sends the file PUT to Cloud Storage.
+STA-2135 calls all four from `web/src/data/state-pack-client.ts`.
 
 STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as a `refinement` page read from `web/src/data/refinement-client.ts` (`page-read`).
 
