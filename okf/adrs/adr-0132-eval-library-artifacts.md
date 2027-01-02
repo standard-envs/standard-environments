@@ -23,6 +23,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2090"
   - "https://linear.app/standard-environments/issue/STA-2092"
   - "https://linear.app/standard-environments/issue/STA-2104"
+  - "https://linear.app/standard-environments/issue/STA-2124"
 ---
 
 # ADR-0132: Read and manage Eval library artifacts through the owner's account
@@ -63,6 +64,13 @@ gzip tar through the app so the CLI can use its existing login. The service
 checks the archive before storage. For larger packs, keep the same owner
 checks and [stage files directly in Cloud Storage](adr-0136-direct-state-pack-uploads.md)
 before publishing the saved copy.
+
+Save owner-reviewed manual text fixtures in the separate `state-items` section.
+Require a browser session for saves and use the same 16 MiB compressed streaming
+limit as State Packs. The service validates fixtures and preserves accepted bytes.
+Show them in API lists when the caller selects `section=state-items` or adds
+`include_sections=state-items`. The default list and counts retain the earlier sections.
+Use the normal owner manifest, preview, revision-pinned download and confirmed deletion.
 
 ## Consequences
 

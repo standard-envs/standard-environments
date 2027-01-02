@@ -27,8 +27,8 @@ app = typer.Typer(
     help="List, pull and push saved eval artifacts.", no_args_is_help=True
 )
 
-#: The four hosted artifact sections, in display order.
-SECTIONS = ("eval-plans", "edd", "state-packs", "eval-builds")
+#: The hosted artifact sections, in display order.
+SECTIONS = ("eval-plans", "edd", "state-packs", "eval-builds", "state-items")
 _ARTIFACT_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _TOP_LEVEL = {"state-packs": "state-pack.json"}
 _CHUNK = 64 * 1024

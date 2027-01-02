@@ -259,6 +259,7 @@
     {"method":"POST","path":"/refinement/eval-artifacts/edd/{board_id}/save","tag":"refinement","summary":"Save Edd Artifact","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/eval-artifacts/eval-builds/{task_id}/save","tag":"refinement","summary":"Save Eval Build Artifact","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/eval-artifacts/eval-plans/{plan_id}/save","tag":"refinement","summary":"Save Eval Plan Artifact","kind":"write","files":["src/data/refinement-client.ts"]},
+    {"method":"POST","path":"/refinement/eval-artifacts/state-items/{item_id}/save","tag":"refinement","summary":"Save State Items Artifact","kind":"write","files":[]},
     {"method":"POST","path":"/refinement/eval-artifacts/state-packs/{pack_id}/save","tag":"refinement","summary":"Save State Pack Artifact","kind":"write","files":[]},
     {"method":"GET","path":"/refinement/eval-artifacts/{section}/{id}","tag":"refinement","summary":"Get Eval Artifact","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/eval-artifacts/{section}/{id}/archive","tag":"refinement","summary":"Download Eval Artifact","kind":"file-or-stream","files":[]},
